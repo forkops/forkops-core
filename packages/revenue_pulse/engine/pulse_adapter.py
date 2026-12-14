@@ -7,8 +7,9 @@ computation to the pure `Decimal` engines in `packages.revenue_pulse.engine`.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -37,6 +38,7 @@ from . import compute as rp_compute
 from . import coverage as rp_coverage
 from . import forward_coverage as rp_forward
 from . import historical_pacing as rp_hist_pacing
+from . import history as rp_history
 from . import movement as rp_movement
 from . import pacing as rp_pacing
 from . import sample_goals as rp_sample_goals
@@ -719,6 +721,132 @@ def run_where_we_win(
     )
 
 
+def _format_day(day: date) -> str:
+    return f"{day.day} {day.strftime('%b %Y')}"
+
+
+def _is_history_syncing(state: Mapping[str, str]) -> bool:
+    if str(state.get("hubspot.history_backfill_pending") or "").strip() == "1":
+        return True
+    for key in ("history.pending_ids", "hubspot.history_pending_ids"):
+        raw = state.get(key)
+        if not raw:
+            continue
+        try:
+            parsed = json.loads(raw)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(parsed, list) and any(str(x).strip() for x in parsed):
+            return True
+    return False
+
+
+def _build_history_stage_map(reader: Reader, pipeline_id: str, state: Mapping[str, str]) -> dict[str, str]:
+    """Build stage_id -> normalized stage label ('Closed won'/'Closed lost'/stage_label) for reconstruction."""
+    stage_map: dict[str, str] = {}
+    raw_map = state.get("hubspot.history_stage_map")
+    if raw_map:
+        try:
+            parsed = json.loads(raw_map)
+            if isinstance(parsed, Mapping):
+                pipe_entry = parsed.get(pipeline_id)
+                if isinstance(pipe_entry, Mapping):
+                    stage_map.update({str(k): str(v) for k, v in pipe_entry.items() if k and v})
+        except (TypeError, ValueError):
+            pass
+    try:
+        for st in reader.rows("pipeline_stages"):
+            if str(st.get("pipeline_id") or "") != pipeline_id:
+                continue
+            sid = str(st.get("stage_id") or "").strip()
+            if not sid:
+                continue
+            cls = str(st.get("stage_class") or "").strip().lower()
+            if cls == "closed_won":
+                stage_map[sid] = "Closed won"
+            elif cls == "closed_lost":
+                stage_map[sid] = "Closed lost"
+            elif st.get("stage_label"):
+                stage_map[sid] = str(st["stage_label"])
+            else:
+                stage_map.setdefault(sid, sid)
+    except Exception:
+        pass
+    return stage_map
+
+
+def _reconstruct_day_book(
+    reader: Reader,
+    *,
+    state: Mapping[str, str],
+    mirror_deals: list[dict[str, Any]],
+    reps_rows: list[dict[str, Any]],
+    stage_map: Mapping[str, str],
+    pipeline_id: str,
+    day: date,
+    as_of_day: date,
+    tz_name: str,
+    history_syncing: bool,
+) -> dict[str, Any] | None:
+    """Step 4 fallback: reconstruct a past point-in-time book from deal_property_history."""
+    if day >= as_of_day or history_syncing or not hasattr(reader, "deal_history"):
+        return None
+    qtd_floor = state.get("hubspot.history_qtd_floor")
+    qtd_ready = False
+    if state.get("hubspot.history_qtd_ready_at") and qtd_floor:
+        try:
+            qtd_ready = day >= date.fromisoformat(qtd_floor[:10])
+        except ValueError:
+            qtd_ready = False
+    tz = resolve_zone(tz_name)
+    stamp = datetime.combine(day, time.max, tz)
+    history, metadata = reader.deal_history(stamp)
+    if not metadata:
+        return None
+    if not (bool(state.get("hubspot.history_backfill_completed_at")) or qtd_ready or bool(metadata)):
+        return None
+    book = rp_history.reconstruct_deals_as_of(
+        deals=mirror_deals,
+        history=history,
+        metadata=metadata,
+        reps=reps_rows,
+        stage_map=stage_map,
+        pipeline_id=pipeline_id,
+        as_of=stamp,
+    )
+    return {
+        "snapshot_id": None,
+        "taken_at": stamp,
+        "is_demo": False,
+        "label": rp_history.LABEL,
+        "source_basis": "reconstructed",
+        "is_current_mirror": False,
+        "_deals": book["deals"],
+        "_book": book,
+    }
+
+
+def _combine_movement_basis(
+    start_book: Mapping[str, Any],
+    end_book: Mapping[str, Any],
+) -> tuple[str, str, dict[str, Any] | None, list[str]]:
+    reconstructed = [
+        b["_book"] for b in (start_book, end_book) if b.get("source_basis") == "reconstructed" and b.get("_book")
+    ]
+    if reconstructed:
+        disc = rp_history.disclosure(
+            set().union(*(b["evaluated_ids"] for b in reconstructed)),
+            set().union(*(b["truncated_ids"] for b in reconstructed)),
+            set().union(*(b["missing_createdate_ids"] for b in reconstructed)),
+        )
+        warnings = sorted({w for b in reconstructed for w in b["warnings"]})
+        return "reconstructed", rp_history.LABEL, disc, warnings
+    if any(b.get("source_basis") == "demo history" for b in (start_book, end_book)):
+        return "demo history", "demo history", None, []
+    label = "live snapshot & current synced mirror" if end_book.get("is_current_mirror") else "live snapshots"
+    return "live", label, None, []
+
+
 def _exact_snapshot_for_day(
     snaps: list[dict[str, Any]],
     target_day: date,
@@ -1008,8 +1136,26 @@ def run_coverage_dashboard_view(
         now_quotas = []
         current_meta = None
 
+    reps_list = reader.rows("reps")
+    reps_with_email = [r for r in reps_list if r.get("email")]
+    history_syncing = _is_history_syncing(state)
+    stage_map = _build_history_stage_map(reader, pipe_id, state)
+    earliest_meta_at = reader.earliest_history_at(pipe_id) if hasattr(reader, "earliest_history_at") else None
+    earliest_meta_day = local_date(earliest_meta_at, timezone_name=tz_name) if earliest_meta_at is not None else None
+    coverage_history_starts_date: str | None = None
+
     comp_snap = _exact_snapshot_for_day(snaps, prior_day, tz_name=tz_name)
     final_snap = _exact_snapshot_for_day(snaps, prior_end, tz_name=tz_name)
+    comp_meta: dict[str, Any] | None = (
+        {**comp_snap, "source_basis": "demo history" if comp_snap.get("is_demo") else "live"}
+        if comp_snap is not None
+        else None
+    )
+    final_meta: dict[str, Any] | None = (
+        {**final_snap, "source_basis": "demo history" if final_snap.get("is_demo") else "live"}
+        if final_snap is not None
+        else None
+    )
     prior_deals = _snapshot_deals(reader, comp_snap["snapshot_id"]) if comp_snap else []
     prior_quotas = (
         _snapshot_rep_quotas(reader, comp_snap["snapshot_id"], allow_demo_full=True)
@@ -1018,6 +1164,45 @@ def run_coverage_dashboard_view(
     )
     final_deals = _snapshot_deals(reader, final_snap["snapshot_id"]) if final_snap else []
 
+    if comp_snap is None and not history_syncing:
+        if earliest_meta_day is not None and prior_day < earliest_meta_day:
+            coverage_history_starts_date = earliest_meta_day.isoformat()
+        else:
+            comp_book = _reconstruct_day_book(
+                reader,
+                state=state,
+                mirror_deals=mirror_deals,
+                reps_rows=reps_with_email,
+                stage_map=stage_map,
+                pipeline_id=pipe_id,
+                day=prior_day,
+                as_of_day=as_of_day,
+                tz_name=tz_name,
+                history_syncing=history_syncing,
+            )
+            if comp_book is not None:
+                comp_meta = comp_book
+                prior_deals = comp_book["_deals"]
+                prior_quotas = _active_rep_quotas(reader, allow_demo_full=True)
+
+    if final_snap is None and not history_syncing:
+        if earliest_meta_day is None or prior_end >= earliest_meta_day:
+            final_book = _reconstruct_day_book(
+                reader,
+                state=state,
+                mirror_deals=mirror_deals,
+                reps_rows=reps_with_email,
+                stage_map=stage_map,
+                pipeline_id=pipe_id,
+                day=prior_end,
+                as_of_day=as_of_day,
+                tz_name=tz_name,
+                history_syncing=history_syncing,
+            )
+            if final_book is not None:
+                final_meta = final_book
+                final_deals = final_book["_deals"]
+
     current_team_goal = _snapshot_team_goal(
         reader, current_snap["snapshot_id"] if current_snap else None, active_period
     )
@@ -1025,7 +1210,6 @@ def run_coverage_dashboard_view(
         reader, comp_snap["snapshot_id"] if comp_snap else None, prior
     )
 
-    reps_list = reader.rows("reps")
     sample: dict[str, Any] | None = None
     prior_uses_sample = False
     sample_cfg = settings.get("sample_goals")
@@ -1094,8 +1278,8 @@ def run_coverage_dashboard_view(
             prior_day=prior_day,
             final_day=prior_end,
             current=current_meta,
-            comparison=comp_snap,
-            final=final_snap,
+            comparison=comp_meta,
+            final=final_meta,
         )
 
     total = next(r for r in rows if r["rep"] == "team")
@@ -1112,7 +1296,7 @@ def run_coverage_dashboard_view(
         headline = "Sample goals · " + headline
 
     books = {"current": now_deals, "comparison": prior_deals, "final": final_deals}
-    snapshots_map = {"current": current_meta, "comparison": comp_snap, "final": final_snap}
+    snapshots_map = {"current": current_meta, "comparison": comp_meta, "final": final_meta}
     enriched_team_lineage = _enrich_coverage_lineage(team_lineage, books, snapshots_map, portal_id, tz_name=tz_name)
     enriched_rep_lineage = {
         email: _enrich_coverage_lineage(buckets, books, snapshots_map, portal_id, tz_name=tz_name)
@@ -1183,6 +1367,8 @@ def run_coverage_dashboard_view(
     if sample:
         result["goal_basis"] = "sample"
         result["sample_goals"] = sample
+    if coverage_history_starts_date and comp_meta is None:
+        result["history_starts_date"] = coverage_history_starts_date
     return result
 
 
@@ -1212,7 +1398,14 @@ def run_pipeline_movement(
     is_demo = _is_demo_reader(reader)
     snaps = reader.rows("snapshots")
     snap_days = sorted({local_date(s["taken_at"], timezone_name=tz_name) for s in snaps})
-    earliest_history_day = snap_days[0] if snap_days else None
+    reps_rows = [r for r in reader.rows("reps") if r.get("email")]
+    stage_map = _build_history_stage_map(reader, pipe_id, state)
+    history_syncing = _is_history_syncing(state)
+
+    earliest_meta_at = reader.earliest_history_at(pipe_id) if hasattr(reader, "earliest_history_at") else None
+    earliest_meta_day = local_date(earliest_meta_at, timezone_name=tz_name) if earliest_meta_at is not None else None
+    earliest_candidates = [d for d in (earliest_meta_day, snap_days[0] if snap_days else None) if d is not None]
+    earliest_history_day = min(earliest_candidates) if earliest_candidates else None
 
     obs_raw = state.get("hubspot.last_poll_at")
     obs_dt = datetime.fromisoformat(obs_raw) if obs_raw else datetime.now(UTC)
@@ -1224,11 +1417,22 @@ def run_pipeline_movement(
         for d in mirror_deals
         if d.get("hubspot_id") and d.get("createdate") is not None
     }
+    if hasattr(reader, "deal_created_at_map"):
+        for hid, dt_val in (reader.deal_created_at_map() or {}).items():
+            if dt_val is not None:
+                created_at_by_id.setdefault(str(hid), dt_val)
+
+    book_cache: dict[tuple[date, bool], dict[str, Any] | None] = {}
 
     def _resolve_day_book(target_day: date, *, allow_mirror: bool = False) -> dict[str, Any] | None:
+        cache_key = (target_day, allow_mirror)
+        if cache_key in book_cache:
+            return book_cache[cache_key]
+
+        # 1 & 2: Exact workspace-day live snapshot > demo history snapshot.
         snap = _exact_snapshot_for_day(snaps, target_day, tz_name=tz_name)
         if snap is not None:
-            return {
+            book: dict[str, Any] | None = {
                 "snapshot_id": str(snap["snapshot_id"]),
                 "taken_at": snap["taken_at"],
                 "is_demo": bool(snap.get("is_demo")),
@@ -1237,8 +1441,9 @@ def run_pipeline_movement(
                 "is_current_mirror": False,
                 "_deals": _snapshot_deals(reader, snap["snapshot_id"]),
             }
-        if allow_mirror and target_day == as_of_day and mirror_deals:
-            return {
+        # 3: On as_of_day for T_end, fall back to current synced mirror.
+        elif allow_mirror and target_day == as_of_day and mirror_deals:
+            book = {
                 "snapshot_id": None,
                 "taken_at": obs_dt,
                 "is_demo": is_demo,
@@ -1247,12 +1452,28 @@ def run_pipeline_movement(
                 "is_current_mirror": True,
                 "_deals": list(mirror_deals),
             }
-        return None
+        # 4: Reconstructed point-in-time book from deal_property_history for past dates.
+        else:
+            book = _reconstruct_day_book(
+                reader,
+                state=state,
+                mirror_deals=mirror_deals,
+                reps_rows=reps_rows,
+                stage_map=stage_map,
+                pipeline_id=pipe_id,
+                day=target_day,
+                as_of_day=as_of_day,
+                tz_name=tz_name,
+                history_syncing=history_syncing,
+            )
+
+        book_cache[cache_key] = book
+        return book
 
     def _bmeta(book: dict[str, Any] | None) -> dict[str, Any] | None:
         if not book:
             return None
-        return {
+        meta: dict[str, Any] = {
             "snapshot_id": book["snapshot_id"],
             "taken_at": book["taken_at"].astimezone(tz).isoformat(),
             "is_demo": book["is_demo"],
@@ -1260,6 +1481,9 @@ def run_pipeline_movement(
             "source_basis": book["source_basis"],
             "is_current_mirror": book.get("is_current_mirror", False),
         }
+        if book.get("source_basis") == "reconstructed" and book.get("_book"):
+            meta["history_disclosure"] = book["_book"]["history_disclosure"]
+        return meta
 
     is_custom = window == "custom" or (start_date is not None and end_date is not None)
     if is_custom:
@@ -1279,6 +1503,8 @@ def run_pipeline_movement(
             raise QueryError(str(exc)) from None
         target_period = custom_spec["period"]
         q_start = custom_spec["quarter_start"]
+        q_end = custom_spec["quarter_end"]
+        as_of_end_day = custom_spec["end_day"]
         ordered_keys = ("custom",)
         bounds_map = {"custom": custom_spec}
         selected_key = "custom"
@@ -1289,45 +1515,66 @@ def run_pipeline_movement(
             raise QueryError(str(exc)) from None
         target_period = wb["period"]
         q_start = wb["quarter_start"]
+        q_end = wb["quarter_end"]
+        as_of_end_day = wb["end_day"]
         ordered_keys = tuple(wb["windows"].keys())
         bounds_map = wb["windows"]
         selected_key = window if window in bounds_map else rp_movement.DEFAULT_WINDOW
 
+    primary_end_book = _resolve_day_book(as_of_end_day, allow_mirror=(as_of_end_day == as_of_day))
+    primary_open_total: Decimal | None = None
+    primary_open_count: int | None = None
+    if primary_end_book is not None:
+        primary_open_total, primary_open_count = rp_movement.open_pipeline_summary(
+            primary_end_book["_deals"],
+            period=target_period,
+            pipeline_id=pipe_id,
+            periods={target_period: (q_start, q_end)},
+            fy_start_month=fy_month,
+        )
+
     windows_result: dict[str, dict[str, Any]] = {}
+    used_books: list[dict[str, Any]] = []
     for wkey in ordered_keys:
         wspec = bounds_map[wkey]
-        s_day = wspec["start_day"]
+        requested_start_day = wspec["start_day"]
+        requested_from_day = wspec["from_day"]
         e_day = wspec["end_day"]
-        from_day = wspec["from_day"]
-        start_book = _resolve_day_book(s_day, allow_mirror=False)
+        start_book = _resolve_day_book(requested_start_day, allow_mirror=False)
         end_book = _resolve_day_book(e_day, allow_mirror=(e_day == as_of_day))
         custom_label = wspec.get("label") if wkey == "custom" else None
         custom_phrase = wspec.get("phrase") if wkey == "custom" else None
 
         if start_book is None or end_book is None:
+            if start_book is not None:
+                used_books.append(start_book)
+            if end_book is not None:
+                used_books.append(end_book)
             missing_parts = []
             if start_book is None:
-                missing_parts.append(f"start snapshot ({s_day.isoformat()})")
+                missing_parts.append(f"no snapshot or completed HubSpot history for {_format_day(requested_start_day)}")
             if end_book is None:
-                missing_parts.append(f"end snapshot ({e_day.isoformat()})")
-            reason = f"Missing exact {' and '.join(missing_parts)} for {wkey}."
-            cur_open_total: Decimal | None = None
-            cur_open_count: int | None = None
-            if end_book is not None:
+                missing_parts.append(f"no snapshot or completed HubSpot history for {_format_day(e_day)}")
+            reason = "; ".join(missing_parts)
+            cur_open_total = primary_open_total
+            cur_open_count = primary_open_count
+            if end_book is not None and end_book is not primary_end_book:
                 cur_open_total, cur_open_count = rp_movement.open_pipeline_summary(
                     end_book["_deals"],
                     period=target_period,
                     pipeline_id=pipe_id,
+                    periods={target_period: (q_start, q_end)},
                     fy_start_month=fy_month,
                 )
             win_out = rp_movement.unavailable_window(
                 period=target_period,
                 window=wkey,
-                start_day=s_day,
+                start_day=requested_start_day,
                 end_day=e_day,
-                from_day=from_day,
+                from_day=requested_from_day,
                 reason=reason,
                 label=custom_label,
+                syncing=history_syncing,
                 current_open=cur_open_total,
                 current_open_count=cur_open_count,
                 start_boundary=_bmeta(start_book),
@@ -1336,28 +1583,136 @@ def run_pipeline_movement(
             windows_result[wkey] = win_out
             continue
 
+        # Entire requested range predates HubSpot property history (reconstructed end boundary).
+        if (
+            end_book.get("source_basis") == "reconstructed"
+            and earliest_meta_day is not None
+            and e_day < earliest_meta_day
+        ):
+            windows_result[wkey] = rp_movement.unavailable_window(
+                period=target_period,
+                window=wkey,
+                start_day=requested_start_day,
+                end_day=e_day,
+                from_day=requested_from_day,
+                label=custom_label,
+                reason=(
+                    f"HubSpot deal property history starts {_format_day(earliest_meta_day)}; "
+                    f"choose dates on or after {_format_day(earliest_meta_day)}"
+                ),
+                start_boundary=_bmeta(start_book),
+                end_boundary=_bmeta(end_book),
+                syncing=history_syncing,
+                current_open=primary_open_total,
+                current_open_count=primary_open_count,
+                history_starts_date=earliest_meta_day.isoformat(),
+            )
+            continue
+
+        # Auto-anchor start date to earliest available history when requested_start_day predates
+        # HubSpot property history (e.g., mid-quarter migration), preventing fake $0 Start open.
+        effective_start_day = requested_start_day
+        effective_from_day = requested_from_day
+        anchored_history_day: date | None = None
+        if (
+            start_book.get("source_basis") == "reconstructed"
+            and earliest_meta_day is not None
+            and requested_start_day < earliest_meta_day
+        ):
+            start_open_check, _ = rp_movement.open_pipeline_summary(
+                start_book["_deals"],
+                period=target_period,
+                pipeline_id=pipe_id,
+                periods={target_period: (q_start, q_end)},
+                fy_start_month=fy_month,
+            )
+            if start_open_check == 0:
+                mid_snaps = [
+                    local_date(s["taken_at"], timezone_name=tz_name)
+                    for s in snaps
+                    if requested_start_day < local_date(s["taken_at"], timezone_name=tz_name) < earliest_meta_day
+                ]
+                anchor_day = min(mid_snaps) if mid_snaps else earliest_meta_day
+                if anchor_day >= e_day:
+                    windows_result[wkey] = rp_movement.unavailable_window(
+                        period=target_period,
+                        window=wkey,
+                        start_day=requested_start_day,
+                        end_day=e_day,
+                        from_day=requested_from_day,
+                        label=custom_label,
+                        reason=(
+                            f"HubSpot deal property history starts {_format_day(anchor_day)}; "
+                            f"movement will appear once changes occur after {_format_day(anchor_day)}"
+                        ),
+                        start_boundary=_bmeta(start_book),
+                        end_boundary=_bmeta(end_book),
+                        syncing=history_syncing,
+                        current_open=primary_open_total,
+                        current_open_count=primary_open_count,
+                        history_starts_date=anchor_day.isoformat(),
+                    )
+                    continue
+                anchored_book = _resolve_day_book(anchor_day, allow_mirror=False)
+                if anchored_book is not None:
+                    start_book = anchored_book
+                    effective_start_day = anchor_day
+                    effective_from_day = anchor_day
+                    anchored_history_day = anchor_day
+
+        used_books.append(start_book)
+        used_books.append(end_book)
+
+        start_eod = datetime.combine(effective_start_day, time.max, tz)
+        t_start = min(start_book["taken_at"], start_eod) if start_book["snapshot_id"] is not None else start_eod
+        t_end = end_book["taken_at"]
+        effective_label = (
+            rp_movement.format_date_range(effective_from_day, e_day) if wkey == "custom" else custom_label
+        )
+        effective_phrase = (
+            rp_movement.custom_window_phrase(effective_from_day, e_day) if wkey == "custom" else custom_phrase
+        )
+
         win_out = rp_movement.compute_movement(
             start_deals=start_book["_deals"],
             end_deals=end_book["_deals"],
             period=target_period,
             window=wkey,
-            t_start=start_book["taken_at"],
-            t_end=end_book["taken_at"],
+            t_start=t_start,
+            t_end=t_end,
             pipeline_id=pipe_id,
             portal_id=portal_id,
             created_at_by_id=created_at_by_id,
+            periods={target_period: (q_start, q_end)},
             fy_start_month=fy_month,
-            from_day=from_day,
-            label=custom_label,
-            window_phrase=custom_phrase,
+            from_day=effective_from_day,
+            label=effective_label,
+            window_phrase=effective_phrase,
         )
-        win_out["source_basis"] = (
-            "demo history"
-            if (start_book["is_demo"] or end_book["is_demo"])
-            else "live"
-        )
+        basis, basis_label, hist_disc, hist_warnings = _combine_movement_basis(start_book, end_book)
+        win_out["source_basis"] = basis
+        win_out["basis_label"] = basis_label
         win_out["start_boundary"] = _bmeta(start_book)
         win_out["end_boundary"] = _bmeta(end_book)
+        if hist_disc is not None:
+            win_out["history_disclosure"] = hist_disc
+            win_out["truncated_deal_count"] = hist_disc["truncated_deals"]
+        if anchored_history_day is not None:
+            win_out["history_starts_date"] = anchored_history_day.isoformat()
+            win_out["history_anchored"] = True
+            win_out["requested_start_date"] = requested_start_day.isoformat()
+            win_out["requested_from_date"] = requested_from_day.isoformat()
+        elif (
+            win_out["start_open"] == 0
+            and win_out["end_open"] > 0
+            and start_book.get("source_basis") == "reconstructed"
+            and earliest_meta_at is not None
+            and earliest_meta_day is not None
+            and rp_history.instant(earliest_meta_at) > rp_history.instant(t_start)
+        ):
+            win_out["history_starts_date"] = earliest_meta_day.isoformat()
+        if hist_warnings:
+            win_out["warnings"] = sorted(set(win_out.get("warnings") or []) | set(hist_warnings))
         windows_result[wkey] = win_out
 
     if selected_key not in windows_result or windows_result[selected_key]["status"] != "ok":
@@ -1368,6 +1723,44 @@ def run_pipeline_movement(
     selected = windows_result[selected_key]
     windows_clean = {k: {wk: wv for wk, wv in v.items() if wk != "lineage"} for k, v in windows_result.items()}
     any_ready = any(w["status"] == "ok" for w in windows_result.values())
+
+    all_reconstructed = [
+        b["_book"] for b in used_books if b.get("source_basis") == "reconstructed" and b.get("_book")
+    ]
+    overall_disclosure = (
+        rp_history.disclosure(
+            set().union(*(b["evaluated_ids"] for b in all_reconstructed)),
+            set().union(*(b["truncated_ids"] for b in all_reconstructed)),
+            set().union(*(b["missing_createdate_ids"] for b in all_reconstructed)),
+        )
+        if all_reconstructed
+        else None
+    )
+    overall_warnings = sorted(
+        {
+            *(w for win in windows_result.values() for w in (win.get("warnings") or [])),
+            *(w for b in all_reconstructed for w in b["warnings"]),
+        }
+    )
+
+    overall_basis = (
+        selected["source_basis"]
+        if selected["status"] == "ok"
+        else "reconstructed"
+        if all_reconstructed
+        else "demo history"
+        if any(b.get("source_basis") == "demo history" for b in used_books)
+        else "live"
+        if any_ready
+        else "cannot_compute"
+    )
+
+    notes = [
+        "Every open-pipeline movement reconciles exactly: Start open + New + Pulled in + Upsized - Closed won - Slipped - Closed lost - Downsized = End open."
+    ]
+    if overall_disclosure is not None:
+        notes.append(overall_disclosure["note"])
+    notes.extend(overall_warnings)
 
     unique_ids: set[str] = set()
     for win in windows_result.values():
@@ -1390,9 +1783,10 @@ def run_pipeline_movement(
         "pipeline_id": pipe_id,
         "pipeline_label": pipe_label,
         "is_demo": is_demo,
-        "source_basis": selected.get("source_basis") or ("demo history" if is_demo else "live"),
+        "source_basis": overall_basis,
         "status": selected["status"],
         "reason": selected.get("reason"),
+        "history_syncing": history_syncing,
         "display_state": "ready" if any_ready else "unavailable",
         "headline": selected["headline"],
         "dashboard_headline": selected["headline"],
@@ -1418,10 +1812,12 @@ def run_pipeline_movement(
             "rule": "All selected-pipeline open deals in target fiscal quarter; no goals required",
         },
         "freshness": _freshness(reader),
-        "notes": [
-            "Every open-pipeline movement reconciles exactly: Start open + New + Pulled in + Upsized - Closed won - Slipped - Closed lost - Downsized = End open."
-        ],
+        "notes": notes,
+        "warnings": overall_warnings,
     }
+    if overall_disclosure is not None:
+        out["history_disclosure"] = overall_disclosure
+        out["truncated_deal_count"] = overall_disclosure["truncated_deals"]
     if earliest_history_day is not None:
         out["earliest_history_date"] = earliest_history_day.isoformat()
     return out

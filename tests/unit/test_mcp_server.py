@@ -85,6 +85,8 @@ def _list_tools_sync(server):
 
 def test_universal_mcp_surface_budgets_and_zero_retired_tools():
     assert len(STAGE1_INSTRUCTIONS) <= 2_400, f"Instructions too long: {len(STAGE1_INSTRUCTIONS)} chars"
+    assert "render at most one App frame per turn" in STAGE1_INSTRUCTIONS
+    assert "include_ui=true" in STAGE1_INSTRUCTIONS
 
     server = create_server(demo=True)
     tools = _list_tools_sync(server)
@@ -92,6 +94,10 @@ def test_universal_mcp_surface_budgets_and_zero_retired_tools():
 
     assert tool_names == (EXPECTED_MODEL_TOOLS | EXPECTED_APP_ONLY_TOOLS)
     assert not (tool_names & RETIRED_LEGACY_TOOLS)
+
+    rp_tool = next(t for t in tools if t.name == "run_package")
+    assert "once per turn" in (rp_tool.description or "")
+    assert "include_ui=false" in (rp_tool.description or "")
 
     # Verify visibility tags distinguish the 7 app-only tools cleanly.
     app_only_found = set()
@@ -130,6 +136,9 @@ def test_demo_mode_runs_all_7_official_packages_with_headless_parity():
         headless = _call_tool_sync(server, "run_package", {"package": slug, "include_ui": False})
         assert not headless.is_error, f"{slug} headless failed: {headless.content}"
         assert headless.meta is None
+        assert len(headless.content) == 1
+        assert headless.content[0].text.startswith("{"), f"{slug} headless content must emit JSON object"
+        assert json.loads(headless.content[0].text) == headless.structured_content
         headless_bytes = len(json.dumps(headless.structured_content, default=str).encode("utf-8"))
         assert headless_bytes <= 120_000, f"{slug} headless exceeded 120 KB: {headless_bytes} B"
 
@@ -137,12 +146,33 @@ def test_demo_mode_runs_all_7_official_packages_with_headless_parity():
         assert not ui_res.is_error, f"{slug} UI failed: {ui_res.content}"
         assert ui_res.meta is not None
         assert ui_res.meta["ui"]["resourceUri"] == app_shell.URI
+        assert ui_res.meta["ui/resourceUri"] == app_shell.URI
+        assert len(ui_res.content) == 2, f"{slug} UI result must emit [banner, governed_narrative]"
+        assert ui_res.content[0].text.startswith(f"Package v2 HTML App included for {slug}@")
+        narrative_bytes = len(ui_res.content[1].text.encode("utf-8"))
+        assert narrative_bytes <= 16_000, f"{slug} UI narrative exceeded 16 KB: {narrative_bytes} B"
+        narrative = json.loads(ui_res.content[1].text)
+        assert narrative["citation"] == ui_res.structured_content["package"]["citation"]
+        assert narrative["headline"] == ui_res.structured_content["headline"]
+        assert narrative["as_of"] == ui_res.structured_content["as_of"]
+        assert isinstance(narrative["freshness"], dict)
+        assert [o["id"] for o in narrative["outputs"]] == [o["id"] for o in ui_res.structured_content["outputs"]]
+        if slug == "revenue_pulse":
+            assert isinstance(narrative.get("executive_kpis"), list) and len(narrative["executive_kpis"]) >= 4
+            assert isinstance(narrative.get("overview"), dict) and "calendar" in narrative["overview"]
+            assert isinstance(narrative.get("strategy_outlook"), dict) and narrative["strategy_outlook"]
+            assert isinstance(narrative.get("analyst_brief"), dict) and narrative["analyst_brief"]
         packed = ui_res.meta["package_v2_payload"]
         assert packed["encoding"] == "gzip+base64"
         unpacked = json.loads(gzip.decompress(base64.b64decode(packed["data"])).decode("utf-8"))
         assert unpacked["schema_version"] == 2
         assert unpacked["package"]["name"] == slug
         assert unpacked["is_demo"] is True
+        if slug == "revenue_pulse":
+            assert unpacked["workflows"] == []
+            assert desc.structured_content.get("workflows", []) == []
+        elif slug == "ml_forecast":
+            assert len(unpacked["workflows"]) >= 1
 
         # Exact numeric & contract parity between headless and UI runs!
         assert headless.structured_content["package"]["citation"] == ui_res.structured_content["package"]["citation"]
@@ -500,7 +530,10 @@ def test_revenue_pulse_movement_range_and_owner_plan_q_plus_one_and_live_stalene
     packed = ui_owner["meta"]["package_v2_payload"]
     unpacked = json.loads(gzip.decompress(base64.b64decode(packed["data"])).decode("utf-8"))
     recs = unpacked["base_dashboard"].get("recommended_views") or []
-    assert any(r.get("horizon") == "next_quarter" or r.get("cta_label") == "Plan Q+1" for r in recs)
+    plan_q1 = next((r for r in recs if r.get("horizon") == "next_quarter" or r.get("cta_label") == "Plan Q+1"), None)
+    assert plan_q1 is not None
+    assert all("q_plus_one_plan" not in str(r.get("prompt") or "") for r in recs)
+    assert all("Run workflow" not in str(r.get("prompt") or "") for r in recs)
 
     # 3. Non-demo stale sync timestamps STILL report stale=True (demo suppression never hides real staleness).
     now = datetime(2026, 12, 14, 16, 0, tzinfo=UTC)

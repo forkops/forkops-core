@@ -308,7 +308,7 @@ def build_revenue_pulse_bundle(
                 "horizon": "next_quarter",
                 "impact_label": f"{fmt.money(proj)} proj"[:32],
                 "cta_label": "Plan Q+1",
-                "prompt": f"Run workflow q_plus_one_plan on revenue_pulse to inspect the {q_next} forward coverage bridge.",
+                "prompt": f"Inspect the {q_next} forward_coverage output in revenue_pulse and help me build a {q_next} pipeline creation plan.",
             }
             recommended_views = [*recommended_views[:2], rec_item]
 

@@ -392,6 +392,13 @@ export function mountPipelineBridge({
     updateSegChecked();
 
     bridgeWrap.replaceChildren();
+    if (w.state === 'syncing') {
+      const box = el('div', '', 'fo-syncing-field', { role: 'status', 'aria-live': 'polite' });
+      const lbl = el('span', '', 'fo-syncing-label');
+      lbl.append(el('span', '', 'fo-syncing-dot', { 'aria-hidden': 'true' }), el('span', 'Building pipeline history…'));
+      box.append(lbl, el('p', w.support || 'Deal property history is finishing its initial backfill. Refresh shortly for the full bridge.'));
+      bridgeWrap.append(box); updateCrumbs(); onOpenChange?.(false); return syncUrl();
+    }
     if (w.state === 'cant_compute') {
       const cc = el('div', '', 'fo-cc-field');
       cc.append(el('span', 'can’t compute', 'fo-cc'), el('p', w.support || 'Pipeline movement history is unavailable for this window.'));

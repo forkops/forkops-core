@@ -4,6 +4,21 @@ All notable changes to **ForkOps Core** (`forkops-core`) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-12-14
+
+### Fixed
+
+- **Single `run_package` Call & Headless JSON Parity**
+  - Default `run_package(include_ui=True)` now returns BOTH the interactive SEP-1865 MCP App and a compact governed JSON narrative (`texts=[banner, json]`, strictly `<= 16 KB` across all 7 official packages, including `executive_kpis`, `overview`, `strategy_outlook`, and `analyst_brief` for `revenue_pulse`) plus `"ui/resourceUri"` in `_meta`, eliminating duplicate `run_package` calls in interactive chat.
+  - Headless `run_package(include_ui=False)` now emits canonical JSON text (`text=None` → `json.dumps(structured)`) and the MCP App shell renders a calm non-error status notice rather than an error card when `include_ui=False` completes cleanly.
+  - Updated `STAGE1_INSTRUCTIONS` and the `run_package` tool description to instruct calling `run_package` once per turn (`render at most one App frame per turn`) while keeping `instructions <= 2,400 chars` and `tools/list <= 38,000 B`.
+- **On-Demand Historical Snapshot Reconstruction & Calm `"syncing"` Loading State**
+  - Added `Reader.deal_history(cutoff)`, `Reader.deal_created_at_map()`, and `Reader.earliest_history_at(pipeline_id)` (memoized under `cached_reads()`, returning empty cleanly on `DemoMemoryReader`) and persisted `hubspot.history_stage_map` + `hubspot.history_backfill_completed_at` in `SyncEngine`.
+  - Wired Step 4 point-in-time reconstruction (`reconstruct_deals_as_of`) and mid-quarter history auto-anchor (`history_anchored`, `history_starts_date`, `history_disclosure`) into `revenue_pulse` Pipeline Movement (and prior-period Coverage books), gated cleanly so partial history never leaks while backfill is pending.
+  - Added a dedicated calm `"syncing"` state across `revenue_interactive.py` and the SEP-1865 UI (`dashboard-validate.js`, `dashboard-core.js`, `drilldown.js`, `components.css`) showing a warm-paper loading panel (`"Building pipeline history…"`) instead of a `"can’t compute"` hatched box while background deal history finishes syncing.
+- **Cleaner Default `revenue_pulse` Shell**
+  - Removed the `WORKFLOWS` strip (`packages/revenue_pulse/workflows/` and `workflow_order`) from default `revenue_pulse`, updated its `Plan Q+1` CTA prompt to inspect `forward_coverage` directly, and regenerated `packages/revenue_pulse/forkops.lock` while preserving full workflow support for packages and forks that declare workflows.
+
 ## [1.0.0] - 2026-12-14
 
 Initial Apache-2.0 open-source release of ForkOps Core — an agent-first GTM operational engine and official RevOps package suite built on vanilla PostgreSQL 16+.

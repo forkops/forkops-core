@@ -11,6 +11,7 @@ Guarantees:
 
 from __future__ import annotations
 
+import json
 import logging
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
@@ -345,11 +346,42 @@ class SyncEngine:
                 if deleted_ids:
                     clear_pending_history(self.store, sorted(deleted_ids), started)
 
+            if stage_rows:
+                history_stage_map: dict[str, dict[str, str]] = {}
+                for sr in stage_rows:
+                    pid = str(sr["pipeline_id"])
+                    sid = str(sr["stage_id"])
+                    cls = str(sr.get("stage_class") or "").strip().lower()
+                    label = (
+                        "Closed won"
+                        if cls == "closed_won"
+                        else "Closed lost"
+                        if cls == "closed_lost"
+                        else str(sr.get("stage_label") or sid)
+                    )
+                    history_stage_map.setdefault(pid, {})[sid] = label
+                self.store.set_state(
+                    f"{self.connector.connector_id}.history_stage_map",
+                    json.dumps(history_stage_map, sort_keys=True),
+                    started,
+                )
+
             if include_history:
                 if raw_history:
                     history_rev_count, _ = upsert_history(self.store, raw_history, synced_at=started)
                 if pending_ids:
                     clear_pending_history(self.store, history_deal_ids, started)
+                remaining_pending = pending_history_ids(self.store)
+                if (
+                    self.connector.capabilities.supports_property_history
+                    and not remaining_pending
+                    and (history_deal_ids or deal_rows or bool(self.store.object_ids("deals")))
+                ):
+                    self.store.set_state(
+                        f"{self.connector.connector_id}.history_backfill_completed_at",
+                        started.isoformat(),
+                        started,
+                    )
             elif self.connector.capabilities.supports_property_history and deal_rows:
                 enqueue_pending_history(self.store, [d["hubspot_id"] for d in deal_rows], started)
 

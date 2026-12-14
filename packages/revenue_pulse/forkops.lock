@@ -3,5 +3,5 @@ package: revenue_pulse
 upstream: null
 core_abi: '1.0'
 tier: L3
-compiled_spec_sha256: f52914b5959aa964d780209387aa636f2de0897474138b2a01fd0276884f379f
+compiled_spec_sha256: 80d17cebed3a67a911395b2477bfc2cffd7a5d6d8743a5cb08e44b8fc6568582
 health_contract_sha256: 5adb8ad1270cbc157aea365063801f70a9b6d9c1b805e9b6f214521887be910e

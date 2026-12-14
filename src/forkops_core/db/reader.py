@@ -93,8 +93,11 @@ class Reader:
         self._rls_scope_factory = rls_scope_factory
         self._cache_depth = 0
         self._rows_cache: dict[tuple[str, str | None], list[dict[str, Any]]] | None = None
+        self._deal_history_cache: dict[Any, list[dict[str, Any]]] = {}
         self._deal_history_meta_cache: list[dict[str, Any]] | None = None
         self._deal_history_stream_cache: dict[tuple[str, ...], list[dict[str, Any]]] = {}
+        self._deal_created_at_cache: dict[str, Any] | None = None
+        self._earliest_history_at_cache: dict[str, Any] = {}
 
     @contextmanager
     def rls_scope(self):
@@ -111,16 +114,22 @@ class Reader:
         self._cache_depth += 1
         if self._cache_depth == 1:
             self._rows_cache = {}
+            self._deal_history_cache = {}
             self._deal_history_meta_cache = None
             self._deal_history_stream_cache = {}
+            self._deal_created_at_cache = None
+            self._earliest_history_at_cache = {}
         try:
             yield self
         finally:
             self._cache_depth -= 1
             if self._cache_depth == 0:
                 self._rows_cache = None
+                self._deal_history_cache = {}
                 self._deal_history_meta_cache = None
                 self._deal_history_stream_cache = {}
+                self._deal_created_at_cache = None
+                self._earliest_history_at_cache = {}
 
     def rows(self, table: str, snapshot_id: UUID | str | None = None) -> list[dict[str, Any]]:
         if table not in ALLOWED_READ_TABLES:
@@ -157,6 +166,114 @@ class Reader:
 
     def sync_state_map(self) -> dict[str, str]:
         return {str(r["key"]): str(r["value"]) for r in self.rows("sync_state") if r.get("value") is not None}
+
+    def deal_history(self, cutoff: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Return latest property revisions <= cutoff and metadata joined to active deals."""
+        if self.conn is None:
+            return [], []
+        caching = self._rows_cache is not None
+        with self.rls_scope():
+            if caching and cutoff in self._deal_history_cache:
+                history = self._deal_history_cache[cutoff]
+            else:
+                history = list(
+                    self.conn.execute(
+                        """
+                        SELECT DISTINCT ON (h.hubspot_id, h.property_name)
+                            h.hubspot_id, h.property_name, h.value, h.observed_at
+                        FROM public.deal_property_history h
+                        JOIN public.deals d USING (team_id, hubspot_id)
+                        WHERE h.team_id = %s AND h.observed_at <= %s
+                        ORDER BY h.hubspot_id, h.property_name, h.observed_at DESC
+                        """,
+                        (self.team_id, cutoff),
+                    ).fetchall()
+                )
+                if caching:
+                    self._deal_history_cache[cutoff] = history
+            if caching and self._deal_history_meta_cache is not None:
+                metadata = self._deal_history_meta_cache
+            else:
+                metadata = list(
+                    self.conn.execute(
+                        """
+                        SELECT h.hubspot_id, h.property_name,
+                            h.deal_created_at, h.oldest_observed_at, h.hit_revision_cap
+                        FROM public.deal_history_meta h
+                        JOIN public.deals d USING (team_id, hubspot_id)
+                        WHERE h.team_id = %s
+                        """,
+                        (self.team_id,),
+                    ).fetchall()
+                )
+                if caching:
+                    self._deal_history_meta_cache = metadata
+        if caching:
+            return list(history), list(metadata)
+        return history, metadata
+
+    def deal_created_at_map(self) -> dict[str, Any]:
+        """Return earliest recorded deal_created_at per active hubspot_id from deal_history_meta."""
+        if self.conn is None:
+            return {}
+        caching = self._rows_cache is not None
+        if caching and self._deal_created_at_cache is not None:
+            return dict(self._deal_created_at_cache)
+        with self.rls_scope():
+            rows = list(
+                self.conn.execute(
+                    """
+                    SELECT DISTINCT ON (h.hubspot_id) h.hubspot_id, h.deal_created_at
+                    FROM public.deal_history_meta h
+                    JOIN public.deals d USING (team_id, hubspot_id)
+                    WHERE h.team_id = %s AND h.deal_created_at IS NOT NULL
+                    ORDER BY h.hubspot_id, h.deal_created_at ASC
+                    """,
+                    (self.team_id,),
+                ).fetchall()
+            )
+        result = {str(r["hubspot_id"]): r["deal_created_at"] for r in rows}
+        if caching:
+            self._deal_created_at_cache = result
+            return dict(result)
+        return result
+
+    def earliest_history_at(self, pipeline_id: str | None = None) -> Any:
+        """Return earliest oldest_observed_at across active deals for a pipeline (or all pipelines)."""
+        if self.conn is None:
+            return None
+        cache_key = str(pipeline_id).strip() or "default" if pipeline_id is not None else "__all__"
+        caching = self._rows_cache is not None
+        if caching and cache_key in self._earliest_history_at_cache:
+            return self._earliest_history_at_cache[cache_key]
+        with self.rls_scope():
+            if pipeline_id is not None:
+                row = self.conn.execute(
+                    """
+                    SELECT MIN(h.oldest_observed_at) AS earliest
+                    FROM public.deal_history_meta h
+                    JOIN public.deals d USING (team_id, hubspot_id)
+                    WHERE h.team_id = %s
+                      AND COALESCE(NULLIF(btrim(d.pipeline_id), ''), 'default') = %s
+                      AND h.oldest_observed_at IS NOT NULL
+                    """,
+                    (self.team_id, cache_key),
+                ).fetchone()
+            else:
+                row = self.conn.execute(
+                    """
+                    SELECT MIN(h.oldest_observed_at) AS earliest
+                    FROM public.deal_history_meta h
+                    JOIN public.deals d USING (team_id, hubspot_id)
+                    WHERE h.team_id = %s
+                      AND h.oldest_observed_at IS NOT NULL
+                    """,
+                    (self.team_id,),
+                ).fetchone()
+        earliest = row["earliest"] if row else None
+        if caching:
+            self._earliest_history_at_cache[cache_key] = earliest
+        return earliest
 
     def deal_history_stream(
         self,

@@ -2601,18 +2601,27 @@ def _movement_bridge_window(win_key, win, by_bucket, owner_labels, *, period, qu
     range_text = _movement_range_text(win_key, win, quarter_start=quarter_start)
 
     if win["status"] != "ok":
+        is_syncing = bool(win.get("history_syncing"))
         out = {
-            "state": "cant_compute",
+            "state": "syncing" if is_syncing else "cant_compute",
             "label": win["label"],
             "headline": (
-                f"Syncing {p} deal history."
-                if win.get("history_syncing")
+                f"Building {p} pipeline history…"
+                if is_syncing
                 else f"{p} pipeline movement can’t be computed."
             ),
             "support": (
-                "Deal property history is finishing its initial backfill. Refresh shortly for the full bridge."
-                if win.get("history_syncing")
+                "Deal history is syncing in the background — refresh in a moment for the full bridge."
+                if is_syncing
                 else (win.get("reason") or "Snapshot or property history is missing for this window.")
+            ),
+            "reason": (
+                win.get("reason")
+                or (
+                    "Deal history is syncing in the background."
+                    if is_syncing
+                    else "Snapshot or property history is missing for this window."
+                )
             ),
             "start_open": None,
             "end_open": float(win["current_open"]) if win.get("current_open") is not None else None,
@@ -2846,7 +2855,7 @@ def _movement_headline(win):
     when = _movement_when_phrase(win_key, win)
     if win["status"] != "ok":
         if win.get("history_syncing"):
-            return f"Syncing {p} deal history."
+            return f"Building {p} pipeline history…"
         return f"{p} pipeline movement unavailable."
     net = win["net_change"]
     if net > 0:

@@ -149,6 +149,16 @@
   border-radius: var(--radius-xs); min-height: 112px; text-align: center; padding: var(--space-4);
   background-image: repeating-linear-gradient(135deg, transparent 0 7px, var(--grid) 7px 8px); }
 .fo-cc-field p { margin: 0; font: 400 13px/18px var(--font-sans); color: var(--muted); max-width: 44ch; }
+/* Syncing state: calm solid hairline container with subtle pulse dot. - */
+.fo-syncing-field { display: grid; place-items: center; align-content: center; gap: var(--space-2);
+  border: var(--stroke-rule) solid var(--line); border-radius: var(--radius-sm); min-height: 112px;
+  text-align: center; padding: var(--space-4); background: color-mix(in srgb, var(--grid) 35%, var(--surface)); }
+.fo-syncing-field p { margin: 0; font: 400 13px/18px var(--font-sans); color: var(--muted); max-width: 44ch; }
+.fo-syncing-label { display: inline-flex; align-items: center; gap: 8px; font: 500 13px/18px var(--font-sans); color: var(--ink); }
+.fo-syncing-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex-shrink: 0;
+  animation: fo-sync-pulse 1.6s ease-in-out infinite; }
+@keyframes fo-sync-pulse { 0%, 100% { opacity: 0.3; transform: scale(0.85); } 50% { opacity: 1; transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .fo-syncing-dot { animation: none; opacity: 0.7; } }
 .fo-link { color: var(--ink); text-decoration: underline; text-decoration-color: var(--ghost); text-underline-offset: 3px; font-weight: 500; }
 .fo-link:hover { text-decoration-color: var(--ink); }
 .fo-empty { display: grid; place-items: center; min-height: 112px; font: 400 13px/18px var(--font-sans); color: var(--muted); }

@@ -64,8 +64,10 @@ STAGE1_INSTRUCTIONS = (
     "- Use list_packages and describe_package to discover the 7 official packages "
     "(revenue_pulse, ml_forecast, human_forecast, play_calling, mbr_qbr, forecast_call, territory_design) "
     "and any workspace forks.\n"
-    "- Use run_package for all packages (pass include_ui=false for compact headless JSON parity; "
-    "include_ui=true renders the unified SEP-1865 MCP App).\n"
+    "- Use run_package for all packages. Default include_ui=true ALREADY returns BOTH the interactive "
+    "SEP-1865 MCP App AND full governed JSON metrics for analysis: call run_package once per turn "
+    "(render at most one App frame per turn; never follow with include_ui=false in interactive chat — "
+    "reserve include_ui=false strictly for headless/CLI/automation scripts).\n"
     "- Use run_workflow for governed BYO-token playbooks (zero server-side LLM calls) and get_run for saved runs.\n"
     "- Use get_goals / set_goals for unified versioned dimensional goals (forkops_query.v_goals).\n"
     "- Use get_workspace_profile / save_workspace_profile to confirm fiscal calendar, timezone, and revenue field.\n"
@@ -80,12 +82,19 @@ def _ok_result(
     payload: Mapping[str, Any],
     *,
     text: str | None = None,
+    texts: Sequence[str] | None = None,
     meta: dict[str, Any] | None = None,
 ) -> CallToolResult:
     clean = executor.json_safe(payload)
-    body = text or json.dumps(clean, separators=(",", ":"), ensure_ascii=False)
+    if texts is not None:
+        items = [TextContent(type="text", text=t) for t in texts if t]
+        if not items:
+            items = [TextContent(type="text", text=json.dumps(clean, separators=(",", ":"), ensure_ascii=False))]
+    else:
+        body = text or json.dumps(clean, separators=(",", ":"), ensure_ascii=False)
+        items = [TextContent(type="text", text=body)]
     return CallToolResult(
-        content=[TextContent(type="text", text=body)],
+        content=items,
         structuredContent=clean,
         _meta=meta,
         isError=False,
@@ -181,7 +190,9 @@ def create_server(
         title="Run Package",
         description=(
             "Run any official package or workspace fork deterministically. "
-            "Pass include_ui=false for compact headless JSON parity."
+            "Default include_ui=true returns BOTH the interactive MCP App and full governed JSON metrics for analysis; "
+            "call once per turn (render at most one App frame per turn; never follow with include_ui=false in interactive chat — "
+            "reserve include_ui=false strictly for headless/CLI/automation scripts)."
         ),
         resource_uri=app_shell.URI,
         visibility=["model", "app"],
@@ -247,7 +258,12 @@ def create_server(
                         refresh=refresh,
                         on_refresh=on_refresh,
                     )
-            return _ok_result(res["structured_content"], text=res["text"], meta=res["meta"])
+            return _ok_result(
+                res["structured_content"],
+                text=res.get("text"),
+                texts=res.get("texts"),
+                meta=res["meta"],
+            )
         except Exception as exc:
             _raise_tool_error(exc)
 
@@ -291,7 +307,12 @@ def create_server(
                     refresh=refresh,
                     on_refresh=on_refresh,
                 )
-            return _ok_result(res["structured_content"], text=res["text"], meta=res["meta"])
+            return _ok_result(
+                res["structured_content"],
+                text=res.get("text"),
+                texts=res.get("texts"),
+                meta=res["meta"],
+            )
         except Exception as exc:
             _raise_tool_error(exc)
 

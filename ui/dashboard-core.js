@@ -1213,6 +1213,12 @@ export function renderDashboardCore(document, root, data, actions = {}) {
       box.append(el('span', 'can’t compute', 'fo-cc'), el('h3', card.empty_heading && card.empty_heading !== card.headline ? card.empty_heading : 'Set goals with set_goals or goals.yaml to unlock quota coverage', 'empty-heading'));
       if (card.empty) box.append(el('p', card.empty, 'empty-state'));
       section.append(box);
+    } else if (!hasBridge && card.chart_state === 'syncing' && !card.charts.length) {
+      const box = el('div', '', 'fo-syncing-field', { role: 'status', 'aria-live': 'polite' });
+      const lbl = el('span', '', 'fo-syncing-label');
+      lbl.append(el('span', '', 'fo-syncing-dot', { 'aria-hidden': 'true' }), el('span', 'Building pipeline history…'));
+      box.append(lbl, el('p', card.empty || card.support || 'Deal property history is finishing its initial backfill. Refresh shortly for the full bridge.'));
+      section.append(box);
     } else if (!hasBridge && card.chart_state === 'cant_compute' && !card.charts.length) {
       const box = el('div', '', 'fo-cc-field');
       box.append(el('span', 'can’t compute', 'fo-cc'), el('p', card.empty || card.support || 'This metric cannot be computed from current history.'));
@@ -1230,7 +1236,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
       const loadCustomRange = typeof actions.loadMovementRange === 'function'
         ? async (req) => {
             const res = await actions.loadMovementRange(req);
-            if (!res || typeof res !== 'object' || !res.window || !['ready', 'zero', 'cant_compute'].includes(res.window.state) || !Array.isArray(res.window.buckets)) {
+            if (!res || typeof res !== 'object' || !res.window || !['ready', 'zero', 'cant_compute', 'syncing'].includes(res.window.state) || !Array.isArray(res.window.buckets)) {
               throw new Error('Invalid custom movement range response.');
             }
             return res;

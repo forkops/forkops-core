@@ -17,7 +17,3 @@ starter_metrics:
   - where_we_win
 view_order:
   - revenue_pulse
-workflow_order:
-  - executive_brief
-  - pipeline_review
-  - q_plus_one_plan

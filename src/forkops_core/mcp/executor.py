@@ -46,6 +46,7 @@ from forkops_core.protocols.auth import ActorContext
 from forkops_core.time import canonicalize_timezone, local_date, utcnow, validate_fy_start_month
 
 HEADLESS_MAX_BYTES = 120_000
+NARRATIVE_MAX_BYTES = 16_000
 MAX_DEALS_INDEX = 2_000
 
 
@@ -503,6 +504,282 @@ def _strip_heavy_lineage(obj: Any, *, max_list: int = 30) -> Any:
     return obj
 
 
+def _compact_narrative_outputs(outputs: Any, *, max_list: int = 6) -> Any:
+    """Keep all declared outputs' key numbers/headlines while dropping bulky nested arrays & repeated boilerplate."""
+    if not isinstance(outputs, list):
+        return _strip_heavy_lineage(outputs, max_list=max_list)
+
+    def _prune(obj: Any) -> Any:
+        if isinstance(obj, dict):
+            out: dict[str, Any] = {}
+            for k, v in obj.items():
+                if k in {
+                    "table_markdown",
+                    "rows_omitted",
+                    "excluded_missing_amount",
+                    "notes",
+                    "guidance",
+                    "context",
+                    "freshness",
+                    "owner_labels",
+                    "definition_version",
+                    "source_definition_version",
+                    "daily_fractions",
+                    "alignments",
+                    "windows",
+                    "buckets",
+                    "monthly",
+                    "by_rep",
+                    "by_stage",
+                    "start_boundary",
+                    "end_boundary",
+                    "in_window_closed_summary",
+                    "non_team_reps",
+                    "members",
+                    "field_coverage",
+                    "dimensions",
+                    "calibration",
+                }:
+                    if k == "alignments" and isinstance(v, Mapping):
+                        out[k] = {
+                            ak: {
+                                fk: fv
+                                for fk, fv in av.items()
+                                if fk not in {"rows", "series", "points", "daily"}
+                            }
+                            for ak, av in v.items()
+                            if isinstance(av, Mapping)
+                        }
+                    elif k == "windows" and isinstance(v, Mapping):
+                        out[k] = {
+                            wk: {
+                                fk: fv
+                                for fk, fv in wv.items()
+                                if fk in {
+                                    "window",
+                                    "label",
+                                    "status",
+                                    "headline",
+                                    "start_date",
+                                    "end_date",
+                                    "start_open",
+                                    "end_open",
+                                    "net_change",
+                                    "new",
+                                    "pulled_in",
+                                    "upsized",
+                                    "closed_won",
+                                    "slipped",
+                                    "closed_lost",
+                                    "downsized",
+                                    "history_syncing",
+                                    "history_anchored",
+                                    "history_starts_date",
+                                    "reason",
+                                }
+                            }
+                            for wk, wv in v.items()
+                            if isinstance(wv, Mapping)
+                        }
+                    elif k == "buckets" and isinstance(v, list):
+                        out[k] = [
+                            {
+                                bk: bv
+                                for bk, bv in b.items()
+                                if bk in {"key", "label", "amount", "signed_amount", "count"}
+                            }
+                            for b in v[:10]
+                            if isinstance(b, Mapping)
+                        ]
+                    elif k == "dimensions" and isinstance(v, Mapping):
+                        out[k] = {
+                            dk: {
+                                fk: fv
+                                for fk, fv in dv.items()
+                                if fk in {"label", "headline", "status", "populated_pct"}
+                            }
+                            for dk, dv in list(v.items())[:max_list]
+                            if isinstance(dv, Mapping)
+                        }
+                    continue
+                out[k] = _prune(v)
+            return out
+        if isinstance(obj, list):
+            return [_prune(item) for item in obj[:max_list]]
+        return obj
+
+    compacted: list[Any] = []
+    for item in outputs:
+        if isinstance(item, Mapping):
+            entry: dict[str, Any] = {}
+            for k, v in item.items():
+                if k in {"id", "title", "columns", "row_count"}:
+                    entry[k] = v
+                else:
+                    entry[k] = _prune(_strip_heavy_lineage(v, max_list=max_list))
+            compacted.append(entry)
+        else:
+            compacted.append(_prune(_strip_heavy_lineage(item, max_list=max_list)))
+    return compacted
+
+
+def _build_ui_narrative(
+    structured: Mapping[str, Any],
+    *,
+    dash_result: Mapping[str, Any] | None = None,
+    max_bytes: int = NARRATIVE_MAX_BYTES,
+) -> dict[str, Any]:
+    """Build compact governed JSON narrative for the 2nd TextContent block in `include_ui=True` mode."""
+    pkg = structured.get("package") if isinstance(structured.get("package"), Mapping) else {}
+    narrative: dict[str, Any] = {
+        "citation": pkg.get("citation"),
+        "package": dict(pkg),
+        "headline": structured.get("headline"),
+        "as_of": structured.get("as_of"),
+        "is_demo": bool(structured.get("is_demo")),
+        "freshness": structured.get("freshness"),
+    }
+    if structured.get("run_id") is not None:
+        narrative["run_id"] = structured["run_id"]
+    if structured.get("active_scenario") is not None:
+        narrative["active_scenario"] = structured["active_scenario"]
+    if structured.get("params"):
+        narrative["params"] = structured["params"]
+
+    if isinstance(dash_result, Mapping):
+        if isinstance(dash_result.get("executive_kpis"), list):
+            narrative["executive_kpis"] = [
+                {
+                    k: kpi[k]
+                    for k in ("id", "label", "value", "delta", "context", "detail", "tone", "status")
+                    if k in kpi and kpi[k] is not None
+                }
+                for kpi in dash_result["executive_kpis"]
+                if isinstance(kpi, Mapping)
+            ]
+        if isinstance(dash_result.get("overview"), Mapping):
+            ov_src = dash_result["overview"]
+            ov_compact = {
+                k: ov_src[k]
+                for k in ("calendar", "goal", "same_day", "coverage", "thresholds", "coverage_thresholds")
+                if k in ov_src
+            }
+            if isinstance(ov_src.get("pacing_curve"), Mapping):
+                ov_compact["pacing_curve"] = {
+                    k: v for k, v in ov_src["pacing_curve"].items() if k != "daily_fractions"
+                }
+            narrative["overview"] = ov_compact
+        if isinstance(dash_result.get("strategy_outlook"), Mapping) and dash_result["strategy_outlook"]:
+            narrative["strategy_outlook"] = dict(dash_result["strategy_outlook"])
+        if isinstance(dash_result.get("analyst_brief"), Mapping) and dash_result["analyst_brief"]:
+            narrative["analyst_brief"] = dict(dash_result["analyst_brief"])
+        if isinstance(dash_result.get("attention_signals"), list) and dash_result["attention_signals"]:
+            narrative["attention_signals"] = [
+                {
+                    k: sig[k]
+                    for k in ("id", "label", "severity", "title", "detail")
+                    if k in sig and sig[k] is not None
+                }
+                for sig in dash_result["attention_signals"][:6]
+                if isinstance(sig, Mapping)
+            ]
+        if isinstance(dash_result.get("recommended_views"), list) and dash_result["recommended_views"]:
+            narrative["recommended_views"] = [
+                {
+                    k: rec[k]
+                    for k in ("id", "title", "eyebrow", "outlook", "driver", "lever", "impact_label", "horizon")
+                    if k in rec and rec[k] is not None
+                }
+                for rec in dash_result["recommended_views"][:3]
+                if isinstance(rec, Mapping)
+            ]
+
+    outputs_src = structured.get("outputs")
+    narrative["outputs"] = _compact_narrative_outputs(outputs_src, max_list=6)
+    clean = json_safe(narrative)
+
+    def _size(obj: Mapping[str, Any]) -> int:
+        return len(json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+
+    if _size(clean) <= max_bytes:
+        return clean
+
+    clean["outputs"] = json_safe(_compact_narrative_outputs(outputs_src, max_list=3))
+    if _size(clean) <= max_bytes:
+        return clean
+
+    if isinstance(outputs_src, list):
+        summarized: list[dict[str, Any]] = []
+        for item in outputs_src:
+            if not isinstance(item, Mapping):
+                continue
+            if "data" in item and isinstance(item.get("data"), Mapping):
+                data = item["data"]
+                slim_data = {
+                    k: v
+                    for k, v in data.items()
+                    if k in {
+                        "status",
+                        "display_state",
+                        "headline",
+                        "period",
+                        "as_of",
+                        "summary",
+                        "team",
+                        "overall",
+                        "start_open",
+                        "end_open",
+                        "net_change",
+                        "new",
+                        "pulled_in",
+                        "upsized",
+                        "closed_won",
+                        "slipped",
+                        "closed_lost",
+                        "downsized",
+                        "history_syncing",
+                        "history_anchored",
+                        "history_starts_date",
+                        "reason",
+                    }
+                }
+                if isinstance(data.get("alignments"), Mapping):
+                    slim_data["alignments"] = {
+                        ak: {
+                            fk: fv
+                            for fk, fv in av.items()
+                            if fk not in {"rows", "series", "points", "daily"}
+                        }
+                        for ak, av in data["alignments"].items()
+                        if isinstance(av, Mapping)
+                    }
+                summarized.append({
+                    "id": item.get("id"),
+                    "title": item.get("title"),
+                    "data": json_safe(slim_data),
+                })
+            else:
+                rows = item.get("rows")
+                summarized.append(
+                    json_safe({
+                        "id": item.get("id"),
+                        "title": item.get("title"),
+                        **({"columns": item["columns"]} if "columns" in item else {}),
+                        **({"row_count": item["row_count"]} if "row_count" in item else {}),
+                        **({"rows": list(rows)[:2]} if isinstance(rows, list) else {}),
+                    })
+                )
+        clean["outputs"] = summarized
+    if _size(clean) <= max_bytes:
+        return clean
+
+    for optional_key in ("recommended_views", "attention_signals", "overview", "analyst_brief"):
+        clean.pop(optional_key, None)
+        if _size(clean) <= max_bytes:
+            return clean
+    return clean
+
+
 def _compact_structured_content(sc: dict[str, Any]) -> dict[str, Any]:
     """Guarantee model-facing structuredContent stays strictly <= HEADLESS_MAX_BYTES (120 KB) in both UI & headless modes."""
     encoded = json.dumps(sc, default=str).encode("utf-8")
@@ -595,6 +872,7 @@ def execute_package(
     diagnostics: dict[str, Any] = {}
     engine_headline: str | None = None
     base_dashboard_data: dict[str, Any] | None = None
+    rp_dash_result: dict[str, Any] | None = None
     starter_cards_data: dict[str, Any] = {}
     starter_metrics_data: dict[str, Any] = {}
     pipeline_id_val: str | None = prof.get("default_pipeline_id")
@@ -635,6 +913,7 @@ def execute_package(
                 freshness=freshness,
                 is_owner=(rec["role"] == "owner" and not reader.actor.is_demo),
             )
+            rp_dash_result = rp_bundle.get("dash_result")
             base_dashboard_data = rp_bundle["base_dashboard"]
             starter_cards_data = rp_bundle["starter_cards"]
             starter_metrics_data = rp_bundle["starter_metrics"]
@@ -770,7 +1049,7 @@ def execute_package(
         return {
             "structured_content": structured,
             "meta": None,
-            "text": f"{rec['citation']}: {headline}",
+            "text": None,
         }
 
     # 5. Build interactive SEP-1865 MCP App payload.
@@ -854,18 +1133,25 @@ def execute_package(
 
     meta: dict[str, Any] = {
         "ui": {"resourceUri": app_shell.URI},
+        "ui/resourceUri": app_shell.URI,
         "package_v2_payload": pack_package_v2_payload(ui_payload),
     }
     if refresh_outcome is not None:
         meta["refresh_outcome"] = refresh_outcome
 
+    banner = (
+        f"Package v2 HTML App included for {rec['citation']}. "
+        f"{headline} "
+        "In hosts without MCP App support, or for executive analysis, use the governed summary below."
+    )
+    narrative = _build_ui_narrative(structured, dash_result=rp_dash_result)
+    narrative_json = json.dumps(narrative, separators=(",", ":"), ensure_ascii=False)
+
     return {
         "structured_content": structured,
         "meta": meta,
-        "text": (
-            f"Package v2 HTML App included for {rec['citation']}. "
-            f"{headline}"
-        ),
+        "text": banner,
+        "texts": [banner, narrative_json],
     }
 
 

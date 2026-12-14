@@ -21,6 +21,7 @@ import {
 import { INNER_BOOTSTRAP, INNER_BOOTSTRAP_HASH, VIZ_BUNDLE_HASH } from './package-v2-inner.generated.js';
 import { openCustomizeDrawer, openShareDrawer } from './dashboard-chrome.js';
 import { renderDashboardCore, renderDashboardCore as renderDashboard } from './dashboard-core.js';
+import { validate as validateDashboard, validateBridgeWindow, validateMovementRangeResponse } from './dashboard-validate.js';
 import { createEditController } from './editor/edit-controller.js';
 import { mountStandaloneEditor } from './editor/edit-inspector.js';
 import { extractPackagesFromToolResult, renderPackageLibrary } from './package-switcher.js';
@@ -6705,5 +6706,228 @@ test('AC-PLT-32: package-v2-entry standalone revenue_pulse wires Owner-only Edit
   assert.equal(owner.root.querySelector('.edit-topbar').hidden, false);
   assert.equal(owner.root.querySelector('.edit-mode-button').getAttribute('aria-pressed'), 'true');
   assert.ok(owner.ctxs.some(c => /Updated pacing width/.test(c.content[0].text)));
+});
+
+test('Issue 1: headless include_ui=false and non-error structuredContent never render "ForkOps couldn\'t run this package" or rehydrate loop', async () => {
+  const createEntry = (toolImpl) => {
+    const { document } = parseHTML('<html><body><p id="status"></p><div id="package-root" hidden></div></body></html>');
+    const calls = [];
+    let appInstance;
+    class App {
+      constructor() {
+        appInstance = this;
+        this.callServerTool = async (params) => {
+          calls.push(params);
+          return toolImpl ? toolImpl(params) : {};
+        };
+      }
+      connect() { return Promise.resolve(); }
+      openLink() { return Promise.resolve(); }
+    }
+    const ctx = vm.createContext({
+      App, document, unpackPackageV2Payload, renderPackageV2, renderDashboard,
+      openCustomizeDrawer, openShareDrawer, createEditController, mountStandaloneEditor,
+      extractPackagesFromToolResult, renderPackageLibrary, unpackPayload, createLayoutContextMenu,
+      tweakPrompt, createHostMessenger, extractToolError, extractToolJson, formatRefreshNotice,
+      baseSectionFlips, showPromptCopyBox,
+    });
+    vm.runInContext(entrySource, ctx);
+    return { app: appInstance, document, calls, isPlainErrorContent: ctx.isPlainErrorContent };
+  };
+
+  // 1. Direct isPlainErrorContent guard: valid non-error structuredContent is NEVER a tool error.
+  const env = createEntry();
+  const headlessEvent = {
+    isError: false,
+    content: [{ type: 'text', text: 'revenue_pulse@v1: Bookings are 9.7% ahead of prior-quarter pace · elapsed days' }],
+    structuredContent: {
+      schema_version: 2,
+      include_ui: false,
+      headline: 'Bookings are 9.7% ahead of prior-quarter pace · elapsed days',
+      package: { name: 'revenue_pulse', version: 'v1', citation: 'revenue_pulse@v1' },
+    },
+  };
+  assert.equal(env.isPlainErrorContent(headlessEvent), '');
+
+  // 2. renderEvent with include_ui=false renders a calm non-error status notice with zero error card and zero callServerTool calls.
+  await env.app.ontoolresult(headlessEvent);
+  const statusEl = env.document.getElementById('status');
+  assert.equal(statusEl.hidden, false);
+  assert.equal(statusEl.getAttribute('role'), 'status');
+  assert.equal(statusEl.className, '');
+  assert.equal(statusEl.querySelector('.fo-status-card__title'), null);
+  assert.equal(statusEl.textContent, 'Bookings are 9.7% ahead of prior-quarter pace · elapsed days');
+  assert.doesNotMatch(statusEl.textContent, /couldn't run this package/i);
+  assert.equal(env.calls.length, 0);
+
+  // 3. Fallback to package.citation when headline is blank; also works when structuredContent is stripped and include_ui:false is in JSON content.
+  await env.app.ontoolresult({
+    isError: false,
+    content: [{ type: 'text', text: JSON.stringify({ include_ui: false, package: { citation: 'revenue_pulse@v1' } }) }],
+  });
+  assert.equal(statusEl.getAttribute('role'), 'status');
+  assert.equal(statusEl.textContent, 'revenue_pulse@v1');
+  assert.equal(env.calls.length, 0);
+
+  // 4. Non-error structuredContent WITHOUT include_ui=false (stripped _meta + plain summary text) does NOT show tool error card; it auto-rehydrates cleanly.
+  const goodPayload = samplePayload();
+  const rehydrateEnv = createEntry(async (req) => {
+    if (req.name === 'run_package') return { isError: false, _meta: packMeta(goodPayload) };
+    return {};
+  });
+  await rehydrateEnv.app.ontoolresult({
+    isError: false,
+    content: [{ type: 'text', text: 'revenue_pulse@v1: Bookings are 9.7% ahead of prior-quarter pace · elapsed days' }],
+    structuredContent: {
+      schema_version: 2,
+      include_ui: true,
+      headline: 'Bookings are 9.7% ahead of prior-quarter pace · elapsed days',
+      package: { name: 'enterprise_pipeline', version: 'v2', citation: 'enterprise_pipeline@v2' },
+    },
+  });
+  assert.equal(rehydrateEnv.calls.length, 1);
+  assert.equal(rehydrateEnv.calls[0].name, 'run_package');
+  assert.equal(rehydrateEnv.document.getElementById('package-root').hidden, false);
+  assert.doesNotMatch(rehydrateEnv.document.getElementById('status').textContent, /couldn't run this package/i);
+
+  // 5. Real errors (plain text with no structuredContent, structuredContent.error, or isError:true) STILL show showToolError.
+  const errEnv = createEntry();
+  assert.equal(errEnv.isPlainErrorContent({ isError: false, content: [{ type: 'text', text: 'Upstream 502 Bad Gateway' }] }), 'Upstream 502 Bad Gateway');
+  assert.equal(
+    errEnv.isPlainErrorContent({ isError: false, structuredContent: { error: 'query_failed' }, content: [{ type: 'text', text: 'Query failed' }] }),
+    'Query failed',
+  );
+  await errEnv.app.ontoolresult({ isError: false, content: [{ type: 'text', text: 'Upstream 502 Bad Gateway' }] });
+  assert.equal(errEnv.document.getElementById('status').getAttribute('role'), 'alert');
+  assert.match(errEnv.document.getElementById('status').querySelector('.fo-status-card__title').textContent, /ForkOps couldn't run this package/);
+
+  await errEnv.app.ontoolresult({
+    isError: true,
+    structuredContent: { include_ui: false, error: 'boom' },
+    content: [{ type: 'text', text: 'SQL query failed' }],
+  });
+  assert.equal(errEnv.document.getElementById('status').getAttribute('role'), 'alert');
+  assert.match(errEnv.document.getElementById('status').querySelector('.fo-status-card__title').textContent, /ForkOps couldn't run this package/);
+});
+
+test('Issue 2: Pipeline Movement "syncing" state validates and renders calm .fo-syncing-field without .fo-cc or "can\'t compute"', async () => {
+  const syncingWindow = {
+    state: 'syncing',
+    label: 'This week',
+    headline: 'Building Q4 pipeline history…',
+    support: 'Deal property history is finishing its initial backfill. Refresh shortly for the full bridge.',
+    start_open: null,
+    end_open: 1200000,
+    start_disp: '—',
+    end_disp: '$1.20M',
+    start_count: 0,
+    end_count: 14,
+    net: null,
+    net_disp: '—',
+    named: [],
+    range: 'Nov 11 – Nov 18',
+    from_date: '2026-11-11',
+    start_date: '2026-11-11',
+    end_date: '2026-11-18',
+    buckets: [],
+  };
+  const cantComputeWindow = {
+    ...syncingWindow,
+    state: 'cant_compute',
+    label: 'QTD',
+    headline: 'Q4 pipeline movement can’t be computed.',
+    support: 'Snapshot or property history is missing for this window.',
+    range: 'Oct 1 – Nov 18',
+    from_date: '2026-10-01',
+    start_date: '2026-10-01',
+  };
+
+  // Validator accepts 'syncing' in validateBridgeWindow, validateMovementRangeResponse, and full dashboard chart_state.
+  assert.equal(validateBridgeWindow(syncingWindow).state, 'syncing');
+  assert.equal(validateMovementRangeResponse({ window: syncingWindow, callout: '', period: 'FY27 Q4' }).window.state, 'syncing');
+
+  const dash = sampleBaseDashboard();
+  dash.template.slots.push({ metric: 'pipeline_movement', display: 'both' });
+  dash.template.html = '<main class="' + dash.template.layout + '">' + dash.template.slots.map(s => '<section data-metric="' + s.metric + '" data-display="' + s.display + '"></section>').join('') + '</main>';
+  dash.contract.metrics.pipeline_movement = {
+    view: 'pipeline_movement',
+    fields: [],
+    dimensions: ['window'],
+    definition_version: 'revenue_pulse@v1:pipeline_movement',
+  };
+  dash.cards.pipeline_movement = {
+    id: 'pipeline_movement',
+    title: 'Pipeline movement',
+    label_role: 'Pipeline movement',
+    headline: syncingWindow.headline,
+    support: syncingWindow.support,
+    provenance: syncingWindow.range,
+    state: 'ready',
+    chart_state: 'syncing',
+    charts: [],
+    table: { columns: [], rows: [] },
+    movement_bounds: { period: 'FY27 Q4', max_date: '2026-11-18', quarter_start: '2026-10-01' },
+    explorer: {
+      label: 'Timeframe',
+      default: 'week',
+      choices: [
+        { id: 'week', label: 'This week', row_ids: [], charts: [] },
+        { id: 'qtd', label: 'QTD', row_ids: [], charts: [] },
+      ],
+    },
+    bridge: {
+      week: syncingWindow,
+      qtd: cantComputeWindow,
+    },
+  };
+  assert.equal(validateDashboard(dash).cards.pipeline_movement.chart_state, 'syncing');
+
+  const { document, window } = parseHTML('<!doctype html><html><body><div id="root"></div></body></html>');
+  const root = document.getElementById('root');
+  renderDashboardCore(document, root, dash, {
+    loadMovementRange: async () => ({
+      window: { ...syncingWindow, label: 'Custom', range: 'Nov 1 – Nov 15' },
+      callout: '',
+    }),
+  });
+
+  const mvSection = root.querySelector('section[data-metric="pipeline_movement"]');
+  assert.ok(mvSection);
+  const syncingField = mvSection.querySelector('.fo-syncing-field');
+  assert.ok(syncingField, 'Expected calm .fo-syncing-field container');
+  assert.equal(syncingField.getAttribute('role'), 'status');
+  assert.ok(syncingField.querySelector('.fo-syncing-dot'));
+  assert.match(syncingField.textContent, /Building pipeline history…/);
+  assert.match(syncingField.textContent, /finishing its initial backfill/);
+  assert.equal(mvSection.querySelector('.fo-cc-field'), null);
+  assert.equal(mvSection.querySelector('.fo-cc'), null);
+  assert.doesNotMatch(mvSection.textContent, /can['’]t compute/i);
+
+  // Custom date range returning state:'syncing' is accepted by loadCustomRange and renders .fo-syncing-field cleanly.
+  const customBtn = mvSection.querySelector('button[data-w="custom"]');
+  assert.ok(customBtn);
+  customBtn.click();
+  const dateBar = mvSection.querySelector('form.fo-date-bar');
+  const [fromInp, toInp] = dateBar.querySelectorAll('input.fo-date-input');
+  fromInp.value = '2026-11-01';
+  toInp.value = '2026-11-15';
+  dateBar.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(dateBar.querySelector('.fo-date-note')?.classList.contains('is-error'), false);
+  assert.ok(mvSection.querySelector('.fo-syncing-field'));
+  assert.equal(mvSection.querySelector('.fo-cc-field'), null);
+  assert.equal(mvSection.querySelector('.fo-cc'), null);
+
+  // Switching to a true cant_compute window still renders .fo-cc-field + .fo-cc as expected.
+  mvSection.querySelector('button[data-w="qtd"]').click();
+  assert.ok(mvSection.querySelector('.fo-cc-field'));
+  assert.ok(mvSection.querySelector('.fo-cc'));
+  assert.equal(mvSection.querySelector('.fo-syncing-field'), null);
+
+  // Built design-system CSS includes .fo-syncing-field and respects prefers-reduced-motion.
+  const builtDsCss = readFileSync(new URL('./dist/forkops-ds.css', import.meta.url), 'utf8');
+  assert.match(builtDsCss, /\.fo-syncing-field\{/);
+  assert.match(builtDsCss, /\.fo-syncing-dot\{/);
+  assert.match(builtDsCss, /prefers-reduced-motion:\s*reduce/);
 });
 

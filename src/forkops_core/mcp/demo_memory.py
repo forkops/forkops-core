@@ -885,6 +885,17 @@ class DemoMemoryReader:
     def sync_state(self) -> dict[str, str]:
         return self.sync_state_map()
 
+    def deal_history(self, cutoff: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        del cutoff
+        return [], []
+
+    def deal_created_at_map(self) -> dict[str, Any]:
+        return {}
+
+    def earliest_history_at(self, pipeline_id: str | None = None) -> Any:
+        del pipeline_id
+        return None
+
     def deal_history_meta(self) -> list[dict[str, Any]]:
         return []
 

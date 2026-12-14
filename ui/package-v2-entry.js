@@ -162,6 +162,7 @@ function readContentJson(event) {
 const readContentText = event => (Array.isArray(event?.content) ? event.content : []).map(c => trimS(c?.text)).filter(Boolean).join(' ').trim();
 
 function isPlainErrorContent(event) {
+  if (event?.isError !== true && objOf(event?.structuredContent) && !event.structuredContent.error) return '';
   const texts = (Array.isArray(event?.content) ? event.content : []).map(c => trimS(c?.text)).filter(Boolean);
   if (!texts.length || texts.some(t => t.startsWith('{') || t.startsWith('['))) return '';
   const joined = texts.join(' ');
@@ -546,6 +547,12 @@ async function renderEvent(event, { keepExistingOnError = false, updatedNotice =
 
   // 3.5 Missing _meta payload (e.g., stripped on chat reload / cross-client reopen or oversized response)
   if (!event?._meta?.package_v2_payload && !event?._meta?.dashboard_payload) {
+    const sc = objOf(event?.structuredContent) || readContentJson(event);
+    if (sc?.include_ui === false && !event?.isError && !sc.error) {
+      const headline = trimS(sc.headline);
+      const citation = trimS(sc.citation) || trimS(sc.package?.citation) || trimS(sc.package?.title) || trimS(sc.package?.name);
+      return setStatus((headline || citation || 'Package run completed.').slice(0, 280), 'status', '', false);
+    }
     const reloadReq = inferReloadRequest(event);
     const plainErr = isPlainErrorContent(event);
     if (plainErr) {

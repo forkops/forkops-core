@@ -9,7 +9,7 @@ export const METRICS = S('pacing pipeline_movement sales_trends coverage where_w
 const VERDICTS = S('good moderate bad');
 const FLOW_VERDICTS = S('good moderate bad neutral');
 const BUCKET_CATEGORIES = S('inflow won slipped erosion');
-const CHART_STATES = S('ready zero empty cant_compute');
+const CHART_STATES = S('ready zero empty cant_compute syncing');
 const LEGEND_KINDS = S('current compare compare2 goal');
 const BRIDGE_WINDOWS = S('day yesterday week mtd qtd custom');
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -121,7 +121,7 @@ function validateStoryDrill(drill) {
 
 export function validateBridgeWindow(w) {
   obj(w);
-  if (!['ready', 'zero', 'cant_compute'].includes(w.state)) fail();
+  if (!['ready', 'zero', 'cant_compute', 'syncing'].includes(w.state)) fail();
   reqStr(w, 'label headline support start_disp end_disp net_disp range', 600);
   optIso(w, 'from_date start_date end_date history_starts_date');
   if (w.history_anchored != null && typeof w.history_anchored !== 'boolean') fail();

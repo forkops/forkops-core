@@ -333,6 +333,9 @@ def test_run_sync_two_phase_first_sync_skips_history_queues_pending_and_emits_pr
     # Cursor tracked max modified across BOTH pages (page1 had 1762689700000 > page2 1762689650000).
     assert store.cursor("hubspot", "deals")[0] == "1762689700000"
     assert pending_history_ids(store) == ["d1", "d2", "d3"]
+    assert store.state("hubspot.history_backfill_completed_at") is None
+    stage_map_raw = store.state("hubspot.history_stage_map")
+    assert stage_map_raw is not None
     assert ("deals", 2) in milestones
     assert ("deals", 3) in milestones
     assert ("companies", 1) in milestones
@@ -370,6 +373,10 @@ def test_run_sync_two_phase_first_sync_skips_history_queues_pending_and_emits_pr
     assert summary2.history_revisions == 3
     assert history_batches_seen == [["d1", "d2", "d3"]]
     assert pending_history_ids(store) == []
+    assert store.state("hubspot.history_backfill_completed_at") == t2.isoformat()
+    stage_map_done = store.state("hubspot.history_stage_map")
+    assert stage_map_done is not None
+    assert "discovery" in stage_map_done
 
 
 def test_profiler_selects_most_active_pipeline_by_deal_count_and_respects_pins(pg_conn):
