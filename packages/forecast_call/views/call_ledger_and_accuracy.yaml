@@ -1,0 +1,78 @@
+id: call_ledger_and_accuracy
+title: Decisions & Accuracy
+mode: blocks
+blocks:
+- id: call_readiness_callout
+  kind: callout
+  span: 12
+  dataset: call_brief
+  tone: info
+  template: '{{fiscal_period}} · {{cycle_label}} ({{cycle_status}}) · {{submitted_nodes|integer}}/{{total_nodes|integer}}
+    submitted ({{overdue_nodes|integer}} overdue, {{stale_nodes|integer}} stale) · Trailing Human MAPE
+    {{overall_human_mape_pct|pct}} · Model MAPE {{overall_model_mape_pct|pct}}.'
+- id: decisions_ledger_table
+  kind: table
+  span: 12
+  title: Recorded Call Decisions & Committed Plays
+  subtitle: Persisted strictly in ForkOps Postgres via manage_forecast(action='submit')
+  dataset: call_decisions_ledger
+  search: true
+  page_size: 25
+  columns:
+  - field: entry_type
+    label: Type
+    format: badge
+  - field: display_name
+    label: Node
+  - field: owner_email
+    label: Owner
+  - field: category
+    label: Category
+    format: badge
+  - field: amount
+    label: Amount / Δ
+    format: signedMoney
+    align: right
+  - field: due_date
+    label: Due
+    format: date
+  - field: status
+    label: Status
+    format: badge
+  - field: detail
+    label: Decision / Action
+- id: trailing_accuracy_table
+  kind: table
+  span: 12
+  title: Weekly Call Stability & Trailing Forecast Accuracy
+  dataset: trailing_accuracy_panel
+  page_size: 15
+  columns:
+  - field: panel_section
+    label: Section
+    format: badge
+  - field: cycle_label
+    label: Checkpoint
+  - field: cycle_status
+    label: Status
+    format: badge
+  - field: human_call
+    label: Call
+    format: money
+    align: right
+  - field: commit_amount
+    label: Commit
+    format: money
+    align: right
+  - field: actual_or_qtd
+    label: Actual / QTD
+    format: money
+    align: right
+  - field: human_mape_pct
+    label: Human MAPE
+    format: pct
+    align: right
+  - field: model_mape_pct
+    label: Model MAPE
+    format: pct
+    align: right

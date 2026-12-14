@@ -1,0 +1,97 @@
+id: forecast_overview
+title: Forecast Landing
+mode: blocks
+blocks:
+- id: forecast_kpis
+  kind: kpi_strip
+  span: 12
+  dataset: forecast_summary
+  items:
+  - label: P50 Landing
+    field: p50_landing
+    format: money
+    tone: good
+  - label: Composite (+C&C)
+    field: composite_p50
+    format: money
+    tone: info
+  - label: P10 Floor
+    field: p10_landing
+    format: money
+  - label: P90 Upside
+    field: p90_landing
+    format: money
+  - label: Closed Won QTD
+    field: closed_won_qtd
+    format: money
+  - label: Historical Win Rate
+    field: overall_win_rate_pct
+    format: pct
+- id: model_compare_chart
+  kind: bar
+  span: 6
+  title: Model Comparison
+  subtitle: Quarter-end landing estimate across statistical models
+  dataset: model_comparison
+  x: model_name
+  y: landing_estimate
+  orientation: horizontal
+  format: money
+  tooltip_cols:
+  - open_pipe_component
+  - create_and_close_component
+  - vs_primary_delta
+- id: stage_landing
+  kind: bar
+  span: 6
+  title: Expected Landing by Stage
+  subtitle: Empirical Bayes stage + slip conversion × open pipeline
+  dataset: stage_calibration
+  x: stage
+  y: expected_amount
+  orientation: horizontal
+  format: money
+  tooltip_cols:
+  - open_deals
+  - open_amount
+  - avg_win_probability_pct
+  - avg_slip_count
+- id: scored_deals
+  kind: table
+  span: 12
+  title: Scored Open Deals
+  subtitle: Click any deal to inspect its governed HubSpot record
+  dataset: deal_predictions
+  search: true
+  page_size: 20
+  columns:
+  - field: dealname
+    label: Deal
+    format: deal_link
+  - field: owner_name
+    label: Owner
+  - field: dealstage
+    label: Stage
+  - field: amount
+    label: Amount
+    format: money
+    align: right
+  - field: win_probability_pct
+    label: Win Prob
+    format: pct
+    align: right
+  - field: expected_value
+    label: Expected
+    format: money
+    align: right
+  - field: slip_count
+    label: Slips
+    format: integer
+    align: right
+  - field: days_in_stage
+    label: Dwell
+    format: days
+    align: right
+  - field: risk_flag
+    label: Risk
+    format: badge

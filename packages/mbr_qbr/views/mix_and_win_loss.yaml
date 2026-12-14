@@ -1,0 +1,46 @@
+id: mix_and_win_loss
+title: Mix & Win/Loss
+mode: blocks
+blocks:
+- id: segment_table
+  kind: table
+  span: 12
+  title: Segment & Dimension Performance
+  subtitle: Bookings share, win rate, ACV, cycle days, and period-over-period shifts
+  dataset: segment_and_win_loss
+  search: true
+  page_size: 25
+  columns:
+  - field: dimension
+    label: Dimension
+    format: badge
+  - field: bucket
+    label: Segment / Bucket
+  - field: closed_won
+    label: Closed Won
+    format: money
+    align: right
+  - field: closed_deals
+    label: Closed
+    format: integer
+    align: right
+  - field: win_rate_pct
+    label: Win Rate
+    format: pct
+    align: right
+  - field: win_rate_delta_pts
+    label: WR Δ
+    format: pts
+    align: right
+  - field: avg_acv
+    label: Avg ACV
+    format: money
+    align: right
+  - field: bookings_share_pct
+    label: Bookings %
+    format: pct
+    align: right
+  - field: share_shift_pts
+    label: Share Δ
+    format: pts
+    align: right

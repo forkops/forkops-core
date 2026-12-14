@@ -1,0 +1,34 @@
+# Changelog
+
+All notable changes to **ForkOps Core** (`forkops-core`) are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.0.0] - 2026-12-14
+
+Initial Apache-2.0 open-source release of ForkOps Core — an agent-first GTM operational engine and official RevOps package suite built on vanilla PostgreSQL 16+.
+
+### Added
+
+- **Vanilla PostgreSQL 16+ Baseline & Read ABI v1.0 (`sql/0001_core_v1.sql`)**
+  - Single idempotent schema baseline exposing 17 `security_barrier = true` views in `forkops_query` (`v_deals`, `v_companies`, `v_pipeline_stages`, `v_deal_stage_history`, `v_deal_line_items`, `v_products`, `v_quotes`, `v_forecasts`, `v_deal_history`, `v_snapshots`, `v_snapshot_deals`, `v_goals`, `v_package_outputs`, `v_forecast_hierarchy`, `v_forecast_cycles`, `v_forecast_submissions`, `v_forecast_notifications`) strictly to the least-privilege `forkops_package_reader` role.
+  - Canonical IANA workspace timezone validation, dynamic fiscal calendars, point-in-time immutable `snapshot_deals` v2, unified versioned dimensional goals with `trim_scale()` numeric precision and Member Quota Visibility, `package_runs.row_scope` fail-closed isolation, and recursive forecast hierarchy subtree isolation.
+- **7 Official Apache-2.0 RevOps Packages (`packages/`)**
+  - Lossless Git package layout (`forkops.yaml`, `forkops.lock`, `config.yaml`, `context.yaml`, `AGENT.md`, `views/`, `workflows/`, `engine/`) with deterministic pure-`Decimal` server-side math, `cannot_compute` honesty, `n >= 5` sample floors, 4-Gate Compile-Verify, and 3-way upgrade previews:
+    - `revenue_pulse@v1` — Executive quota pacing, What Moved pipeline bridge, STLQ and dynamic Q+1 forward coverage, sales trends, and win-rate diagnostics, with a clean 3-card default overview layout (`pacing`, `pipeline_movement`, `where_we_win`).
+    - `ml_forecast@v1` — Multi-model statistical quarter-end landing forecast (Empirical Bayes stage+slip P10/P50/P90, create-and-close composite, historical pacing run-rate), deal risk scoring, and multi-quarter backtesting.
+    - `human_forecast@v1` — Arbitrary N-layer human forecast roll-up, cascading layer deadlines, manager override tracking, WoW call waterfall, Human-vs-Model variance, and longitudinal forecast accuracy.
+    - `play_calling@v1` — Dollar-ranked GTM signal detection (stalled commits, serial slippers, Q+1 pipe-gen gaps, rep coaching) and forkable SQL plays.
+    - `mbr_qbr@v1` — Governed Monthly/Quarterly Business Review deck with executive scorecard, revenue bridges, funnel dwell, rep dispersion, and Q+1 outlook.
+    - `forecast_call@v1` — Weekly Forecast Call composite orchestrator joining Pulse, ML, Human, Play Calling, and MBR/QBR with 3-phase BYO-token workflows.
+    - `territory_design@v1` — Open-pipeline territory balance diagnostics, imbalance ratios, and constrained rebalancing scenarios.
+- **Unified SEP-1865 MCP App Shell (`ui/`)**
+  - Single zero-dependency HTML/SVG shell (`connect-src 'none'`, dual SHA-256 script hash pinning, nested `sandbox="allow-scripts"` iframe, offline OFL fonts) serving full Revenue Pulse and base-engine interactive payloads for every official and forked package, with 197 automated UI tests and static bundle verification (`ui/verify-bundle.mjs`).
+- **Universal Lean MCP Server (`forkops-mcp`)**
+  - 21 model-visible + 7 app-only tools (`tools/list <= 38 KB`, `instructions <= 2,400 chars`), `stdio` and Streamable HTTP transports, `run_package(include_ui=false)` headless parity, zero-auth FairHarbor `--demo` mode (with accurate freshness & movement range), and public agent discovery endpoints (`/.well-known/mcp.json`, `/.well-known/forkops-packages.json`, `/llms.txt`).
+- **Read-Only HubSpot 2026-09 Connector & Sync Worker (`forkops-worker`)**
+  - Fail-closed read-only HTTP allowlist, zero personal contact PII ingestion, 429 `Retry-After` rate limiting, atomic cursor commits, deletion mass-wipe guard, property history unnesting, native HubSpot goal target sync, batched PostgreSQL upserts, connection-pooled `httpx.Client` reuse, two-phase streaming progress sync, and automatic most-active pipeline selection (respecting explicit workspace pins).
+- **Developer CLI & Single-Tenant Docker Compose (`forkops`)**
+  - Complete `forkops` CLI (`init`, `up`, `pull`, `test`, `push`, `export`, `upgrade`, `feedback`), self-hosted Docker Compose stack (`postgres:16-alpine`, `forkops-worker`, `forkops-mcp`), and zero-spyware `FORKOPS_FEEDBACK=off` default with locally PII-scrubbed Show-Before-Send reporting.
+- **Conformance & Variance Test Suites (`tests/`)**
+  - Automated Suites A–D (Connector, Universal 7-Package, Read ABI v1.0, and Apache-2.0 Boundary Guard), ForkOps 07 §9 golden acceptance suite, and 8-archetype Portal Zoo variance suite.

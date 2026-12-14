@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+/dist/
+/build/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Node / UI
+node_modules/
+ui/bundle-meta.json
+
+# Local secrets & runtime state
+.env
+.env.*
+!.env.example
+.forkops/
+*.log
+.DS_Store

@@ -1,0 +1,116 @@
+id: model_diagnostics
+title: Model Diagnostics
+mode: blocks
+blocks:
+- id: diagnostics_callout
+  kind: callout
+  span: 12
+  dataset: forecast_summary
+  tone: info
+  template: 'Calibration tier: {{model_tier}} · Leave-one-out Brier {{brier_score|number}} · At-risk open
+    pipeline {{at_risk_pipeline|money}} · Create-and-close est {{create_and_close_est|money}}.'
+- id: model_compare_table
+  kind: table
+  span: 12
+  title: Model Decomposition
+  subtitle: Closed Won QTD + Open Pipe + Create-and-Close reconciliation
+  dataset: model_comparison
+  search: false
+  page_size: 10
+  columns:
+  - field: model_name
+    label: Model
+  - field: landing_estimate
+    label: Landing Est
+    format: money
+    align: right
+  - field: open_pipe_component
+    label: Open Pipe
+    format: money
+    align: right
+  - field: create_and_close_component
+    label: Create & Close
+    format: money
+    align: right
+  - field: vs_primary_delta
+    label: vs Primary
+    format: signedMoney
+    align: right
+  - field: calibration_note
+    label: Basis
+- id: backtest_table
+  kind: table
+  span: 12
+  title: Multi-Quarter Historical Backtest
+  subtitle: Point-in-time accuracy at equivalent day-of-quarter checkpoints (zero look-ahead leakage)
+  dataset: model_backtest
+  search: false
+  page_size: 12
+  collapsible: true
+  columns:
+  - field: quarter
+    label: Quarter
+  - field: checkpoint_day
+    label: Day
+    format: integer
+    align: right
+  - field: actual_bookings
+    label: Actual
+    format: money
+    align: right
+  - field: predicted_p50
+    label: Pred P50
+    format: money
+    align: right
+  - field: predicted_p10
+    label: Pred P10
+    format: money
+    align: right
+  - field: predicted_p90
+    label: Pred P90
+    format: money
+    align: right
+  - field: error_pct
+    label: Error %
+    format: pct
+    align: right
+  - field: in_band
+    label: In P10-P90
+    format: badge
+  - field: basis
+    label: Source
+- id: stage_calibration_table
+  kind: table
+  span: 12
+  title: Stage & Slip Calibration
+  dataset: stage_calibration
+  search: false
+  page_size: 20
+  collapsible: true
+  columns:
+  - field: stage
+    label: Stage
+  - field: open_deals
+    label: Open Deals
+    format: count
+    align: right
+  - field: open_amount
+    label: Open Pipeline
+    format: money
+    align: right
+  - field: avg_win_probability_pct
+    label: Avg Win Prob
+    format: pct
+    align: right
+  - field: expected_amount
+    label: Expected
+    format: money
+    align: right
+  - field: avg_slip_count
+    label: Avg Slips
+    format: number
+    align: right
+  - field: median_dwell_days
+    label: Won Median Dwell
+    format: days
+    align: right

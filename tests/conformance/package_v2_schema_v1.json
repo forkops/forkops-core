@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ForkOps PackageV2 Manifest (forkops.yaml)",
+  "type": "object",
+  "required": ["schema_version", "name", "version", "title", "summary"],
+  "properties": {
+    "schema_version": { "const": 2 },
+    "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,127}$" },
+    "version": { "type": "string", "pattern": "^v[1-9][0-9]{0,30}$" },
+    "title": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "summary": { "type": "string", "minLength": 1, "maxLength": 500 },
+    "when_to_use": { "type": "string", "maxLength": 500 },
+    "extends": {
+      "oneOf": [
+        { "type": "null" },
+        { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,127}@v[1-9][0-9]{0,30}$" }
+      ]
+    },
+    "execution_mode": { "enum": ["sync", "async_capable"] },
+    "requires": {
+      "type": "object",
+      "properties": {
+        "core_abi": { "type": "string" },
+        "connectors": { "type": "array", "items": { "type": "string" } },
+        "packages": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "params": { "type": "array", "maxItems": 8 },
+    "outputs": { "type": "array", "maxItems": 24 },
+    "scenarios": { "type": "array", "maxItems": 8 },
+    "theme": { "type": "object" },
+    "view_order": { "type": "array", "items": { "type": "string" }, "maxItems": 24 },
+    "workflow_order": { "type": "array", "items": { "type": "string" }, "maxItems": 12 }
+  }
+}

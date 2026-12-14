@@ -1,0 +1,502 @@
+"""Shared deterministic helpers for ForkOps official base compute engines."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping
+from datetime import date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
+from typing import Any
+
+from forkops_core.packages.semantic_profile import (
+    DEFAULT_REVENUE_FIELD,
+    PROP_NAME_RE,
+    extract_deal_revenue_amount,
+    resolve_semantic_profile,
+)
+from forkops_core.time import (
+    DEFAULT_FY_START_MONTH,
+    fiscal_year,
+    period_bounds,
+    period_label,
+    validate_fy_start_month,
+)
+from forkops_core.time import DEFAULT_TZ as TZ
+
+
+def to_float(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        n = float(value)
+        return n if math.isfinite(n) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def float_opt(value: Any, default: float) -> float:
+    parsed = to_float(value)
+    return default if parsed is None else parsed
+
+
+def to_date(value: Any) -> date | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.astimezone(TZ).date() if value.tzinfo else value.date()
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str) and value.strip():
+        raw = value.strip()
+        try:
+            if raw.isdigit() and len(raw) >= 10:
+                ts = int(raw)
+                if len(raw) >= 13:
+                    ts = ts / 1000.0
+                return datetime.fromtimestamp(ts, TZ).date()
+            if "T" in raw or " " in raw:
+                dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                return dt.astimezone(TZ).date() if dt.tzinfo else dt.date()
+            return date.fromisoformat(raw[:10])
+        except (ValueError, OverflowError, OSError):
+            return None
+    return None
+
+
+def stage_class(stage: Any) -> str:
+    norm = str(stage or "").strip().lower()
+    if norm in {"closed won", "closedwon", "closed_won"}:
+        return "closed_won"
+    if norm in {"closed lost", "closedlost", "closed_lost"}:
+        return "closed_lost"
+    return "open"
+
+
+def fiscal_quarter_label(d: date, fy_start_month: int = DEFAULT_FY_START_MONTH) -> str:
+    return period_label(d, fy_start_month=fy_start_month)
+
+
+def quarter_ordinal(d: date, fy_start_month: int = DEFAULT_FY_START_MONTH) -> int:
+    m = validate_fy_start_month(fy_start_month)
+    fy = fiscal_year(d, m)
+    q_idx = ((d.month - m) % 12) // 3
+    return fy * 4 + q_idx
+
+
+def prior_fiscal_quarters(
+    current_fq: str,
+    count: int,
+    *,
+    fy_start_month: int = DEFAULT_FY_START_MONTH,
+) -> list[tuple[str, date, date]]:
+    """Return up to `count` completed fiscal quarters immediately preceding `current_fq` (most recent first)."""
+    if count <= 0:
+        return []
+    m = validate_fy_start_month(fy_start_month)
+    cur_start, _ = period_bounds(current_fq, fy_start_month=m)
+    out: list[tuple[str, date, date]] = []
+    anchor = cur_start
+    for _ in range(count):
+        prev_end = anchor - timedelta(days=1)
+        prev_label = period_label(prev_end, fy_start_month=m)
+        prev_start, prev_bound_end = period_bounds(prev_label, fy_start_month=m)
+        out.append((prev_label, prev_start, prev_bound_end))
+        anchor = prev_start
+    return out
+
+
+def is_real_pg_connection(conn: Any) -> bool:
+    if conn is None:
+        return False
+    try:
+        import psycopg
+
+        return isinstance(conn, psycopg.Connection)
+    except Exception:
+        return False
+
+
+def load_engine_semantic_profile(reader) -> dict[str, Any]:
+    """Load workspace_semantic_profile from reader cache, attribute, or DB (zero error on minimal stubs)."""
+    explicit = getattr(reader, "semantic_profile", None)
+    if isinstance(explicit, Mapping):
+        return resolve_semantic_profile(explicit)
+    cache = getattr(reader, "_semantic_profile_cache", None)
+    team_id = getattr(reader, "team_id", None)
+    if isinstance(cache, dict) and team_id in cache and isinstance(cache[team_id], Mapping):
+        return dict(cache[team_id])
+    conn = getattr(reader, "conn", None)
+    row = None
+    if is_real_pg_connection(conn) and team_id is not None:
+        try:
+            with conn.transaction():
+                row = conn.execute(
+                    """SELECT team_id, fiscal_year_start_month, revenue_field, currency_code,
+                              default_pipeline_id, excluded_deal_types, excluded_stage_ids,
+                              excluded_owner_emails, dimension_mappings, status, version,
+                              profiler_audit, evidence, confirmed_by, confirmed_at,
+                              updated_by, created_at, updated_at
+                       FROM public.workspace_semantic_profile
+                       WHERE team_id = %s""",
+                    (team_id,),
+                ).fetchone()
+        except Exception:
+            row = None
+    return resolve_semantic_profile(row)
+
+
+def load_engine_custom_fields(reader, rev_field: str) -> dict[str, dict[str, Any]]:
+    if rev_field == DEFAULT_REVENUE_FIELD:
+        return {}
+    if rev_field == "amount_in_home_currency":
+        prop = "amount_in_home_currency"
+    elif rev_field.startswith("custom_fields."):
+        prop = rev_field[len("custom_fields."):]
+        if not PROP_NAME_RE.fullmatch(prop):
+            return {}
+    else:
+        return {}
+    conn = getattr(reader, "conn", None)
+    team_id = getattr(reader, "team_id", None)
+    if not is_real_pg_connection(conn) or team_id is None:
+        return {}
+    try:
+        from psycopg import sql as psql
+
+        query = psql.SQL(
+            "SELECT hubspot_id, custom_fields->>{} AS val FROM public.deals WHERE team_id = %s"
+        ).format(psql.Literal(prop))
+        with conn.transaction():
+            rows = conn.execute(query, (team_id,)).fetchall()
+        return {
+            str(r["hubspot_id"]): {prop: r["val"]}
+            for r in rows
+            if r.get("hubspot_id") not in (None, "")
+        }
+    except Exception:
+        return {}
+
+
+def load_deal_history_stream(
+    reader,
+    properties: tuple[str, ...] = ("dealstage", "closedate", "amount"),
+) -> list[dict[str, Any]]:
+    """Load ordered deal_property_history rows safely across live Reader and offline stubs."""
+    stream_fn = getattr(reader, "deal_history_stream", None)
+    if callable(stream_fn):
+        try:
+            rows = stream_fn(properties=properties)
+            if isinstance(rows, list):
+                return rows
+        except TypeError:
+            try:
+                rows = stream_fn()
+                if isinstance(rows, list):
+                    return rows
+            except Exception:
+                pass
+        except Exception:
+            pass
+    direct = getattr(reader, "deal_property_history", None)
+    if isinstance(direct, list):
+        allowed = set(properties)
+        return [dict(r) for r in direct if r.get("property_name") in allowed]
+    conn = getattr(reader, "conn", None)
+    stub = getattr(conn, "deal_property_history", None)
+    if isinstance(stub, list):
+        allowed = set(properties)
+        return [dict(r) for r in stub if r.get("property_name") in allowed]
+    return []
+
+
+def load_stage_label_map(reader, deals: list[Mapping[str, Any]]) -> dict[str, str]:
+    """Map raw HubSpot stage IDs to readable stage labels from deals and optional pipeline_stages."""
+    mapping: dict[str, str] = {}
+    conn = getattr(reader, "conn", None)
+    team_id = getattr(reader, "team_id", None)
+    if is_real_pg_connection(conn) and team_id is not None:
+        try:
+            with conn.transaction():
+                rows = conn.execute(
+                    """SELECT stage_id, stage_label
+                       FROM public.pipeline_stages
+                       WHERE team_id = %s""",
+                    (team_id,),
+                ).fetchall()
+            for r in rows:
+                sid = str(r.get("stage_id") or "").strip()
+                lbl = str(r.get("stage_label") or "").strip()
+                if sid and lbl:
+                    mapping[sid] = lbl
+        except Exception:
+            pass
+    stub_stages = getattr(reader, "pipeline_stages", None) or getattr(conn, "pipeline_stages", None)
+    if isinstance(stub_stages, list):
+        for r in stub_stages:
+            sid = str(r.get("stage_id") or "").strip()
+            lbl = str(r.get("stage_label") or "").strip()
+            if sid and lbl:
+                mapping[sid] = lbl
+    for d in deals:
+        sid = str(d.get("dealstage_id") or "").strip()
+        lbl = str(d.get("dealstage") or "").strip()
+        if sid and lbl and sid not in mapping:
+            mapping[sid] = lbl
+    return mapping
+
+
+def load_snapshots_and_deals(reader) -> tuple[list[dict[str, Any]], dict[int, list[dict[str, Any]]]]:
+    """Safely load snapshots and snapshot_deals without sending unhandled SQL to minimal stubs."""
+    conn = getattr(reader, "conn", None)
+    explicit_snaps = getattr(reader, "backtest_snapshots", None)
+    explicit_deals = getattr(reader, "backtest_snapshot_deals", None)
+    if isinstance(explicit_snaps, list) and isinstance(explicit_deals, Mapping):
+        return list(explicit_snaps), {str(k): list(v) for k, v in explicit_deals.items()}
+    if not is_real_pg_connection(conn):
+        conn_snaps = getattr(conn, "snapshots", None)
+        conn_sdeals = getattr(conn, "snapshot_deals", None)
+        if isinstance(conn_snaps, list) and isinstance(conn_sdeals, Mapping):
+            return list(conn_snaps), {str(k): list(v) for k, v in conn_sdeals.items()}
+        if hasattr(reader, "rows"):
+            try:
+                return list(reader.rows("snapshots")), {}
+            except Exception:
+                return [], {}
+        return [], {}
+    try:
+        snaps = list(reader.rows("snapshots"))
+    except Exception:
+        return [], {}
+    return snaps, {}
+
+
+def filter_deal_for_engine(
+    deal: Mapping[str, Any],
+    *,
+    selected_pipeline: str | None,
+    config: Mapping[str, Any],
+    row_scope: Mapping[str, Any] | None,
+    allowed_deal_ids: frozenset[str] | None = None,
+) -> bool:
+    if allowed_deal_ids is not None:
+        hid = str(deal.get("hubspot_id") or "").strip()
+        if not hid or hid not in allowed_deal_ids:
+            return False
+    if selected_pipeline:
+        sel = str(selected_pipeline).strip() or "default"
+        deal_pipeline = str(deal.get("pipeline_id") or "").strip() or "default"
+        if deal_pipeline != sel:
+            return False
+    exclude_types = {
+        str(t).strip().lower()
+        for t in (config.get("exclude_deal_types") or [])
+        if isinstance(t, str) and t.strip()
+    }
+    if exclude_types and str(deal.get("dealtype") or "").strip().lower() in exclude_types:
+        return False
+    min_amt = to_float(config.get("min_deal_amount"))
+    if min_amt is not None:
+        amt = to_float(deal.get("amount")) or 0.0
+        if amt < min_amt:
+            return False
+    if row_scope:
+        scope_owners = row_scope.get("owner_emails")
+        if scope_owners is not None:
+            allowed_owners = {str(e).strip().lower() for e in scope_owners if str(e).strip()}
+            if str(deal.get("owner_email") or "").strip().lower() not in allowed_owners:
+                return False
+        else:
+            scope_owner = str(row_scope.get("owner_email") or "").strip().lower()
+            if scope_owner and str(deal.get("owner_email") or "").strip().lower() != scope_owner:
+                return False
+        scope_seg = str(row_scope.get("segment") or "").strip().lower()
+        if scope_seg and str(deal.get("segment") or "").strip().lower() != scope_seg:
+            return False
+        scope_pipe = str(row_scope.get("pipeline_id") or "").strip()
+        if scope_pipe and (str(deal.get("pipeline_id") or "").strip() or "default") != scope_pipe:
+            return False
+    return True
+
+
+def project_engine_deals(
+    deals: list[Mapping[str, Any]],
+    *,
+    reader,
+    profile: Mapping[str, Any],
+    selected_pipeline: str | None,
+    config: Mapping[str, Any],
+    row_scope: Mapping[str, Any] | None,
+    allowed_deal_ids: frozenset[str] | None = None,
+) -> list[dict[str, Any]]:
+    ex_types = {
+        str(t).strip().lower()
+        for t in (profile.get("excluded_deal_types") or ())
+        if isinstance(t, str) and t.strip()
+    }
+    ex_stages = {
+        str(s).strip()
+        for s in (profile.get("excluded_stage_ids") or ())
+        if isinstance(s, str) and s.strip()
+    }
+    ex_stages_lower = {s.lower() for s in ex_stages}
+    ex_owners = {
+        str(e).strip().lower()
+        for e in (profile.get("excluded_owner_emails") or ())
+        if isinstance(e, str) and e.strip()
+    }
+    rev_field = str(profile.get("revenue_field") or DEFAULT_REVENUE_FIELD)
+    custom_fields_by_id = (
+        load_engine_custom_fields(reader, rev_field)
+        if rev_field != DEFAULT_REVENUE_FIELD and any("custom_fields" not in d for d in deals)
+        else {}
+    )
+
+    out: list[dict[str, Any]] = []
+    for raw in deals:
+        if ex_types and str(raw.get("dealtype") or "").strip().lower() in ex_types:
+            continue
+        if ex_stages:
+            sid = str(raw.get("dealstage_id") or "").strip()
+            slabel = str(raw.get("dealstage") or "").strip().lower()
+            if (sid and sid in ex_stages) or (slabel and slabel in ex_stages_lower):
+                continue
+        if ex_owners and str(raw.get("owner_email") or "").strip().lower() in ex_owners:
+            continue
+        if rev_field != DEFAULT_REVENUE_FIELD:
+            deal = dict(raw)
+            hid = str(raw.get("hubspot_id") or "")
+            if "custom_fields" not in deal and hid in custom_fields_by_id:
+                deal["custom_fields"] = custom_fields_by_id[hid]
+            if "custom_fields" in deal or "revenue_fields" in deal:
+                deal["amount"] = extract_deal_revenue_amount(deal, rev_field)
+        else:
+            deal = raw  # type: ignore[assignment]
+        if filter_deal_for_engine(
+            deal,
+            selected_pipeline=selected_pipeline,
+            config=config,
+            row_scope=row_scope,
+            allowed_deal_ids=allowed_deal_ids,
+        ):
+            out.append(deal)
+    return out
+
+
+def collect_won_deals(
+    deals: list[Mapping[str, Any]],
+    *,
+    owner_labels: Mapping[str, str] | None = None,
+    start_date: date,
+    end_date: date,
+    max_rows: int = 250,
+) -> list[dict[str, Any]]:
+    """Return period-scoped Closed Won deals sorted by amount desc, then latest close date."""
+    labels = owner_labels or {}
+    rows: list[dict[str, Any]] = []
+    for d in deals:
+        if stage_class(d.get("dealstage")) != "closed_won":
+            continue
+        cdate = to_date(d.get("closedate"))
+        if cdate is None or not (start_date <= cdate <= end_date):
+            continue
+        amt = round(to_float(d.get("amount")) or 0.0, 2)
+        em = str(d.get("owner_email") or "").strip().lower()
+        owner_name = str(labels.get(em) or d.get("owner_name") or em or "Unassigned")
+        hid = str(d.get("hubspot_id") or "")
+        rows.append({
+            "hubspot_id": hid,
+            "dealname": str(d.get("dealname") or hid or "Closed Won deal"),
+            "owner_name": owner_name,
+            "owner_email": em,
+            "close_date": cdate.isoformat(),
+            "amount": amt,
+        })
+    rows.sort(key=lambda r: (-r["amount"], -int((r["close_date"] or "0000-00-00").replace("-", "")), r["dealname"]))
+    return rows[:max_rows]
+
+
+def _dec_goal(val: Any) -> Decimal | None:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        d = val if isinstance(val, Decimal) else Decimal(str(val))
+        return d if d.is_finite() else None
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+
+
+def load_active_goals_for_period(
+    reader: Any,
+    *,
+    period: str,
+    metric: str = "closed_won",
+    row_scope: Mapping[str, Any] | None = None,
+) -> tuple[dict[str, Decimal], Decimal | None]:
+    """Load active dimensional/rep goals from unified `goal_active` + `goal_version_rows`.
+
+    Enforces Member Quota Visibility identically to `forkops_query.v_goals`:
+    - Owners see all team & rep goals.
+    - Explicit `row_scope` filters to matching `owner_email` / `owner_emails` / `pipeline_id`.
+    - Blank-scope non-owner members see team aggregate + own personal rep goal only (never peers).
+    """
+    actor_role = str(getattr(reader, "actor_role", "owner") or "owner").strip().lower()
+    actor_email = str(getattr(reader, "actor_email", "") or "").strip().lower()
+    effective_scope = dict(row_scope) if isinstance(row_scope, Mapping) else dict(getattr(reader, "row_scope", {}) or {})
+    scope_owners_raw = effective_scope.get("owner_emails")
+    scope_owners: set[str] | None = None
+    if scope_owners_raw is not None:
+        scope_owners = {str(e).strip().lower() for e in scope_owners_raw if str(e).strip()}
+    elif effective_scope.get("owner_email"):
+        scope_owners = {str(effective_scope["owner_email"]).strip().lower()}
+    scope_pipe = str(effective_scope.get("pipeline_id") or "").strip()
+
+    active_rows: list[Mapping[str, Any]] = []
+    try:
+        active_ptrs = list(reader.rows("goal_active"))
+        if active_ptrs:
+            active_keys = {(str(p["version_id"]), str(p["row_id"])) for p in active_ptrs}
+            for row in reader.rows("goal_version_rows"):
+                if (str(row.get("version_id")), str(row.get("row_id"))) in active_keys:
+                    active_rows.append(row)
+    except Exception:
+        active_rows = []
+
+    quotas_by_owner: dict[str, Decimal] = {}
+    team_goal_total: Decimal | None = None
+    target_period = str(period or "").strip().lower()
+    target_metric = str(metric or "closed_won").strip().lower()
+
+    for row in active_rows:
+        if str(row.get("period") or "").strip().lower() != target_period:
+            continue
+        if str(row.get("metric") or "closed_won").strip().lower() != target_metric:
+            continue
+        row_pipe = str(row.get("pipeline_id") or "").strip()
+        if scope_pipe and row_pipe and row_pipe != scope_pipe:
+            continue
+        amt = _dec_goal(row.get("amount"))
+        if amt is None or amt < 0:
+            continue
+        dim_type = str(row.get("dimension_type") or "").strip().lower()
+        dim_val = str(row.get("dimension_value") or "").strip().lower()
+        if dim_type == "rep":
+            if not dim_val:
+                continue
+            if scope_owners is not None:
+                if dim_val not in scope_owners:
+                    continue
+            elif actor_role != "owner":
+                if not actor_email or dim_val != actor_email:
+                    continue
+            quotas_by_owner[dim_val] = amt
+        elif dim_type == "team":
+            if scope_owners is not None:
+                continue
+            team_goal_total = (team_goal_total or Decimal(0)) + amt
+
+    if team_goal_total is not None and team_goal_total > 0:
+        return quotas_by_owner, team_goal_total
+    if quotas_by_owner:
+        total = sum(quotas_by_owner.values(), Decimal(0))
+        return quotas_by_owner, (total if total > 0 else None)
+    return quotas_by_owner, None

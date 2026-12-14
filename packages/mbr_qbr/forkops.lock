@@ -1,0 +1,7 @@
+lock_version: 1
+package: mbr_qbr
+upstream: null
+core_abi: '1.0'
+tier: L3
+compiled_spec_sha256: 26ac51f9e196063af980a54edfc1f4bb46d560a70e19ea186000042b28588462
+health_contract_sha256: 2d0942b16e996513ce79dc6a0d2e972b055942e943490e93edec34d083fc9237

@@ -1,0 +1,17 @@
+{
+  "name": "forkops-core-ui",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "build": "node build-assets.mjs && node build-package-v2.mjs && node verify-bundle.mjs",
+    "test": "node --test --test-concurrency=1 package-v2.test.mjs shared/*.test.mjs viz/*.test.mjs studio/*.test.mjs editor/*.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "linkedom": "0.18.12"
+  }
+}

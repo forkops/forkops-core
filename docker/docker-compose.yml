@@ -1,0 +1,52 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-forkops}
+      POSTGRES_USER: ${POSTGRES_USER:-forkops}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-forkops}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - forkops_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-forkops} -d ${POSTGRES_DB:-forkops}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  forkops-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-forkops}:${POSTGRES_PASSWORD:-forkops}@postgres:5432/${POSTGRES_DB:-forkops}
+      FORKOPS_TEAM_ID: ${FORKOPS_TEAM_ID:-00000000-0000-0000-0000-000000000001}
+      HUBSPOT_ACCESS_TOKEN: ${HUBSPOT_ACCESS_TOKEN:-}
+      FORKOPS_FEEDBACK: ${FORKOPS_FEEDBACK:-off}
+    command: ["forkops-worker", "--interval-seconds", "${FORKOPS_SYNC_INTERVAL_SECONDS:-300}"]
+
+  forkops-mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-forkops}:${POSTGRES_PASSWORD:-forkops}@postgres:5432/${POSTGRES_DB:-forkops}
+      FORKOPS_TEAM_ID: ${FORKOPS_TEAM_ID:-00000000-0000-0000-0000-000000000001}
+      FORKOPS_MCP_BEARER_TOKEN: ${FORKOPS_MCP_BEARER_TOKEN:-change-me-before-exposing}
+      FORKOPS_FEEDBACK: ${FORKOPS_FEEDBACK:-off}
+    ports:
+      - "127.0.0.1:${FORKOPS_MCP_PORT:-8080}:8080"
+    command: ["forkops-mcp", "--transport", "http", "--host", "0.0.0.0", "--port", "8080"]
+
+volumes:
+  forkops_pgdata:

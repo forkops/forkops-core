@@ -1,0 +1,7 @@
+lock_version: 1
+package: human_forecast
+upstream: null
+core_abi: '1.0'
+tier: L3
+compiled_spec_sha256: fe2cdd288d1c27ebf9d97462c1c1653a352dab089558bfd9055576e0aac5a805
+health_contract_sha256: 924e0e8ea21322d356a4dca268ca599053c3e64057bf38cca7ee9bf93880f90a

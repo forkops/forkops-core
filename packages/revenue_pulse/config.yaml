@@ -1,0 +1,151 @@
+timezone: America/Chicago
+fiscal_year_start_month: 2
+amount_property: amount
+compare: quarter
+coverage_flat_threshold: 0.1
+closed_quarters: 8
+baseline_quarters: 4
+noticeable_change: 0.15
+minimum_wins_per_quarter: 5
+win_window_quarters: 4
+minimum_closed_deals: 5
+sparse_below: 0.5
+status_thresholds:
+  on_track: 1.0
+  watch: 0.9
+coverage_thresholds:
+  on_track: 3.0
+  watch: 2.0
+materiality:
+  pacing_change_pct: 5.0
+  movement_min_dollars: 25000
+  movement_open_pct: 0.05
+  coverage_delta: 0.1
+  trend_change_pct: 15.0
+  win_rate_delta_pts: 5.0
+  mix_shift_pts: 5.0
+  alignment_gap_pts: 8.0
+sample_goals:
+  growth: 0.1
+  round_to: 1000
+forward_coverage:
+  lookback_quarters: 4
+  creation_run_rate_weeks: 8
+  include_slip_in: true
+  include_pull_in: true
+  include_create_and_close: true
+  stratification: stage_and_slip
+  stage_prior_strength: 5
+  slip_prior_strength: 5
+  min_cohort_deals: 5
+  max_truncation_share: 0.15
+  creation_cutoff_ratio: 0.25
+  on_track_pct: 95.0
+  watch_pct: 85.0
+  dated_conversion_override: null
+  slip_in_rate_override: null
+  slipped_conversion_override: null
+  create_and_close_share_override: null
+  baseline_weekly_creation_override: null
+  target_mode: dynamic_bridge
+  static_multiple: 3.0
+deal_size_bands:
+  - 10000
+  - 25000
+  - 50000
+  - 100000
+company_size_bands:
+  - 50
+  - 200
+  - 1000
+dimensions:
+  deal_type: dealtype
+  original_source: hs_analytics_source
+  use_case: use_case
+  sales_motion: sales_motion
+company_dimensions:
+  company_industry: industry
+  company_size: numberofemployees
+charts:
+  pacing:
+    type: bar
+    x: rep
+    y: attainment_pct
+    reference_line: elapsed_fraction
+    reference_line_scale: 100
+    emphasize: team
+  pipeline_movement:
+    type: waterfall
+    default_window: week
+    windows:
+      - day
+      - yesterday
+      - week
+      - mtd
+      - qtd
+    supports_custom_range: true
+    unit: currency
+  coverage:
+    type: paired_bar
+    x: rep
+    y:
+      - coverage_x
+      - comparison_coverage_x
+    unit: multiple
+    emphasize: team
+  sales_trends:
+    type: small_multiples
+    charts:
+      - type: line
+        x: quarter
+        y: median_cycle_days
+        label: Median sales cycle
+        unit: days
+      - type: line
+        x: quarter
+        y: average_deal_size
+        label: Average deal size
+        unit: currency
+  overview:
+    hero: closed_won_vs_goal
+    goal_pacing:
+      type: cumulative_line
+      x: day
+      y: closed_won
+      view: pacing.elapsed_days
+      comparisons:
+        - previous_quarter
+        - same_quarter_last_year
+      projections:
+        - goal_pace
+        - run_rate
+        - implied
+    quarterly_bookings:
+      type: bar
+      x: quarter
+      y: won_amount
+      goal_marker: goal
+      remainder: implied_closed_won
+    rep_detail:
+      type: table
+      sort: pace_desc
+  where_we_win:
+    type: horizontal_bar
+    x: win_rate_pct
+    y: value
+    fallback_x: won_amount
+    rank: descending
+    small_multiples: true
+  forward_coverage:
+    type: composite_bridge_and_curve
+    bridge_steps:
+      - open_q1_expected
+      - q0_slip_in
+      - pre_q_creation
+      - in_q_create_and_close
+      - projected_landing
+      - bookings_gap
+    horizon_range_weeks:
+      - -13
+      - 13
+    unit: currency

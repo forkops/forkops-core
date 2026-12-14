@@ -1,0 +1,1071 @@
+"""Universal Lean MCP Server for ForkOps Core (21 model-visible + 7 app-only tools).
+
+Accepts injected `AuthScopeProvider`, `GoalsProvider`s, `NotificationChannelAdapter`s,
+and optional `VisualAuditClient` (`None` by default) so both self-hosted Core and
+ForkOps Cloud run the exact same server surface with zero divergence.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Mapping, Sequence
+from contextvars import ContextVar
+from decimal import Decimal
+from typing import Any
+from uuid import UUID
+
+from mcp.server.apps import Apps
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import CallToolResult, TextContent, ToolAnnotations
+
+from forkops_core.auth.local import LocalSingleTenantAuthProvider
+from forkops_core.db.reader import QueryError
+from forkops_core.db.sql_query import execute_query
+from forkops_core.goals.service import GoalValidationError, record_goal_version
+from forkops_core.mcp import (
+    app_shell,
+    demo_memory,
+    executor,
+    forecast_service,
+    harness,
+    semantic_service,
+    sync_refresh,
+    workspace_inspect,
+)
+from forkops_core.packages.access import AccessDeniedError, PackageAccessStore, require_writable
+from forkops_core.packages.errors import PackageError, VersionConflict
+from forkops_core.protocols.auth import ActorContext, AuthScopeProvider
+from forkops_core.protocols.goals import GoalRow, GoalsProvider
+from forkops_core.protocols.notifications import NotificationChannelAdapter
+
+# Per-request ActorContext bound by HTTP middleware (or resolved on demand for stdio).
+actor_context_var: ContextVar[ActorContext | None] = ContextVar("forkops_actor_context", default=None)
+
+READ_ONLY = ToolAnnotations(
+    read_only_hint=True,
+    destructive_hint=False,
+    idempotent_hint=True,
+    open_world_hint=False,
+)
+WRITE = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=False,
+    idempotent_hint=False,
+    open_world_hint=False,
+)
+
+STAGE1_INSTRUCTIONS = (
+    "ForkOps computes governed GTM & RevOps metrics from read-only CRM sources. "
+    "Quote returned numbers verbatim; never calculate metrics or draw charts in-model. "
+    "Distinguish cannot_compute from zero, label demo data, disclose freshness/stale timestamps, "
+    "and cite package name@version and parent.\n"
+    "Surface:\n"
+    "- Use list_packages and describe_package to discover the 7 official packages "
+    "(revenue_pulse, ml_forecast, human_forecast, play_calling, mbr_qbr, forecast_call, territory_design) "
+    "and any workspace forks.\n"
+    "- Use run_package for all packages (pass include_ui=false for compact headless JSON parity; "
+    "include_ui=true renders the unified SEP-1865 MCP App).\n"
+    "- Use run_workflow for governed BYO-token playbooks (zero server-side LLM calls) and get_run for saved runs.\n"
+    "- Use get_goals / set_goals for unified versioned dimensional goals (forkops_query.v_goals).\n"
+    "- Use get_workspace_profile / save_workspace_profile to confirm fiscal calendar, timezone, and revenue field.\n"
+    "- Use manage_forecast to configure hierarchies, submit calls, link threads, send nudges, or lock forecast cycles.\n"
+    "- Authoring: read forkops://harness/authoring-guide and call inspect_workspace before writing SQL "
+    "(test via query_workspace over ABI v1.0 views). Prefer atomic patch_package with expected_spec_digest, "
+    "diff_package, publish_package, and discard_draft."
+)
+
+
+def _ok_result(
+    payload: Mapping[str, Any],
+    *,
+    text: str | None = None,
+    meta: dict[str, Any] | None = None,
+) -> CallToolResult:
+    clean = executor.json_safe(payload)
+    body = text or json.dumps(clean, separators=(",", ":"), ensure_ascii=False)
+    return CallToolResult(
+        content=[TextContent(type="text", text=body)],
+        structuredContent=clean,
+        _meta=meta,
+        isError=False,
+    )
+
+
+def _raise_tool_error(exc: BaseException) -> None:
+    if isinstance(exc, ToolError):
+        raise exc
+    if isinstance(
+        exc,
+        (
+            QueryError,
+            PackageError,
+            AccessDeniedError,
+            VersionConflict,
+            GoalValidationError,
+            forecast_service.HierarchyError,
+            forecast_service.CadenceError,
+            forecast_service.NotificationError,
+            ValueError,
+        ),
+    ):
+        raise ToolError(str(exc)) from None
+    raise ToolError(f"ForkOps internal error: {type(exc).__name__}: {str(exc)[:200]}") from None
+
+
+def create_server(
+    *,
+    auth_provider: AuthScopeProvider | None = None,
+    goals_providers: Sequence[GoalsProvider] | None = None,
+    notification_adapters: Mapping[str, NotificationChannelAdapter] | None = None,
+    visual_audit_client: executor.VisualAuditClient | None = None,
+    on_refresh: Callable[[UUID], Mapping[str, Any]] | None = None,
+    demo: bool = False,
+    name: str = "ForkOps Core",
+) -> MCPServer:
+    """Construct the universal lean ForkOps Core MCPServer with injected drivers."""
+    provider: AuthScopeProvider
+    if auth_provider is not None:
+        provider = auth_provider
+    elif demo:
+        provider = demo_memory.DemoMemoryAuthProvider()
+    else:
+        provider = LocalSingleTenantAuthProvider()
+
+    _goals_providers = tuple(goals_providers or ())
+    _notif_adapters = dict(notification_adapters or {})
+    _visual_client = visual_audit_client
+
+    apps = Apps()
+    app_shell.register_view(apps)
+
+    def _current_actor() -> ActorContext:
+        bound = actor_context_var.get()
+        if bound is not None:
+            return bound
+        return provider.resolve_actor(headers=None, transport="stdio")
+
+    def _require_cap(actor: ActorContext, level: str) -> None:
+        allowed, reason = provider.check_capability(actor, level)  # type: ignore[arg-type]
+        if not allowed:
+            raise AccessDeniedError(reason or f"Operation requires '{level}' capability.")
+
+    # =========================================================================
+    # APP-BOUND TOOLS (Model + App Visible, rendering Unified SEP-1865 Shell)
+    # =========================================================================
+
+    @apps.tool(
+        name="list_packages",
+        title="List Packages",
+        description="List all 7 official ForkOps GTM packages and accessible workspace forks.",
+        resource_uri=app_shell.URI,
+        visibility=["model", "app"],
+        annotations=READ_ONLY,
+    )
+    def list_packages() -> CallToolResult:
+        try:
+            actor = _current_actor()
+            _require_cap(actor, "run")
+            with provider.open_reader(actor) as reader:
+                pkgs = executor.list_workspace_and_official_packages(reader)
+            return _ok_result(
+                {"packages": pkgs, "count": len(pkgs), "is_demo": actor.is_demo},
+                text=f"Found {len(pkgs)} ForkOps packages.",
+                meta={"ui": {"resourceUri": app_shell.URI}},
+            )
+        except Exception as exc:
+            _raise_tool_error(exc)
+
+    @apps.tool(
+        name="run_package",
+        title="Run Package",
+        description=(
+            "Run any official package or workspace fork deterministically. "
+            "Pass include_ui=false for compact headless JSON parity."
+        ),
+        resource_uri=app_shell.URI,
+        visibility=["model", "app"],
+        annotations=READ_ONLY,
+    )
+    def run_package(
+        package: str = "revenue_pulse",
+        version: str | None = None,
+        draft: bool = False,
+        view: str | None = None,
+        params: dict[str, Any] | None = None,
+        selection: dict[str, Any] | None = None,
+        scenario: str | None = None,
+        include_ui: bool = True,
+        refresh: bool = False,
+    ) -> CallToolResult:
+        try:
+            actor = _current_actor()
+            _require_cap(actor, "run")
+            with provider.open_reader(actor) as reader:
+                if not actor.is_demo and getattr(reader, "conn", None) is not None and actor.actor_role == "owner":
+                    try:
+                        with provider.open_writer(actor) as writer:
+                            res = executor.execute_package(
+                                reader,
+                                package=package,
+                                version=version,
+                                draft=draft,
+                                view=view,
+                                params=params,
+                                selection=selection,
+                                scenario=scenario,
+                                include_ui=include_ui,
+                                refresh=refresh,
+                                writer=writer,
+                                on_refresh=on_refresh,
+                            )
+                    except Exception:
+                        res = executor.execute_package(
+                            reader,
+                            package=package,
+                            version=version,
+                            draft=draft,
+                            view=view,
+                            params=params,
+                            selection=selection,
+                            scenario=scenario,
+                            include_ui=include_ui,
+                            refresh=refresh,
+                            on_refresh=on_refresh,
+                        )
+                else:
+                    res = executor.execute_package(
+                        reader,
+                        package=package,
+                        version=version,
+                        draft=draft,
+                        view=view,
+                        params=params,
+                        selection=selection,
+                        scenario=scenario,
+                        include_ui=include_ui,
+                        refresh=refresh,
+                        on_refresh=on_refresh,
+                    )
+            return _ok_result(res["structured_content"], text=res["text"], meta=res["meta"])
+        except Exception as exc:
+            _raise_tool_error(exc)
+
+    # =========================================================================
+    # APP-ONLY TOOLS (visibility=["app"], invoked strictly by SEP-1865 UI)
+    # =========================================================================
+
+    @apps.tool(
+        name="run_package_view",
+        title="Run Package View",
+        description="Hydrate a single package view tab or lazy SVG geo_pack for the MCP App.",
+        resource_uri=app_shell.URI,
+        visibility=["app"],
+        annotations=READ_ONLY,
+    )
+    def run_package_view(
+        package: str,
+        view_id: str,
+        version: str | None = None,
+        draft: bool = False,
+        params: dict[str, Any] | None = None,
+        selection: dict[str, Any] | None = None,
+        scenario: str | None = None,
+        geo_pack: str | None = None,
+        refresh: bool = False,
+    ) -> CallToolResult:
+        try:
+            actor = _current_actor()
+            _require_cap(actor, "run")
+            with provider.open_reader(actor) as reader:
+                res = executor.execute_package_view(
+                    reader,
+                    package=package,
+                    view_id=view_id,
+                    version=version,
+                    draft=draft,
+                    params=params,
+                    selection=selection,
+                    scenario=scenario,
+                    geo_pack=geo_pack,
+                    refresh=refresh,
+                    on_refresh=on_refresh,
+                )
+            return _ok_result(res["structured_content"], text=res["text"], meta=res["meta"])
+        except Exception as exc:
+            _raise_tool_error(exc)
+
+    @apps.tool(
+        name="get_package_deals",
+        title="Get Package Deals",
+        description="Paginated row-scoped source deals drilldown for the MCP App drawer.",
+        resource_uri=app_shell.URI,
+        visibility=["app"],
+        annotations=READ_ONLY,
+    )
+    def get_package_deals(
+        package: str = "revenue_pulse",
+        hubspot_ids: list[str] | None = None,
+        offset: int = 0,
+        limit: int = 50,
+    ) -> CallToolResult:
+        try:
+            actor = _current_actor()
+            _require_cap(actor, "run")
+            with provider.open_reader(actor) as reader:
+                res = executor.get_package_deals(
+                    reader,
+                    package=package,
+                    hubspot_ids=hubspot_ids,
+                    offset=offset,
+                    limit=limit,
+                )
+            return _ok_result(res)
+        except Exception as exc:
+            _raise_tool_error(exc)
+
+    @apps.tool(
+        name="get_pipeline_movement_range",
+        title="Get Pipeline Movement Range",
+        description="Compute custom date-range What Moved bridge for the MCP App.",
+        resource_uri=app_shell.URI,
+        visibility=["app"],
+        annotations=READ_ONLY,
+    )
+    def get_pipeline_movement_range(
+        start_date: str,
+        end_date: str,
+        period: str | None = None,
+        package: str = "revenue_pulse",
+    ) -> CallToolResult:
+        try:
+            actor = _current_actor()
+            _require_cap(actor, "run")
+            with provider.open_reader(actor) as reader:
+                res = executor.get_pipeline_movement_range(
+                    reader,
+                    start_date=start_date,
+                    end_date=end_date,
+                    period=period,
+                    package=package,
+                )
+            return _ok_result(res)
+        except Exception as exc:
+            _raise_tool_error(exc)
+
+    @apps.tool(
+        name="get_sync_status",
+        title="Get Sync Status",
+        description="Poll read-only CRM sync freshness status for the MCP App.",
+        resource_uri=app_shell.URI,
+        visibility=["app"],
+        annotations=READ_ONLY,
+    )
+    def get_sync_status(run_id: str | None = None) -> CallToolResult:
+        try:
+            actor = _current_actor()
+            _require_cap(actor, "run")
+            with provider.open_reader(actor) as reader:
+                res = sync_refresh.check_refresh_status(reader, run_id=run_id)
+            return _ok_result(res)
+        except Exception as exc:
+            _raise_tool_error(exc)
+
+    @apps.tool(
+        name="update_package_layout",
+        title="Update Package Layout",
+        description="Persist deterministic UI card visibility/width/display edits (Owner-only).",
+        resource_uri=app_shell.URI,
+        visibility=["app"],
+        annotations=WRITE,
+    )
+    def update_package_layout(
+        package: str,
+        changes: list[dict[str, Any]],
+        selection: dict[str, Any] | None = None,
+    ) -> CallToolResult:
+        try:
+            actor = _current_actor()
+            _require_cap(actor, "publish")
+            with provider.open_writer(actor) as writer:
+                res = harness.update_package_layout(writer, package=package, changes=changes)
+                rendered = executor.execute_package(
+                    writer,
+                    package=res["package"],
+                    selection=selection,
+                    include_ui=True,
+                )
+            return _ok_result({**rendered["structured_content"], **res}, meta=rendered["meta"])
+        except Exception as exc:
+            _raise_tool_error(exc)
+
+    @apps.tool(
+        name="get_package_editor_state",
+        title="Get Package Editor State",
+        description="Load structured owner edit-mode inspector state for a package.",
+        resource_uri=app_shell.URI,
+        visibility=["app"],
+        annotations=READ_ONLY,
+    )
+    def get_package_editor_state(
+        package: str,
+        view: str | None = None,
+    ) -> CallToolResult:
+        try:
+            actor = _current_actor()
+            _require_cap(actor, "draft")
+            with provider.open_reader(actor) as reader:
+                res = harness.get_package_editor_state(reader, package=package, view=view)
+            return _ok_result(res)
+        except Exception as exc:
+            _raise_tool_error(exc)
+
+    @apps.tool(
+        name="apply_package_edit",
+        title="Apply Package Edit",
+        description="Apply deterministic zero-LLM inspector edit operations and re-render (Owner-only).",
+        resource_uri=app_shell.URI,
+        visibility=["app"],
+        annotations=WRITE,
+    )
+    def apply_package_edit(
+        package: str,
+        ops: list[dict[str, Any]],
+        expected_spec_digest: str | None = None,
+        publish: bool = True,
+        selection: dict[str, Any] | None = None,
+    ) -> CallToolResult:
+        try:
+            actor = _current_actor()
+            _require_cap(actor, "publish" if publish else "draft")
+            with provider.open_writer(actor) as writer:
+                res = harness.patch_package(
+                    writer,
+                    package=package,
+                    ops=ops,
+                    expected_spec_digest=expected_spec_digest,
+                    publish=publish,
+                )
+                editor_state = harness.get_package_editor_state(writer, package=res["package"])
+                rendered = executor.execute_package(
+                    writer,
+                    package=res["package"],
+                    draft=not publish and res.get("has_draft", False),
+                    selection=selection,
+                    include_ui=True,
+                )
+            return _ok_result(
+                {**res, "editor_state": editor_state},
+                meta=rendered["meta"],
+            )
+        except Exception as exc:
+            _raise_tool_error(exc)
+
+    # =========================================================================
+    # CREATE SERVER & REGISTER REMAINING 19 MODEL-VISIBLE TOOLS + RESOURCES
+    # =========================================================================
+
+    server = MCPServer(name, instructions=STAGE1_INSTRUCTIONS, extensions=[apps])
+    app_shell.register_fallback_templates(server)
+
+    @server.tool(
+        name="describe_package",
+        title="Describe Package",
+        description="Return self-describing contract (config_schema, outputs_schema, views, workflows, recipes, spec_digest).",
+        annotations=READ_ONLY,
+    )
+    def describe_package(
+        package: str,
+        version: str | None = None,
+        draft: bool = False,
+    ) -> CallToolResult:
+        try:
+            actor = _current_actor()
+            _require_cap(actor, "run")
+            with provider.open_reader(actor) as reader:
+                res = harness.describe_package(reader, package=package, version=version, draft=draft)
+            return _ok_result(res)
+        except Exception as exc:
+            _raise_tool_error(exc)
+
+    @server.tool(
+        name="run_workflow",
+        title="Run Workflow",
+        description="Execute a governed BYO-token workflow returning deterministic outputs and prompt template.",
+        annotations=READ_ONLY,
+    )
+    def run_workflow(
+        package: str,
+        workflow: str,
+        version: str | None = None,
+        params: dict[str, Any] | None = None,
+        selection: dict[str, Any] | None = None,
+        scenario: str | None = None,
+    ) -> CallToolResult:
+        try:
+            actor = _current_actor()
+            _require_cap(actor, "run")
+            with provider.open_reader(actor) as reader:
+                res = executor.execute_workflow(
+                    reader,
+                    package=package,
+                    workflow=workflow,
+                    version=version,
+                    params=params,
+                    selection=selection,
+                    scenario=scenario,
+                )
+            return _ok_result(res)
+        except Exception as exc:
+            _raise_tool_error(exc)
+
+    @server.tool(
+        name="get_run",
+        title="Get Run",
+        description="Retrieve a previously recorded package run by run_id within caller's scope.",
+        annotations=READ_ONLY,
+    )
+    def get_run(run_id: str) -> CallToolResult:
+        try:
+            actor = _current_actor()
+            _require_cap(actor, "run")
+            with provider.open_reader(actor) as reader:
+                res = executor.get_recorded_run(reader, run_id)
+            return _ok_result(res)
+        except Exception as exc:
+            _raise_tool_error(exc)
+
+    @server.tool(
+        name="query_workspace",
+        title="Query Workspace",
+        description="Run read-only governed SQL over ABI v1.0 views (forkops_query.v_*) as forkops_package_reader.",
+        annotations=READ_ONLY,
+    )
+    def query_workspace(
+        sql: str,
+        params: dict[str, Any] | None = None,
+        max_rows: int = 500,
+    ) -> CallToolResult:
+        try:
+            actor = _current_actor()
+            _require_cap(actor, "run")
+            with provider.open_reader(actor) as reader:
+                if getattr(reader, "conn", None) is None:
+                    raise QueryError(
+                        "Live SQL execution requires PostgreSQL. Run `forkops init --demo --postgres` "
+                        "or use `run_package` / `inspect_workspace` in zero-Docker demo mode."
+                    )
+                res = execute_query(
+                    reader,
+                    sql,
+                    params=params,
+                    max_rows=max(1, min(2000, int(max_rows))),
+                    row_scope=actor.row_scope,
+                )
+            return _ok_result(
+                {
+                    "columns": res.columns,
+                    "column_types": res.column_types,
+                    "rows": res.rows,
+                    "row_count": res.row_count,
+                    "truncated": res.truncated,
+                    "execution_ms": res.execution_ms,
+                }
+            )
+        except Exception as exc:
+            _raise_tool_error(exc)
+
+    @server.tool(
+        name="inspect_workspace",
+        title="Inspect Workspace",
+        description="Inspect ABI v1.0 views, pipelines, fiscal calendar, custom fields, and record counts.",
+        annotations=READ_ONLY,
+    )
+    def inspect_workspace(include_samples: bool = False) -> CallToolResult:
+        try:
+            actor = _current_actor()
+            _require_cap(actor, "run")
+            with provider.open_reader(actor) as reader:
+                res = workspace_inspect.inspect_workspace(reader, include_samples=include_samples)
+            return _ok_result(res)
+        except Exception as exc:
+            _raise_tool_error(exc)
+
+    @server.tool(
+        name="fork_package",
+        title="Fork Package",
+        description="Fork any official or workspace package into a new immutable versioned workspace package.",
+        annotations=WRITE,
+    )
+    def fork_package(
+        source_package: str,
+        new_name: str,
+        title: str | None = None,
+        summary: str | None = None,
+        note: str | None = None,
+    ) -> CallToolResult:
+        try:
+            actor = _current_actor()
+            _require_cap(actor, "publish")
+            with provider.open_writer(actor) as writer:
+                res = harness.fork_package(
+                    writer,
+                    source_package=source_package,
+                    new_name=new_name,
+                    title=title,
+                    summary=summary,
+                    note=note,
+                )
+            return _ok_result(res)
+        except Exception as exc:
+            _raise_tool_error(exc)
+
+    @server.tool(
+        name="patch_package",
+        title="Patch Package",
+        description="Apply atomic patch ops (set_config, patch_block, upsert_view, add_recipe, etc.) with 4-Gate verification.",
+        annotations=WRITE,
+    )
+    def patch_package(
+        package: str,
+        ops: list[dict[str, Any]],
+        expected_spec_digest: str | None = None,
+        publish: bool = False,
+        note: str | None = None,
+        auto_fork_name: str | None = None,
+    ) -> CallToolResult:
+        try:
+            actor = _current_actor()
+            _require_cap(actor, "publish" if publish else "draft")
+            with provider.open_writer(actor) as writer:
+                res = harness.patch_package(
+                    writer,
+                    package=package,
+                    ops=ops,
+                    expected_spec_digest=expected_spec_digest,
+                    publish=publish,
+                    note=note,
+                    auto_fork_name=auto_fork_name,
+                )
+            return _ok_result(res)
+        except Exception as exc:
+            _raise_tool_error(exc)
+
+    @server.tool(
+        name="diff_package",
+        title="Diff Package",
+        description="Compare a pending Draft against active version, or compare two published versions.",
+        annotations=READ_ONLY,
+    )
+    def diff_package(
+        package: str,
+        from_version: str | None = None,
+        to_version: str | None = None,
+        draft: bool = True,
+    ) -> CallToolResult:
+        try:
+            actor = _current_actor()
+            _require_cap(actor, "run")
+            with provider.open_reader(actor) as reader:
+                res = harness.diff_package(
+                    reader,
+                    package=package,
+                    from_version=from_version,
+                    to_version=to_version,
+                    draft=draft,
+                )
+            return _ok_result(res)
+        except Exception as exc:
+            _raise_tool_error(exc)
+
+    @server.tool(
+        name="publish_package",
+        title="Publish Package",
+        description="Verify and publish a pending owner Draft into immutable version vN+1.",
+        annotations=WRITE,
+    )
+    def publish_package(package: str, note: str | None = None) -> CallToolResult:
+        try:
+            actor = _current_actor()
+            _require_cap(actor, "publish")
+            with provider.open_writer(actor) as writer:
+                res = harness.publish_package(writer, package=package, note=note)
+            return _ok_result(res)
+        except Exception as exc:
+            _raise_tool_error(exc)
+
+    @server.tool(
+        name="discard_draft",
+        title="Discard Draft",
+        description="Discard the caller's pending private package draft.",
+        annotations=WRITE,
+    )
+    def discard_draft(package: str) -> CallToolResult:
+        try:
+            actor = _current_actor()
+            _require_cap(actor, "draft")
+            with provider.open_writer(actor) as writer:
+                res = harness.discard_draft(writer, package=package)
+            return _ok_result(res)
+        except Exception as exc:
+            _raise_tool_error(exc)
+
+    @server.tool(
+        name="set_package_version",
+        title="Set Package Version",
+        description="Roll back or switch the active version pointer of a workspace package (Owner-only).",
+        annotations=WRITE,
+    )
+    def set_package_version(package: str, version: str) -> CallToolResult:
+        try:
+            actor = _current_actor()
+            _require_cap(actor, "publish")
+            with provider.open_writer(actor) as writer:
+                res = harness.set_package_version(writer, package=package, version=version)
+            return _ok_result(res)
+        except Exception as exc:
+            _raise_tool_error(exc)
+
+    @server.tool(
+        name="rename_package",
+        title="Rename Package",
+        description="Rename a workspace package's display title (Owner-only).",
+        annotations=WRITE,
+    )
+    def rename_package(package: str, title: str) -> CallToolResult:
+        try:
+            actor = _current_actor()
+            _require_cap(actor, "publish")
+            with provider.open_writer(actor) as writer:
+                res = harness.rename_package(writer, package=package, title=title)
+            return _ok_result(res)
+        except Exception as exc:
+            _raise_tool_error(exc)
+
+    @server.tool(
+        name="customize_package",
+        title="Customize Package",
+        description="Customize theme preset, colors, brand name, subtitle, or PNG/WebP logo on a workspace fork.",
+        annotations=WRITE,
+    )
+    def customize_package(
+        package: str | None = None,
+        preset: str | None = None,
+        colors: dict[str, str] | None = None,
+        brand_name: str | None = None,
+        subtitle: str | None = None,
+        logo_data_uri: str | None = None,
+    ) -> CallToolResult:
+        try:
+            actor = _current_actor()
+            _require_cap(actor, "publish")
+            with provider.open_writer(actor) as writer:
+                res = harness.customize_package(
+                    writer,
+                    package=package,
+                    preset=preset,
+                    colors=colors,
+                    brand_name=brand_name,
+                    subtitle=subtitle,
+                    logo_data_uri=logo_data_uri,
+                )
+            return _ok_result(res)
+        except Exception as exc:
+            _raise_tool_error(exc)
+
+    @server.tool(
+        name="get_goals",
+        title="Get Goals",
+        description="Read active versioned dimensional goals (team, rep, segment, geo, industry) respecting quota visibility.",
+        annotations=READ_ONLY,
+    )
+    def get_goals(
+        period: str | None = None,
+        dimension_type: str | None = None,
+        metric: str | None = None,
+    ) -> CallToolResult:
+        try:
+            actor = _current_actor()
+            _require_cap(actor, "run")
+            with provider.open_reader(actor) as reader:
+                if getattr(reader, "conn", None) is not None:
+                    # Query strictly through forkops_query.v_goals so Member Quota Visibility is enforced by Postgres!
+                    clauses = ["1=1"]
+                    qparams: dict[str, Any] = {}
+                    if period:
+                        clauses.append("period = %(period)s")
+                        qparams["period"] = period.strip()
+                    if dimension_type:
+                        clauses.append("dimension_type = %(dimension_type)s")
+                        qparams["dimension_type"] = dimension_type.strip().lower()
+                    if metric:
+                        clauses.append("metric = %(metric)s")
+                        qparams["metric"] = metric.strip().lower()
+                    sql_text = (
+                        "SELECT dimension_type, dimension_key, dimension_value, period, metric, "
+                        "pipeline_id, amount, source, observed_at, owner_name "
+                        f"FROM v_goals WHERE {' AND '.join(clauses)} "
+                        "ORDER BY period, dimension_type, dimension_value"
+                    )
+                    res = execute_query(reader, sql_text, params=qparams, row_scope=actor.row_scope)
+                    rows = res.rows
+                else:
+                    # In-memory demo mode: apply identical Member Quota Visibility rules!
+                    active_ids = {(g["version_id"], g["row_id"]) for g in reader.rows("goal_active")}
+                    rows = []
+                    for r in reader.rows("goal_version_rows"):
+                        if (r["version_id"], r["row_id"]) not in active_ids:
+                            continue
+                        if period and r.get("period") != period.strip():
+                            continue
+                        if dimension_type and r.get("dimension_type") != dimension_type.strip().lower():
+                            continue
+                        if metric and r.get("metric") != metric.strip().lower():
+                            continue
+                        if actor.actor_role != "owner":
+                            if r.get("dimension_type") == "rep" and r.get("dimension_value", "").lower() != (actor.actor_email or ""):
+                                continue
+                        rows.append(
+                            {
+                                "period": r["period"],
+                                "metric": r["metric"],
+                                "dimension_type": r["dimension_type"],
+                                "dimension_key": r["dimension_key"],
+                                "dimension_value": r["dimension_value"],
+                                "pipeline_id": r["pipeline_id"],
+                                "amount": executor.json_safe(r["amount"]),
+                                "source": r["source"],
+                                "version": 1,
+                            }
+                        )
+            return _ok_result({"goals": rows, "count": len(rows), "is_demo": actor.is_demo})
+        except Exception as exc:
+            _raise_tool_error(exc)
+
+    @server.tool(
+        name="set_goals",
+        title="Set Goals",
+        description="Write a new immutable version of dimensional goals (team, rep, segment, geo, industry) (Owner-only).",
+        annotations=WRITE,
+    )
+    def set_goals(
+        goals: list[dict[str, Any]],
+        note: str | None = None,
+        source: str = "runtime",
+    ) -> CallToolResult:
+        try:
+            actor = _current_actor()
+            _require_cap(actor, "publish")
+            require_writable(actor, action="set workspace goals")
+            parsed_rows: list[GoalRow] = []
+            for item in goals:
+                parsed_rows.append(
+                    GoalRow(
+                        period=str(item.get("period") or ""),
+                        dimension_type=str(item.get("dimension_type") or "team"),  # type: ignore[arg-type]
+                        dimension_value=str(item.get("dimension_value") or ("team" if item.get("dimension_type", "team") == "team" else "")),
+                        amount=Decimal(str(item.get("amount"))),
+                        metric=str(item.get("metric") or "closed_won"),
+                        dimension_key=str(item.get("dimension_key") or ""),
+                        pipeline_id=str(item["pipeline_id"]) if item.get("pipeline_id") else None,
+                        source=str(item.get("source") or source),  # type: ignore[arg-type]
+                        citation_note=str(item["citation_note"]) if item.get("citation_note") else None,
+                    )
+                )
+            with provider.open_writer(actor) as writer:
+                if getattr(writer, "conn", None) is None:
+                    raise QueryError("PostgreSQL connection is required to persist goals.")
+                new_ver = record_goal_version(
+                    writer.conn,
+                    actor.team_id,
+                    parsed_rows,
+                    source=source,  # type: ignore[arg-type]
+                    actor_email=actor.actor_email,
+                    note=note,
+                )
+            return _ok_result(
+                {
+                    "ok": True,
+                    "version": new_ver,
+                    "rows_written": len(parsed_rows),
+                    "source": source,
+                }
+            )
+        except Exception as exc:
+            _raise_tool_error(exc)
+
+    @server.tool(
+        name="get_workspace_profile",
+        title="Get Workspace Profile",
+        description="Read workspace fiscal calendar, timezone, revenue field, currency, and pipeline calibration.",
+        annotations=READ_ONLY,
+    )
+    def get_workspace_profile() -> CallToolResult:
+        try:
+            actor = _current_actor()
+            _require_cap(actor, "run")
+            with provider.open_reader(actor) as reader:
+                res = semantic_service.get_workspace_profile(reader)
+            return _ok_result(res)
+        except Exception as exc:
+            _raise_tool_error(exc)
+
+    @server.tool(
+        name="save_workspace_profile",
+        title="Save Workspace Profile",
+        description="Confirm or update workspace timezone, fiscal year start month, revenue field, and exclusions (Owner-only).",
+        annotations=WRITE,
+    )
+    def save_workspace_profile(
+        timezone: str | None = None,
+        fiscal_year_start_month: int | None = None,
+        revenue_field: str | None = None,
+        currency_code: str | None = None,
+        default_pipeline_id: str | None = None,
+        excluded_deal_types: list[str] | None = None,
+        excluded_stage_ids: list[str] | None = None,
+        excluded_owner_emails: list[str] | None = None,
+        dimension_mappings: dict[str, Any] | None = None,
+        confirm: bool = True,
+    ) -> CallToolResult:
+        try:
+            actor = _current_actor()
+            _require_cap(actor, "publish")
+            with provider.open_writer(actor) as writer:
+                res = semantic_service.save_workspace_profile(
+                    writer,
+                    timezone=timezone,
+                    fiscal_year_start_month=fiscal_year_start_month,
+                    revenue_field=revenue_field,
+                    currency_code=currency_code,
+                    default_pipeline_id=default_pipeline_id,
+                    excluded_deal_types=excluded_deal_types,
+                    excluded_stage_ids=excluded_stage_ids,
+                    excluded_owner_emails=excluded_owner_emails,
+                    dimension_mappings=dimension_mappings,
+                    confirm=confirm,
+                )
+            return _ok_result(res)
+        except Exception as exc:
+            _raise_tool_error(exc)
+
+    @server.tool(
+        name="manage_forecast",
+        title="Manage Forecast",
+        description="Configure forecast hierarchy/cadence, submit calls/verdicts, link threads, nudge, or lock cycles.",
+        annotations=WRITE,
+    )
+    def manage_forecast(
+        action: str = "submit",
+        program: str = "default",
+        payload: dict[str, Any] | None = None,
+    ) -> CallToolResult:
+        try:
+            actor = _current_actor()
+            if actor.is_demo:
+                raise AccessDeniedError("Zero-Auth Demo MCP is strictly read-only.")
+            if action in {"configure", "lock", "nudge"}:
+                _require_cap(actor, "publish")
+            else:
+                _require_cap(actor, "draft")
+            with provider.open_writer(actor) as writer:
+                res = forecast_service.manage_forecast(
+                    writer,
+                    action=action,
+                    program=program,
+                    payload=payload or {},
+                    updated_by=actor.actor_user_id,
+                )
+            return _ok_result(res)
+        except Exception as exc:
+            _raise_tool_error(exc)
+
+    @server.tool(
+        name="manage_package_access",
+        title="Manage Package Access",
+        description="List, grant, or revoke member access and optional row_scope on a workspace package (Owner-only).",
+        annotations=WRITE,
+    )
+    def manage_package_access(
+        package: str,
+        action: str = "list",
+        email: str | None = None,
+        role: str = "viewer",
+        row_scope: dict[str, str] | None = None,
+    ) -> CallToolResult:
+        try:
+            actor = _current_actor()
+            act = action.strip().lower()
+            if act == "list":
+                _require_cap(actor, "run")
+                with provider.open_reader(actor) as reader:
+                    if getattr(reader, "conn", None) is None:
+                        return _ok_result({"package": package, "action": "list", "members": []})
+                    if actor.actor_role != "owner":
+                        raise AccessDeniedError("Only workspace owners can list package access members.")
+                    access = PackageAccessStore(reader.conn, reader.team_id)
+                    return _ok_result(
+                        {
+                            "package": package,
+                            "action": "list",
+                            "members": access.list_members(package),
+                        }
+                    )
+            _require_cap(actor, "publish")
+            require_writable(actor, action="manage package access")
+            if not email:
+                raise PackageError("email is required for add/revoke actions.")
+            with provider.open_writer(actor) as writer:
+                if getattr(writer, "conn", None) is None:
+                    raise QueryError("PostgreSQL connection is required to manage package access.")
+                access = PackageAccessStore(writer.conn, writer.team_id)
+                if act in {"add", "grant"}:
+                    member = access.grant_member(
+                        package_name=package,
+                        email=email,
+                        role=role,
+                        row_scope=row_scope,
+                        granted_by=actor.actor_email,
+                    )
+                    return _ok_result({"ok": True, "package": package, "action": "add", "member": member})
+                if act in {"remove", "revoke"}:
+                    removed = access.revoke_member(package_name=package, email=email)
+                    return _ok_result({"ok": True, "package": package, "action": "revoke", "removed": removed})
+                raise PackageError("action must be one of: list, add, revoke")
+        except Exception as exc:
+            _raise_tool_error(exc)
+
+    # =========================================================================
+    # MCP RESOURCES (Authoring Guide + Dynamic Package Contract Template)
+    # =========================================================================
+
+    @server.resource(
+        "forkops://harness/authoring-guide",
+        name="authoring_guide",
+        title="ForkOps Core Authoring Guide",
+        description="ABI v1.0 SQL views, 4-Gate verification, and atomic patching guide for agents.",
+        mime_type="text/markdown",
+    )
+    def authoring_guide() -> str:
+        return harness.AUTHORING_GUIDE_MD
+
+    @server.resource(
+        "forkops://packages/{package}/contract",
+        name="package_contract",
+        title="ForkOps Package Contract",
+        description="Self-describing JSON contract for any official or workspace package.",
+        mime_type="application/json",
+    )
+    def package_contract(package: str) -> str:
+        actor = _current_actor()
+        with provider.open_reader(actor) as reader:
+            data = harness.describe_package(reader, package=package)
+        return json.dumps(data, indent=2, ensure_ascii=False)
+
+    # Keep injected hooks accessible for testing and Cloud composition.
+    server._forkops_auth_provider = provider  # type: ignore[attr-defined]
+    server._forkops_goals_providers = _goals_providers  # type: ignore[attr-defined]
+    server._forkops_notification_adapters = _notif_adapters  # type: ignore[attr-defined]
+    server._forkops_visual_audit_client = _visual_client  # type: ignore[attr-defined]
+    server._forkops_demo = demo  # type: ignore[attr-defined]
+    return server

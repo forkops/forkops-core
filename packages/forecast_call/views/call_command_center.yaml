@@ -1,0 +1,108 @@
+id: call_command_center
+title: Call Command Center
+mode: blocks
+blocks:
+- id: call_brief_kpis
+  kind: kpi_strip
+  span: 12
+  dataset: call_brief
+  items:
+  - label: Human Call
+    field: human_call
+    format: money
+    tone: good
+  - label: Model P50
+    field: model_p50
+    format: money
+  - label: Human vs Model
+    field: human_vs_model_delta
+    format: signedMoney
+  - label: WoW Call Δ
+    field: wow_call_delta
+    format: signedMoney
+  - label: Dollars at Risk
+    field: dollars_at_risk
+    format: money
+    tone: warn
+  - label: Overdue / Stale
+    field: overdue_nodes
+    format: integer
+    tone: bad
+- id: call_movement_waterfall
+  kind: waterfall
+  span: 12
+  title: What Moved Since Last Call
+  subtitle: Exact Decimal open-pipeline movement bridge
+  dataset: call_movement_summary
+  step_col: step
+  value_col: amount
+  type_col: step_type
+  format: money
+- id: agenda_queue_table
+  kind: table
+  span: 12
+  title: Prioritized Call Agenda Queue
+  subtitle: Ranked by Human-vs-Model gap, WoW drops, risk plays, and overdue/stale status
+  dataset: agenda_queue
+  search: true
+  page_size: 20
+  columns:
+  - field: priority_rank
+    label: '#'
+    format: integer
+    align: right
+  - field: display_name
+    label: Leader / Rep
+  - field: layer_label
+    label: Layer
+  - field: submission_status
+    label: Status
+    format: badge
+  - field: human_call
+    label: Human Call
+    format: money
+    align: right
+  - field: model_p50
+    label: Model P50
+    format: money
+    align: right
+  - field: human_vs_model_delta
+    label: vs Model
+    format: signedMoney
+    align: right
+  - field: dollars_at_risk
+    label: At Risk
+    format: money
+    align: right
+  - field: top_inspection_focus
+    label: Focus
+- id: deal_docket_table
+  kind: table
+  span: 12
+  title: Deal Inspection Docket
+  subtitle: Click any deal to open its governed HubSpot record
+  dataset: deal_inspection_docket
+  search: true
+  page_size: 20
+  columns:
+  - field: dealname
+    label: Deal
+    format: deal_link
+  - field: owner_name
+    label: Owner
+  - field: amount
+    label: Amount
+    format: money
+    align: right
+  - field: win_probability_pct
+    label: Win Prob
+    format: pct
+    align: right
+  - field: risk_flag
+    label: Risk
+    format: badge
+  - field: what_moved_bucket
+    label: Moved
+    format: badge
+  - field: inspection_question
+    label: Inspection Question

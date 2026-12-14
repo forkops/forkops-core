@@ -1,0 +1,57 @@
+package: revenue_pulse
+version: v1
+citation: revenue_pulse@v1
+title: Revenue Pulse
+summary: >-
+  Historical bookings pacing, pipeline movement, and where we win need only HubSpot. Coverage vs
+  STLQ, Q+1 dynamic forward coverage, and sales trends are opt-in (coverage uses snapshots or
+  disclosed HubSpot property history with explicit period goals). Fixed headlines and exact Decimal
+  deal lineage.
+when_to_use: >-
+  Default executive revenue dashboard for bookings pacing, pipeline movement, and where-we-win
+  strategy & momentum (with opt-in coverage, Q+1 forward planning, and sales trends).
+quota_source: >-
+  Snapshot books use versioned snapshot_goal_rows captured at snapshot time. Reconstructed
+  coverage uses the latest explicitly active versioned goals (runtime set_goals, Git goals.yaml/csv,
+  or read-only HubSpot native goals), never inferred historical goals. Monthly goals are never
+  prorated from quarters.
+cannot_compute: >-
+  Missing values, invalid dates, insufficient samples (n < 5), or an empty denominator remain
+  cannot_compute / null, never fabricated zeroes.
+definitions:
+  attainment: Closed-won amount divided by the snapshot goal; zero deals won against a positive goal is 0.0% with status ok.
+  pace: Attainment divided by inclusive elapsed fraction of the period.
+  coverage: Open pipeline divided by remaining goal (a multiple like 3.0x, never a percentage).
+  pipeline_movement: >-
+    Exact full-flow open-pipeline bridge (start_open + new + pulled_in + upsized - closed_won
+    - slipped - closed_lost - downsized = end_open). Deals created or pulled in and closed within
+    the window appear symmetrically in both inflow and closed buckets so Closed won matches bookings.
+  comparison_conversion: Comparison-date open pipeline won by period end, retaining original amounts and owners.
+  implied_attainment: Current closed-won plus open pipeline times comparison conversion, divided by current goal.
+  won_deals: Count of closed-won deals in the fiscal quarter.
+  average_deal_size: Arithmetic mean of populated won deal amounts.
+  median_deal_size: Median of populated won deal amounts.
+  median_cycle_days: Median of nonnegative close date minus create date in workspace calendar days.
+  win_rate: Won count divided by won plus lost count; requires at least five closed deals (n >= 5).
+  forward_coverage: >-
+    Horizon-conditioned Q+1 forward coverage and projected bookings bridge reconciling current Q+1
+    open pipeline (Empirical Bayes stage-mix and slip-count calibrated), Q0 carry-in slippage,
+    pre-quarter organic creation, and in-quarter Create-and-Close via an uncensored sales-cycle
+    yield kernel. Degrades cleanly across full_dynamic, cycle_adjusted, and cannot_compute tiers.
+guidance_by_view:
+  pacing:
+    - Quote returned rows, exact Decimal percentages, and revenue_pulse@v1 citation; never recompute attainment or pace in prose.
+    - Preserve cannot_compute for missing snapshots, missing goals, or unmatched owners—never 0%—and flag any goal_changes old -> new.
+    - Label seeded demo history when is_demo is true and disclose HubSpot poll freshness whenever stale.
+  coverage:
+    - Quote returned fixed headline, structured rows, and revenue_pulse@v1 citation; coverage is a multiple (e.g., 3.0x), never a percentage, and team ratios use portfolio sums.
+    - Source precedence is live snapshot, demo history, reconstructed HubSpot history, then cannot_compute; comparison conversion retains original comparison-date deal IDs, amounts, and owners.
+  pipeline_movement:
+    - Quote exact bridge totals confirming start_open + inflows - outflows = end_open without rounding drift.
+  sales_trends:
+    - Disclose sample counts alongside average_deal_size, median_deal_size, and median_cycle_days; negative cycle days stay cannot_compute rather than zero.
+  where_we_win:
+    - Win rates require at least five closed deals per bucket (otherwise cannot_compute, never 0%); report field coverage and flag dimensions below 50% populated as sparse.
+  forward_coverage:
+    - Quote projected bookings gap, projected attainment, incremental weekly creation lift above baseline pace, and revenue_pulse@v1:forward_coverage citation.
+    - Report the active computation tier transparently (full_dynamic, cycle_adjusted, or cannot_compute) and disclose goal_basis and any fork overrides.

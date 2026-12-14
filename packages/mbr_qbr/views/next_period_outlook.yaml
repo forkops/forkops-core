@@ -1,0 +1,26 @@
+id: next_period_outlook
+title: Next-Period Outlook
+mode: blocks
+blocks:
+- id: outlook_table
+  kind: table
+  span: 12
+  title: Next-Period Coverage & Top 5 Active Plays
+  subtitle: Compounding next-period coverage alongside top active plays from play_calling@v1
+  dataset: forward_outlook
+  page_size: 10
+  columns:
+  - field: severity
+    label: Priority
+    format: badge
+  - field: category
+    label: Category
+    format: badge
+  - field: headline
+    label: Outlook / Play
+  - field: dollar_impact
+    label: Impact
+    format: money
+    align: right
+  - field: recommended_action
+    label: Next Action

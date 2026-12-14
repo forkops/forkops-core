@@ -1,0 +1,158 @@
+name: Release ForkOps Core
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  ui-bundle-and-tests:
+    name: UI Bundle & SEP-1865 Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: ui/package-lock.json
+      - working-directory: ui
+        run: |
+          npm ci
+          npm run build
+          npm test
+      - name: Verify ui/dist matches committed bundle
+        run: git diff --exit-code ui/dist/
+
+  python-tests:
+    name: Python Lint & Conformance Suite
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: forkops_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+      - name: Lint (ruff)
+        run: ruff check .
+      - name: Run full pytest suite
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/forkops_test
+        run: pytest -q -rs
+
+  build-and-verify:
+    name: Build Wheel/Sdist & Isolated Venv Smoke Test
+    runs-on: ubuntu-latest
+    needs: [ui-bundle-and-tests, python-tests]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build sdist and wheel via python -m build
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build --sdist --wheel --outdir dist/
+          twine check dist/*
+      - name: Verify wheel in clean isolated venv (init --demo + stdio smoke test)
+        run: |
+          python -m venv /tmp/release_venv
+          /tmp/release_venv/bin/pip install --upgrade pip
+          /tmp/release_venv/bin/pip install dist/forkops_core-*.whl
+          mkdir -p /tmp/release_smoke
+          cd /tmp/release_smoke
+          /tmp/release_venv/bin/forkops --version
+          /tmp/release_venv/bin/forkops init --demo --dir /tmp/release_smoke
+          /tmp/release_venv/bin/forkops up --write-only --dir /tmp/release_smoke
+          /tmp/release_venv/bin/forkops pull revenue_pulse --dir /tmp/release_smoke
+          /tmp/release_venv/bin/forkops test /tmp/release_smoke/revenue_pulse --no-pytest
+          /tmp/release_venv/bin/python - <<'PY'
+          import anyio
+          from mcp import ClientSession, StdioServerParameters
+          from mcp.client.stdio import stdio_client
+
+          async def smoke():
+              params = StdioServerParameters(
+                  command="/tmp/release_venv/bin/forkops-mcp",
+                  args=["--demo"],
+              )
+              async with stdio_client(params) as (read_stream, write_stream):
+                  async with ClientSession(read_stream, write_stream) as session:
+                      await session.initialize()
+                      tools = await session.list_tools()
+                      lp = await session.call_tool("list_packages", {})
+                      rp = await session.call_tool(
+                          "run_package",
+                          {"package": "revenue_pulse", "include_ui": False},
+                      )
+                      assert len(tools.tools) == 28, f"Expected 28 tools, got {len(tools.tools)}"
+                      assert lp.structured_content["count"] == 7
+                      assert rp.structured_content["package"]["citation"] == "revenue_pulse@v1"
+
+          anyio.run(smoke)
+          PY
+      - name: Upload built distributions
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-dists
+          path: dist/
+
+  publish-pypi:
+    name: Publish to PyPI (Trusted Publishing)
+    runs-on: ubuntu-latest
+    needs: [build-and-verify]
+    if: ${{ vars.PYPI_PUBLISH_ENABLED == 'true' }}
+    environment:
+      name: pypi
+      url: https://pypi.org/p/forkops-core
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Download built distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: release-dists
+          path: dist/
+      - name: Publish to PyPI via OIDC Trusted Publishing
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
+
+  github-release:
+    name: Create GitHub Release
+    runs-on: ubuntu-latest
+    needs: [build-and-verify]
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download built distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: release-dists
+          path: dist/
+      - name: Create GitHub Release with release artifacts
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: dist/*

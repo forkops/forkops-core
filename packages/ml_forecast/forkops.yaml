@@ -1,0 +1,61 @@
+schema_version: 2
+name: ml_forecast
+version: v1
+title: Pipeline Forecast
+summary: Multi-model statistical quarter-end landing forecast (Empirical Bayes stage+slip, create-and-close
+  composite, historical pacing run-rate), deal risk scoring, and multi-quarter backtesting.
+when_to_use: Use to forecast quarter-end bookings (P10/P50/P90 + create-and-close composite + pacing run-rate),
+  score open deals by Empirical Bayes stage+slip win probability and risk flags, audit historical backtest
+  accuracy, run slip/upside what-if scenarios, or materialize forecast outputs for Revenue Pulse and Forecast
+  Calls.
+extends: ml_forecast@v1
+requires:
+  core_abi: '>=1.0,<2.0'
+starter_metrics: []
+params:
+- name: as_of
+  label: As-of Date (YYYY-MM-DD)
+  type: date
+  default: null
+  options_query: null
+  scope: global
+- name: period
+  label: Fiscal Period (e.g. FY27 Q4)
+  type: period
+  default: null
+  options_query: null
+  scope: global
+scenarios:
+- id: base
+  title: Base Case
+  description: Empirical stage + slip-age conversion with historical create-and-close velocity.
+  config:
+    slip_discount_pct: 0
+    win_rate_multiplier: 1.0
+    include_create_and_close: true
+- id: conservative
+  title: Conservative (-15% slip)
+  description: Models 15% additional slippage across open pipeline and create-and-close.
+  config:
+    slip_discount_pct: 15
+    win_rate_multiplier: 1.0
+    include_create_and_close: true
+- id: upside
+  title: Upside (+10% win rate)
+  description: Models 10% conversion lift from executive focus.
+  config:
+    slip_discount_pct: 0
+    win_rate_multiplier: 1.1
+    include_create_and_close: true
+- id: open_pipe_only
+  title: Open Pipe Only
+  description: Excludes in-quarter create-and-close velocity; forecasts strictly from existing open pipeline.
+  config:
+    slip_discount_pct: 0
+    win_rate_multiplier: 1.0
+    include_create_and_close: false
+view_order:
+- forecast_overview
+- model_diagnostics
+workflow_order:
+- forecast_call_prep

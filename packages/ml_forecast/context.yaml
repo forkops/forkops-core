@@ -1,0 +1,14 @@
+methodology: 'Multi-model statistical forecasting: (1) Empirical Bayes stage + cross-quarter
+  slip-age conversion with Bernoulli variance P10/P50/P90 bands, (2) Open-pipe + historical
+  create-and-close composite, and (3) Empirical quarter-pacing run-rate sanity check,
+  paired with leak-free multi-quarter backtesting.'
+cannot_compute: Requires at least 5 historical closed deals within the lookback window;
+  degrades honestly to stage_only when deal_property_history is sparse and omits backtest
+  metrics when no historical snapshots or property revisions exist.
+reading_guidance:
+- Quote P10/P50/P90 landing, composite_p50 (with create-and-close), pacing_run_rate_est,
+  and Brier/MAPE directly from forecast_summary and model_comparison.
+- Disclose model_tier (full_stage_slip vs stage_only) and any active scenario overrides
+  alongside every number.
+- Highlight at-risk open pipeline (past_due, serial_slipper, stage_stalled, concentration_risk)
+  from deal_predictions.

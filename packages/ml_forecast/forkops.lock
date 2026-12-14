@@ -1,0 +1,7 @@
+lock_version: 1
+package: ml_forecast
+upstream: null
+core_abi: '1.0'
+tier: L3
+compiled_spec_sha256: 6fe7cc2e1f2e4945ecc3ed5888b4986f2cb6070f931e04c23e3dfc46c24297fe
+health_contract_sha256: 569d1612586075bf6cdfa83b7c53a994300b4397facd827d5b683acdd1bb216d

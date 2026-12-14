@@ -1,0 +1,22 @@
+methodology: 'Composite Weekly Forecast Call orchestrator joining all 4 Sales Analytics
+  branches in one governed read snapshot: Revenue Pulse (What moved since last locked
+  cycle), ml_forecast@v1 (empirical P10/P50/P90 & deal risk), human_forecast@v1 (arbitrary
+  N-layer roll-ups, cascading deadlines, WoW waterfall, verdicts/actions, accuracy),
+  play_calling@v1 (dollar-ranked plays & inspection questions), and mbr_qbr@v1 (QTD
+  win-rate context). Zero ForkOps-billed LLM calls — the customer''s own Claude/LLM
+  runtime facilitates Prepare, Run, and Follow-up using their own tokens, writing
+  live call decisions strictly to ForkOps Postgres via manage_forecast (never HubSpot).'
+workflows_guide:
+  prepare: run_workflow(package='forecast_call', workflow='forecast_call_prepare')
+  run: run_workflow(package='forecast_call', workflow='forecast_call_run')
+  followup: run_workflow(package='forecast_call', workflow='forecast_call_followup')
+reading_guidance:
+- Every headline figure in call_brief reconciles identically to standalone ml_forecast,
+  human_forecast, play_calling, and What moved.
+- Always check overdue_nodes and stale_nodes before treating headline roll-ups as
+  final.
+- Use agenda_queue in priority_rank order to spend call time where variance and risk
+  are highest.
+- 'Persist live overrides, deal verdicts, and committed actions via manage_forecast(action=''submit'',
+  payload={..., source: ''call_override''}) and lock the cycle via manage_forecast(action=''lock'',
+  ...).'

@@ -1,0 +1,17 @@
+# Revenue Pulse (`revenue_pulse@v1`) — Agent Authoring & Fork Guide
+
+## Package Contract
+- **Citation:** `revenue_pulse@v1` (sub-views: `:pacing`, `:pipeline_movement`, `:coverage`, `:forward_coverage`, `:sales_trends`, `:where_we_win`)
+- **Core ABI:** `>=1.0,<2.0` (`forkops_query.v_deals`, `v_companies`, `v_reps`, `v_pipeline_stages`, `v_snapshots`, `v_snapshot_deals`, `v_goals`, `v_deal_property_history`)
+- **Deterministic Math Law:** All dollar totals, percentages, multiples, Empirical Bayes shrinkage rates, and sample floors (`n >= 5`) are computed server-side in pure `Decimal`. Never recompute or fabricate zeroes for `cannot_compute`.
+
+## Forking Safely
+- **Tier L1 (Config Fork):** Set `extends: revenue_pulse@v1` and customize `config.yaml` (pacing curves like `monthly_weights`, stage weighting, excluded deal types, threshold bands, `forward_coverage` assumptions). Runs natively on both self-hosted and ForkOps Cloud.
+- **Tier L2 (Governed SQL & Views Fork):** Add read-only SQL files in `queries/*.sql` (over `forkops_query.v_*`), declarative `views/*.yaml`, or `workflows/*.md`. Validate with `forkops test` before `forkops push`.
+- **Tier L3 (Custom Python Engine):** Adding `engine/*.py` classifies the fork as Tier L3 (self-hosted in H1; move custom logic into governed SQL hooks to deploy on ForkOps Cloud).
+
+## Optional Feedback (`FORKOPS_FEEDBACK`)
+Self-hosted installations keep feedback **strictly off by default** (`FORKOPS_FEEDBACK=off`).
+When a user explicitly asks to share a bug report or feature request with the maintainers, run
+`forkops feedback --draft` to scrub all PII, deal names, emails, and raw dollar values locally and
+**show the exact sanitized JSON payload to the human for explicit approval before sending**.

@@ -1,0 +1,66 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "forkops-core"
+version = "1.0.0"
+description = "Open-source, agent-first GTM operational engine and official RevOps package suite"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = [
+  "httpx>=0.28.1,<1.0",
+  "mcp>=2.3.0,<3.0",
+  "psycopg[binary]>=3.2.13,<4.0",
+  "pydantic>=2.10,<3.0",
+  "python-dotenv>=1.2.1,<2.0",
+  "PyYAML>=6.0.3,<7.0",
+  "starlette>=0.46.0,<1.0",
+  "uvicorn>=0.34.0,<1.0",
+]
+
+[project.optional-dependencies]
+export = ["pyarrow>=18.0"]
+renderer = ["playwright>=1.50"]
+dev = [
+  "pytest>=9.0.2",
+  "ruff>=0.14.4",
+  "jsonschema>=4.23",
+  "fonttools[woff]>=4.68.0",
+  "brotli>=1.2.1",
+]
+
+[project.scripts]
+forkops = "forkops_core.cli.main:main"
+forkops-mcp = "forkops_core.mcp.__main__:main"
+forkops-worker = "forkops_core.connectors.sync.schedule:cli_main"
+
+[project.urls]
+Homepage = "https://forkops.ai"
+Repository = "https://github.com/forkops/forkops-core"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/forkops_core"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"packages" = "forkops_core/_builtin_packages"
+"sql" = "forkops_core/_sql"
+"ui/dist" = "forkops_core/_ui_assets"
+"fixtures/fairharbor" = "forkops_core/_fixtures/fairharbor"
+"docker" = "forkops_core/_docker"
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "packages"]
+pythonpath = ["."]
+addopts = "--strict-markers"
+
+[tool.ruff]
+target-version = "py312"
+src = ["src", "packages", "tests"]
+line-length = 110
+extend-exclude = ["node_modules", ".venv", "dist", "ui/dist"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]

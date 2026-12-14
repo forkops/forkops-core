@@ -1,0 +1,95 @@
+id: rollup_overview
+title: Forecast Roll-Up
+mode: blocks
+blocks:
+- id: rollup_kpis
+  kind: kpi_strip
+  span: 12
+  dataset: rollup_summary
+  items:
+  - label: Headline Call
+    field: headline_call
+    format: money
+    tone: good
+  - label: Commit
+    field: commit_amount
+    format: money
+  - label: Best Case
+    field: best_case_amount
+    format: money
+  - label: vs Model P50
+    field: vs_model_delta
+    format: signedMoney
+  - label: Manager Override
+    field: manager_override_delta
+    format: signedMoney
+  - label: Submitted
+    field: submission_completion_pct
+    format: pct
+- id: wow_bridge
+  kind: waterfall
+  span: 6
+  title: Week-over-Week Call Movement
+  subtitle: Prior cycle Call to current Call bridge
+  dataset: wow_waterfall
+  step_col: step
+  value_col: amount
+  type_col: step_type
+  format: money
+- id: human_model_dumbbell
+  kind: dumbbell
+  span: 6
+  title: Human Call vs Model P50
+  subtitle: Comparing team judgment against empirical pipeline math
+  dataset: human_vs_model
+  category_col: display_name
+  start_col: model_p50
+  end_col: human_call
+  start_label: Model P50
+  end_label: Human Call
+  format: money
+  tooltip_cols:
+  - layer_label
+  - variance_dollars
+  - variance_pct
+  - flag
+- id: hierarchy_table
+  kind: table
+  span: 12
+  title: Org Hierarchy Roll-Up & Deadlines
+  subtitle: Arbitrary N-layer roll-up with manager overrides and cascading due status
+  dataset: hierarchy_rollup
+  search: true
+  page_size: 30
+  columns:
+  - field: display_name
+    label: Org / Rep
+  - field: layer_label
+    label: Layer
+  - field: closed_won_qtd
+    label: Closed QTD
+    format: money
+    align: right
+  - field: commit_amount
+    label: Commit
+    format: money
+    align: right
+  - field: most_likely_amount
+    label: Most Likely
+    format: money
+    align: right
+  - field: best_case_amount
+    label: Best Case
+    format: money
+    align: right
+  - field: manager_override_delta
+    label: Override
+    format: signedMoney
+    align: right
+  - field: wow_delta
+    label: WoW
+    format: signedMoney
+    align: right
+  - field: submission_status
+    label: Status
+    format: badge

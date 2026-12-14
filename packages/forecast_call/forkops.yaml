@@ -1,0 +1,73 @@
+schema_version: 2
+name: forecast_call
+version: v1
+title: Weekly Forecast Call Agent
+summary: Composite Weekly Forecast Call orchestrator joining Revenue Pulse, ml_forecast@v1, human_forecast@v1,
+  play_calling@v1, and mbr_qbr@v1 into a prioritized agenda queue, deal inspection docket, live call decisions
+  ledger, and 3-phase BYO-token workflows (Prepare, Run Live, Follow-up & Lock).
+when_to_use: 'Use to prepare, facilitate live, and follow up on a business''s weekly forecast call: chase
+  overdue/stale roll-ups, inspect the highest-variance leaders and deals first, record live overrides/verdicts/actions
+  via manage_forecast, and lock the weekly cycle.'
+extends: forecast_call@v1
+requires:
+  core_abi: '>=1.0,<2.0'
+starter_metrics: []
+params:
+- name: as_of
+  label: As-of Date (YYYY-MM-DD)
+  type: date
+  default: null
+  options_query: null
+  scope: global
+- name: period
+  label: Fiscal Period (e.g. FY27 Q4)
+  type: period
+  default: null
+  options_query: null
+  scope: global
+- name: quarter
+  label: Fiscal Quarter (e.g. FY27 Q4)
+  type: period
+  default: null
+  options_query: null
+  scope: global
+- name: cycle_key
+  label: Forecast Cycle Key
+  type: string
+  default: null
+  options_query: null
+  scope: global
+scenarios:
+- id: standard_call
+  title: Weekly Forecast Call
+  description: Standard weekly forecast call comparing movement since the last locked cycle.
+  config:
+    movement_window_mode: since_last_locked_cycle
+    max_docket_deals: 25
+- id: executive_deep_dive
+  title: Executive Deep Dive ($75K+)
+  description: Focuses the inspection docket strictly on large deals >= $75K with heavy Human-vs-Model
+    gap weighting.
+  config:
+    min_docket_deal_amount: 75000.0
+    max_docket_deals: 15
+    agenda_weights:
+      model_gap_weight: 2.0
+      wow_drop_weight: 1.5
+      risk_weight: 1.0
+      overdue_bonus: 50000.0
+- id: end_of_quarter_war_room
+  title: End-of-Quarter War Room
+  description: Trailing 7-day movement bridge focused on Commit reliability and urgent closing risks.
+  config:
+    primary_call_category: commit
+    movement_window_mode: trailing_7d
+    min_docket_deal_amount: 15000.0
+    max_docket_deals: 40
+view_order:
+- call_command_center
+- call_ledger_and_accuracy
+workflow_order:
+- forecast_call_prepare
+- forecast_call_run
+- forecast_call_followup

@@ -1,0 +1,55 @@
+/* ForkOps tokens, generated from tokens.json. Light theme only. */
+@font-face { font-family: 'Instrument Sans'; src: url('fonts/InstrumentSans-Variable.ttf') format('truetype'); font-weight: 400 700; font-style: normal; font-display: swap; }
+:root {
+  color-scheme: light;
+  --surface: #F6F5F1;
+  --bg: var(--surface);
+  --ink: #0C0E12;
+  --muted: #5C5F66;
+  --ghost: #888B91;
+  --grid: #E7E5DF;
+  --line: #D6D3CB;
+  --good: #007240;
+  --moderate: #BA8200;
+  --bad: #BE260B;
+  --good-tint: #D0F4DB;
+  --moderate-tint: #FFE690;
+  --bad-tint: #FFDDD9;
+  --accent: var(--ink);
+  --adverse: var(--bad);
+  --chip-lime: #C6F135;
+  --heat-1: #B1ADA6;
+  --heat-2: #8F8C84;
+  --heat-3: #6D6A63;
+  --heat-4: #4D4A43;
+  --heat-5: #2E2B25;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --radius-0: 0px;
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --stroke-rule: 1px;
+  --stroke-compare: 1.5px;
+  --stroke-series: 2px;
+  --font-sans: "Instrument Sans", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: var(--font-sans);
+  --font-code: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.num-hero { font-family: var(--font-sans); font-size: 96px; line-height: 92px; font-weight: 600; letter-spacing: -0.035em; font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
+.num-kpi { font-family: var(--font-sans); font-size: 28px; line-height: 32px; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
+.num { font-family: var(--font-sans); font-size: 13px; line-height: 20px; font-weight: 500; font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
+.num-sm { font-family: var(--font-sans); font-size: 12px; line-height: 16px; font-weight: 500; font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
+.text-display { font-family: var(--font-sans); font-size: 28px; line-height: 34px; font-weight: 500; letter-spacing: -0.015em; font-variant-numeric: tabular-nums; }
+.text-title { font-family: var(--font-sans); font-size: 20px; line-height: 26px; font-weight: 500; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.text-body { font-family: var(--font-sans); font-size: 15px; line-height: 22px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.text-small { font-family: var(--font-sans); font-size: 13px; line-height: 18px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.text-tab { font-family: var(--font-sans); font-size: 14px; line-height: 20px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.mono-label { font-family: var(--font-sans); font-size: 12px; line-height: 16px; font-weight: 500; font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
+.mono-caption { font-family: var(--font-sans); font-size: 11px; line-height: 14px; font-weight: 400; font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }

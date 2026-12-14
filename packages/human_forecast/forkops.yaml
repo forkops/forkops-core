@@ -1,0 +1,60 @@
+schema_version: 2
+name: human_forecast
+version: v1
+title: Human Forecast Roll-Up
+summary: Arbitrary N-layer human forecast roll-up with configurable weekly cadence, cascading layer deadlines,
+  manager override tracking, WoW call waterfall, Human-vs-Model variance, and longitudinal forecast accuracy.
+when_to_use: Use to run human forecast roll-ups across arbitrary org layers (Rep -> Manager -> Leader),
+  track cascading submission deadlines and stale roll-ups, inspect week-over-week call movement and Human-vs-Model
+  variance, or audit historical forecast accuracy across locked quarters.
+extends: human_forecast@v1
+requires:
+  core_abi: '>=1.0,<2.0'
+starter_metrics: []
+params:
+- name: as_of
+  label: As-of Date (YYYY-MM-DD)
+  type: date
+  default: null
+  options_query: null
+  scope: global
+- name: fiscal_period
+  label: Fiscal Period (e.g. FY27 Q4)
+  type: period
+  default: null
+  options_query: null
+  scope: global
+- name: period
+  label: Period Alias (e.g. FY27 Q4)
+  type: period
+  default: null
+  options_query: null
+  scope: global
+- name: cycle_key
+  label: Forecast Cycle Key
+  type: string
+  default: null
+  options_query: null
+  scope: global
+scenarios:
+- id: most_likely
+  title: Most Likely Call
+  description: Evaluates org roll-ups, WoW bridge, and Human-vs-Model variance on Most Likely.
+  config:
+    primary_call_category: most_likely
+- id: commit_only
+  title: Commit View
+  description: Evaluates org roll-ups and gap to quota strictly on Commit.
+  config:
+    primary_call_category: commit
+- id: best_case
+  title: Best Case Upside
+  description: Evaluates org roll-ups on Best Case upside.
+  config:
+    primary_call_category: best_case
+view_order:
+- rollup_overview
+- accuracy_ledger
+workflow_order:
+- chase_overdue_submissions
+- manager_override_review

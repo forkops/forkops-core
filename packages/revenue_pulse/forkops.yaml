@@ -1,0 +1,23 @@
+schema_version: 2
+name: revenue_pulse
+version: v1
+title: Revenue Pulse
+summary: >-
+  Historical bookings pacing, pipeline movement, and where-we-win diagnostics need only HubSpot,
+  with exact Decimal lineage and cannot_compute honesty. Coverage vs STLQ, dynamic Q+1 forward
+  coverage, and sales trends are opt-in for forks and workflows.
+when_to_use: >-
+  Default executive revenue dashboard for bookings pacing, pipeline movement, and where-we-win
+  strategy & momentum (with opt-in coverage, Q+1 forward planning, and sales trends).
+requires:
+  core_abi: '>=1.0,<2.0'
+starter_metrics:
+  - pacing
+  - pipeline_movement
+  - where_we_win
+view_order:
+  - revenue_pulse
+workflow_order:
+  - executive_brief
+  - pipeline_review
+  - q_plus_one_plan

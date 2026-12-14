@@ -1,0 +1,25 @@
+id: revenue_pulse
+title: Revenue Pulse
+mode: blocks
+blocks:
+  - id: story
+    kind: native_story
+    span: 12
+    show_signals: true
+    show_recommendations: true
+    show_assumptions: true
+  - id: kpi_strip
+    kind: native_kpi_strip
+    span: 12
+  - id: pacing
+    kind: native_card
+    metric: pacing
+    span: 12
+  - id: pipeline_movement
+    kind: native_card
+    metric: pipeline_movement
+    span: 12
+  - id: where_we_win
+    kind: native_card
+    metric: where_we_win
+    span: 12

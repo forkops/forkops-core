@@ -1,0 +1,28 @@
+methodology: Clari-style bottom-up human forecasting stored in ForkOps Postgres (zero
+  writes to HubSpot). Supports arbitrary N-layer org hierarchies, configurable weekly/biweekly/monthly
+  cadence with cascading layer deadlines (e.g., Wed exec -> Tue VP -> Mon Manager
+  -> Fri Rep), immutable weekly submission versions, exact Decimal manager override
+  deltas, WoW movement bridges, Human-vs-Model variance against ml_forecast@v1, and
+  longitudinal accuracy scoring across locked quarters.
+cannot_compute: When no custom hierarchy is configured yet, derives a read-only Day-1
+  2-layer tree from synced HubSpot reps (hierarchy_mode='auto_derived'). Longitudinal
+  forecast_accuracy returns cannot_compute until at least one completed fiscal quarter
+  has a locked cycle.
+manage_forecast_usage:
+  configure: 'manage_forecast(action=''configure'', program=''default'', payload={title,
+    cadence, final_due_weekday, final_due_time_local, timezone, default_layer_offset_hours,
+    business_days_only, primary_call_category, nodes: [{node_key, parent_key, layer_label,
+    node_type, display_name, owner_email, due_offset_hours?}]})'
+  submit: manage_forecast(action='submit', program='default', payload={node_key, commit_amount?,
+    most_likely_amount?, best_case_amount?, rationale?, deal_verdicts?, call_actions?,
+    fiscal_period?, cycle_key?, source?})
+  lock: manage_forecast(action='lock', program='default', payload={fiscal_period?,
+    cycle_key?})
+reading_guidance:
+- Always distinguish submitted human calls from children_rollup_call and hubspot_baseline
+  fallbacks.
+- Surface overdue and stale_rollup nodes before presenting headline totals as final.
+- Pair headline human Call with manager_override_delta and vs_model_delta (Human vs
+  ml_forecast P50).
+- Never write forecasts to HubSpot; use manage_forecast to configure hierarchies,
+  submit calls, or lock weekly cycles in ForkOps.

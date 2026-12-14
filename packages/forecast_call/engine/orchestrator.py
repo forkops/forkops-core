@@ -1,0 +1,781 @@
+"""Deterministic composite orchestration helpers for forecast_call@v1 (ForkOps 16 Phase 5)."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Mapping, Sequence
+from datetime import date, timedelta
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from typing import Any
+
+from forkops_core.packages.engine_helpers import to_date
+from forkops_core.time import DEFAULT_FY_START_MONTH, period_bounds
+
+from ...human_forecast.engine.cadence import parse_timestamp
+from ...human_forecast.engine.rollup import _dec_opt, _submission_primary_call
+from ...mbr_qbr.engine.analytics import _deal_state_as_of
+
+ZERO = Decimal("0")
+TWO_DP = Decimal("0.01")
+
+
+def _dec(val: Any) -> Decimal:
+    if val is None or isinstance(val, bool):
+        return ZERO
+    if isinstance(val, Decimal):
+        return val if val.is_finite() else ZERO
+    try:
+        d = Decimal(str(val).strip())
+        return d if d.is_finite() else ZERO
+    except (InvalidOperation, ValueError, TypeError):
+        return ZERO
+
+
+def _r2(val: Decimal | float | int | None) -> float | None:
+    if val is None:
+        return None
+    d = _dec(val) if not isinstance(val, Decimal) else val
+    if not d.is_finite():
+        return None
+    return float(d.quantize(TWO_DP, rounding=ROUND_HALF_UP))
+
+
+def _fmt_money(amount: Decimal | float, sym: str = "$") -> str:
+    d = _dec(amount)
+    abs_val = abs(d)
+    sign = "-" if d < ZERO else ""
+    if abs_val >= Decimal("1000000"):
+        return f"{sign}{sym}{float(abs_val / Decimal('1000000')):.2f}M"
+    if abs_val >= Decimal("1000"):
+        return f"{sign}{sym}{float(abs_val / Decimal('1000')):.1f}K"
+    return f"{sign}{sym}{float(abs_val):,.0f}"
+
+
+# ---------------------------------------------------------------------------
+# 1. Exact Since-Last-Call / Trailing-7d Movement Bridge ("What moved")
+# ---------------------------------------------------------------------------
+
+def compute_call_movement(
+    *,
+    deals: Sequence[Mapping[str, Any]],
+    history_by_deal: Mapping[str, Mapping[str, list[tuple[date, str]]]],
+    fiscal_period: str,
+    as_of_date: date,
+    cycles: Sequence[Mapping[str, Any]],
+    movement_window_mode: str = "since_last_locked_cycle",
+    fy_start_month: int = DEFAULT_FY_START_MONTH,
+    sym: str = "$",
+) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]], dict[str, Any]]:
+    """Compute exact Decimal pipeline movement bridge & per-deal What-Moved deltas."""
+    q_start, q_end = period_bounds(fiscal_period, fy_start_month=fy_start_month)
+
+    # Determine start anchor: prior locked cycle locked_at date (or trailing 7d)
+    window_start = as_of_date - timedelta(days=7)
+    window_label = f"Trailing 7d ({window_start.isoformat()} -> {as_of_date.isoformat()})"
+    prior_locked_cycle_key: str | None = None
+
+    if str(movement_window_mode or "").strip().lower() == "since_last_locked_cycle":
+        locked_candidates: list[tuple[date, str]] = []
+        for c in cycles:
+            if str(c.get("status") or "").lower() != "locked":
+                continue
+            if str(c.get("fiscal_period") or "") != fiscal_period:
+                continue
+            l_ts = parse_timestamp(c.get("locked_at")) or parse_timestamp(c.get("final_due_at"))
+            if l_ts is not None:
+                l_day = l_ts.date()
+                if l_day < as_of_date:
+                    locked_candidates.append((l_day, str(c.get("cycle_key") or "")))
+        if locked_candidates:
+            locked_candidates.sort(key=lambda x: x[0], reverse=True)
+            window_start, prior_locked_cycle_key = locked_candidates[0]
+            window_label = f"Since locked cycle {prior_locked_cycle_key} ({window_start.isoformat()} -> {as_of_date.isoformat()})"
+
+    buckets: dict[str, Decimal] = {
+        "start_open": ZERO,
+        "new": ZERO,
+        "expanded": ZERO,
+        "pulled_in": ZERO,
+        "slipped_out": ZERO,
+        "contracted": ZERO,
+        "closed_lost": ZERO,
+        "closed_won": ZERO,
+        "end_open": ZERO,
+    }
+    counts: dict[str, int] = {k: 0 for k in buckets}
+    per_deal_movement: dict[str, dict[str, Any]] = {}
+
+    for deal in deals:
+        hid = str(deal.get("hubspot_id") or "")
+        hist = history_by_deal.get(hid, {})
+        created = to_date(deal.get("createdate"))
+
+        s_exists, s_sc, s_cd, s_amt = _deal_state_as_of(deal, hist, window_start)
+        e_exists, e_sc, e_cd, e_amt = _deal_state_as_of(deal, hist, as_of_date)
+
+        in_start = s_exists and s_sc == "open" and s_cd is not None and q_start <= s_cd <= q_end
+        in_end_open = e_exists and e_sc == "open" and e_cd is not None and q_start <= e_cd <= q_end
+        in_end_won = e_exists and e_sc == "closed_won" and e_cd is not None and q_start <= e_cd <= q_end
+        in_end_lost = e_exists and e_sc == "closed_lost" and e_cd is not None and q_start <= e_cd <= q_end
+
+        if in_start:
+            buckets["start_open"] += s_amt
+            counts["start_open"] += 1
+
+        if in_end_open:
+            buckets["end_open"] += e_amt
+            counts["end_open"] += 1
+            if in_start:
+                if e_amt > s_amt:
+                    diff = e_amt - s_amt
+                    buckets["expanded"] += diff
+                    counts["expanded"] += 1
+                    per_deal_movement[hid] = {
+                        "bucket": "expanded",
+                        "delta": _r2(diff) or 0.0,
+                        "note": f"Expanded +{_fmt_money(diff, sym)} ({_fmt_money(s_amt, sym)} -> {_fmt_money(e_amt, sym)})",
+                    }
+                elif e_amt < s_amt:
+                    diff = s_amt - e_amt
+                    buckets["contracted"] += diff
+                    counts["contracted"] += 1
+                    per_deal_movement[hid] = {
+                        "bucket": "contracted",
+                        "delta": _r2(-diff) or 0.0,
+                        "note": f"Contracted -{_fmt_money(diff, sym)} ({_fmt_money(s_amt, sym)} -> {_fmt_money(e_amt, sym)})",
+                    }
+            else:
+                if created is not None and created > window_start:
+                    buckets["new"] += e_amt
+                    counts["new"] += 1
+                    per_deal_movement[hid] = {
+                        "bucket": "new",
+                        "delta": _r2(e_amt) or 0.0,
+                        "note": f"New deal added (+{_fmt_money(e_amt, sym)})",
+                    }
+                else:
+                    buckets["pulled_in"] += e_amt
+                    counts["pulled_in"] += 1
+                    per_deal_movement[hid] = {
+                        "bucket": "pulled_in",
+                        "delta": _r2(e_amt) or 0.0,
+                        "note": f"Pulled into {fiscal_period} (+{_fmt_money(e_amt, sym)})",
+                    }
+        elif in_end_won:
+            # Only book if newly won during window (not already closed_won at window_start)
+            already_won = s_exists and s_sc == "closed_won" and s_cd is not None and q_start <= s_cd <= q_end
+            if not already_won:
+                buckets["closed_won"] += e_amt
+                counts["closed_won"] += 1
+                if in_start:
+                    if e_amt > s_amt:
+                        buckets["expanded"] += e_amt - s_amt
+                        counts["expanded"] += 1
+                    elif e_amt < s_amt:
+                        buckets["contracted"] += s_amt - e_amt
+                        counts["contracted"] += 1
+                else:
+                    if created is not None and created > window_start:
+                        buckets["new"] += e_amt
+                        counts["new"] += 1
+                    else:
+                        buckets["pulled_in"] += e_amt
+                        counts["pulled_in"] += 1
+                per_deal_movement[hid] = {
+                    "bucket": "closed_won",
+                    "delta": _r2(-e_amt) or 0.0,
+                    "note": f"Closed won ({_fmt_money(e_amt, sym)})",
+                }
+        elif in_end_lost:
+            already_lost = s_exists and s_sc == "closed_lost" and s_cd is not None and q_start <= s_cd <= q_end
+            if not already_lost:
+                buckets["closed_lost"] += e_amt
+                counts["closed_lost"] += 1
+                if in_start:
+                    if e_amt > s_amt:
+                        buckets["expanded"] += e_amt - s_amt
+                        counts["expanded"] += 1
+                    elif e_amt < s_amt:
+                        buckets["contracted"] += s_amt - e_amt
+                        counts["contracted"] += 1
+                else:
+                    if created is not None and created > window_start:
+                        buckets["new"] += e_amt
+                        counts["new"] += 1
+                    else:
+                        buckets["pulled_in"] += e_amt
+                        counts["pulled_in"] += 1
+                per_deal_movement[hid] = {
+                    "bucket": "closed_lost",
+                    "delta": _r2(-e_amt) or 0.0,
+                    "note": f"Closed lost (-{_fmt_money(e_amt, sym)})",
+                }
+        elif in_start:
+            buckets["slipped_out"] += s_amt
+            counts["slipped_out"] += 1
+            per_deal_movement[hid] = {
+                "bucket": "slipped_out",
+                "delta": _r2(-s_amt) or 0.0,
+                "note": f"Slipped out of {fiscal_period} (-{_fmt_money(s_amt, sym)})",
+            }
+
+    # Exact Decimal identity verification
+    lhs = (
+        buckets["start_open"]
+        + buckets["new"]
+        + buckets["expanded"]
+        + buckets["pulled_in"]
+        - buckets["slipped_out"]
+        - buckets["contracted"]
+        - buckets["closed_lost"]
+        - buckets["closed_won"]
+    )
+    assert lhs == buckets["end_open"], f"Call movement bridge mismatch: {lhs} != {buckets['end_open']}"
+
+    step_defs = [
+        ("start_open", "Prior Open Pipeline", "start", Decimal("1")),
+        ("new", "New Created", "delta", Decimal("1")),
+        ("expanded", "Expanded", "delta", Decimal("1")),
+        ("pulled_in", "Pulled In", "delta", Decimal("1")),
+        ("slipped_out", "Slipped Out", "delta", Decimal("-1")),
+        ("contracted", "Contracted", "delta", Decimal("-1")),
+        ("closed_lost", "Closed Lost", "delta", Decimal("-1")),
+        ("closed_won", "Closed Won", "delta", Decimal("-1")),
+        ("end_open", "Current Open Pipeline", "total", Decimal("1")),
+    ]
+    rows = [
+        {
+            "step_id": sid,
+            "step": label,
+            "amount": _r2(buckets[sid] * sign) or 0.0,
+            "gross_amount": _r2(buckets[sid]) or 0.0,
+            "deal_count": counts[sid],
+            "step_type": stype,
+        }
+        for sid, label, stype, sign in step_defs
+    ]
+    meta = {
+        "window_start": window_start.isoformat(),
+        "window_end": as_of_date.isoformat(),
+        "window_label": window_label,
+        "prior_locked_cycle_key": prior_locked_cycle_key,
+        "net_open_change": _r2(buckets["end_open"] - buckets["start_open"]) or 0.0,
+        "closed_won_in_window": _r2(buckets["closed_won"]) or 0.0,
+        "slipped_out_in_window": _r2(buckets["slipped_out"]) or 0.0,
+    }
+    return rows, per_deal_movement, meta
+
+
+# ---------------------------------------------------------------------------
+# 2. Prioritized Agenda Queue (Deterministic Inspection Priority Score)
+# ---------------------------------------------------------------------------
+
+def build_agenda_queue(
+    *,
+    hierarchy_rows: Sequence[Mapping[str, Any]],
+    human_vs_model_rows: Sequence[Mapping[str, Any]],
+    rep_play_matrix: Sequence[Mapping[str, Any]],
+    ranked_plays: Sequence[Mapping[str, Any]],
+    agenda_weights: Mapping[str, Any],
+    sym: str = "$",
+) -> list[dict[str, Any]]:
+    w_model = _dec(agenda_weights.get("model_gap_weight", 1.0))
+    w_wow = _dec(agenda_weights.get("wow_drop_weight", 1.5))
+    w_risk = _dec(agenda_weights.get("risk_weight", 1.0))
+    overdue_bonus = _dec(agenda_weights.get("overdue_bonus", 50000.0))
+
+    hvm_by_node = {str(r.get("node_key") or ""): r for r in human_vs_model_rows}
+    rep_play_by_email = {str(r.get("owner_email") or "").strip().lower(): r for r in rep_play_matrix}
+
+    # Build subtree owner sets so rollup nodes inherit their team's active plays & dollars_at_risk!
+    children_by_parent: dict[str, list[str]] = defaultdict(list)
+    node_by_key: dict[str, Mapping[str, Any]] = {}
+    for row in hierarchy_rows:
+        nk = str(row.get("node_key") or "")
+        node_by_key[nk] = row
+        pk = row.get("parent_node_key")
+        if pk:
+            children_by_parent[str(pk)].append(nk)
+
+    def _subtree_emails(nk: str) -> set[str]:
+        out: set[str] = set()
+        node = node_by_key.get(nk)
+        if node and node.get("owner_email"):
+            out.add(str(node["owner_email"]).strip().lower())
+        for ch in children_by_parent.get(nk, ()):
+            out |= _subtree_emails(ch)
+        return out
+
+    scored: list[tuple[Decimal, int, str, dict[str, Any]]] = []
+    for dfs_idx, row in enumerate(hierarchy_rows):
+        nk = str(row.get("node_key") or "")
+        dname = str(row.get("display_name") or nk).strip()
+        layer_depth = int(row.get("layer_depth") or 0)
+        layer_label = str(row.get("layer_label") or "")
+        sub_status = str(row.get("submission_status") or "pending")
+        em = str(row.get("owner_email") or "").strip().lower()
+
+        hvm = hvm_by_node.get(nk, {})
+        human_call = _dec(row.get("submitted_call"))
+        model_p50 = _dec(hvm.get("model_p50"))
+        hvm_delta = _dec(hvm.get("variance_dollars")) if hvm else (human_call - model_p50)
+        wow_delta = _dec(row.get("wow_delta")) if row.get("wow_delta") is not None else ZERO
+        override_delta = _dec(row.get("manager_override_delta")) if row.get("manager_override_delta") is not None else ZERO
+
+        # Aggregate active plays & dollars_at_risk across node's subtree
+        subtree_ems = _subtree_emails(nk)
+        play_cnt = 0
+        risk_dollars = ZERO
+        top_play_headline = ""
+        if row.get("node_type") == "rep" and em in rep_play_by_email:
+            rp = rep_play_by_email[em]
+            play_cnt = int(rp.get("active_plays") or 0)
+            risk_dollars = _dec(rp.get("dollars_at_risk"))
+            for p in ranked_plays:
+                if str(p.get("owner_scope") or "").strip().lower() == em:
+                    top_play_headline = str(p.get("headline") or "")
+                    break
+        else:
+            seen_pids: set[str] = set()
+            for p in ranked_plays:
+                scope = str(p.get("owner_scope") or "").strip().lower()
+                if scope in subtree_ems or (layer_depth == 0 and scope == "team"):
+                    pid = str(p.get("play_id") or "")
+                    if pid in seen_pids:
+                        continue
+                    seen_pids.add(pid)
+                    play_cnt += 1
+                    if str(p.get("category") or "") in {"close_now", "de_risk"}:
+                        risk_dollars += _dec(p.get("dollar_impact"))
+                    if not top_play_headline:
+                        top_play_headline = str(p.get("headline") or "")
+
+        is_urgent_status = sub_status in {"overdue", "stale_rollup"}
+        wow_drop = max(ZERO, -wow_delta)
+        score = (
+            w_model * abs(hvm_delta)
+            + w_wow * wow_drop
+            + w_risk * risk_dollars
+            + (overdue_bonus if is_urgent_status else ZERO)
+        )
+
+        # Build sharp top_inspection_focus
+        focus_parts: list[str] = []
+        if sub_status == "stale_rollup":
+            focus_parts.append("Stale roll-up (child updated after submit)")
+        elif sub_status == "overdue":
+            focus_parts.append("Overdue submission")
+        if abs(hvm_delta) >= Decimal("10000"):
+            dir_lbl = "above" if hvm_delta > ZERO else "below"
+            focus_parts.append(f"{_fmt_money(abs(hvm_delta), sym)} {dir_lbl} Model P50")
+        if wow_drop >= Decimal("10000"):
+            focus_parts.append(f"WoW drop -{_fmt_money(wow_drop, sym)}")
+        if risk_dollars > ZERO:
+            focus_parts.append(f"{_fmt_money(risk_dollars, sym)} at risk ({play_cnt} play{'s' if play_cnt != 1 else ''})")
+        if not focus_parts:
+            focus_parts.append(top_play_headline or "On track — quick confirmation check")
+
+        entry = {
+            "priority_rank": 0,
+            "priority_score": _r2(score) or 0.0,
+            "node_key": nk,
+            "display_name": dname,
+            "layer_depth": layer_depth,
+            "layer_label": layer_label,
+            "owner_email": em,
+            "submission_status": sub_status,
+            "quota": _r2(_dec(row.get("quota"))) if row.get("quota") is not None else None,
+            "closed_won_qtd": _r2(_dec(row.get("closed_won_qtd"))) or 0.0,
+            "human_call": _r2(human_call) or 0.0,
+            "model_p50": _r2(model_p50) or 0.0,
+            "human_vs_model_delta": _r2(hvm_delta) or 0.0,
+            "wow_delta": _r2(wow_delta) if row.get("wow_delta") is not None else None,
+            "manager_override_delta": _r2(override_delta) or 0.0,
+            "active_play_count": play_cnt,
+            "dollars_at_risk": _r2(risk_dollars) or 0.0,
+            "top_inspection_focus": " · ".join(focus_parts[:3]),
+            "parent_node_key": row.get("parent_node_key"),
+            "node_type": str(row.get("node_type") or "rep"),
+            "dfs_order": dfs_idx,
+            "commit_amount": _r2(_dec(row.get("commit_amount"))) if row.get("commit_amount") is not None else None,
+            "most_likely_amount": _r2(_dec(row.get("most_likely_amount"))) if row.get("most_likely_amount") is not None else None,
+            "best_case_amount": _r2(_dec(row.get("best_case_amount"))) if row.get("best_case_amount") is not None else None,
+            "children_rollup_commit": _r2(_dec(row.get("children_rollup_commit"))) if row.get("children_rollup_commit") is not None else None,
+            "children_rollup_most_likely": _r2(_dec(row.get("children_rollup_most_likely"))) if row.get("children_rollup_most_likely") is not None else None,
+            "children_rollup_best_case": _r2(_dec(row.get("children_rollup_best_case"))) if row.get("children_rollup_best_case") is not None else None,
+            "children_rollup_call": _r2(_dec(row.get("children_rollup_call"))) if row.get("children_rollup_call") is not None else None,
+            "children_submitted_count": int(row.get("children_submitted_count") or 0),
+            "children_total_count": int(row.get("children_total_count") or 0),
+            "hubspot_bottom_up": _r2(_dec(row.get("hubspot_bottom_up"))) if row.get("hubspot_bottom_up") is not None else None,
+            "due_at": row.get("due_at"),
+            "rationale": str(row.get("rationale") or ""),
+            "call_source": str(row.get("call_source") or ""),
+            "submission_version": int(row.get("submission_version") or 0),
+            "has_submission": bool(row.get("has_submission")),
+            "is_fallback": bool(row.get("is_fallback")),
+            "has_assessment": bool(row.get("has_assessment")),
+            "submitted_at": row.get("submitted_at"),
+            "model_p10": row.get("model_p10"),
+            "model_median": row.get("model_median"),
+            "model_p90": row.get("model_p90"),
+            "top_deal_share_pct": row.get("top_deal_share_pct"),
+            "open_deal_count": row.get("open_deal_count"),
+            "range_shape": row.get("range_shape"),
+            "claude_thread_url": row.get("claude_thread_url"),
+            "has_claude_thread": bool(row.get("has_claude_thread")),
+            "field_insights": list(row.get("field_insights") or ()),
+        }
+        scored.append((score, layer_depth, nk, entry))
+
+    scored.sort(key=lambda item: (-item[0], item[1], item[2]))
+    queue: list[dict[str, Any]] = []
+    for idx, (_, _, _, entry) in enumerate(scored, start=1):
+        entry["priority_rank"] = idx
+        queue.append(entry)
+    return queue
+
+
+# ---------------------------------------------------------------------------
+# 3. Deal Inspection Docket (Merges What Moved + ML Risk + Plays + Verdicts)
+# ---------------------------------------------------------------------------
+
+def build_deal_inspection_docket(
+    *,
+    open_in_q_deals: Sequence[Mapping[str, Any]],
+    ml_deal_predictions: Sequence[Mapping[str, Any]],
+    play_deals: Sequence[Mapping[str, Any]],
+    ranked_plays: Sequence[Mapping[str, Any]],
+    per_deal_movement: Mapping[str, Mapping[str, Any]],
+    verdicts_by_deal: Mapping[str, Mapping[str, Any]],
+    owner_labels: Mapping[str, str],
+    min_docket_deal_amount: Decimal,
+    max_docket_deals: int,
+) -> list[dict[str, Any]]:
+    ml_by_id = {str(r.get("hubspot_id") or ""): r for r in ml_deal_predictions}
+    total_weighted_open = sum((float(r.get("expected_value") or 0.0) for r in ml_deal_predictions), 0.0)
+    play_by_id = {str(p.get("play_id") or ""): p for p in ranked_plays}
+
+    plays_for_deal: dict[str, list[tuple[Mapping[str, Any], Mapping[str, Any]]]] = defaultdict(list)
+    for pd in play_deals:
+        hid = str(pd.get("hubspot_id") or "")
+        parent_play = play_by_id.get(str(pd.get("play_id") or ""))
+        if hid and parent_play:
+            plays_for_deal[hid].append((pd, parent_play))
+
+    candidates: list[tuple[int, Decimal, str, dict[str, Any]]] = []
+    for d in open_in_q_deals:
+        hid = str(d.get("hubspot_id") or "")
+        amt = _dec(d.get("amount"))
+        if amt < min_docket_deal_amount and hid not in plays_for_deal and hid not in verdicts_by_deal:
+            continue
+
+        ml = ml_by_id.get(hid, {})
+        mv = per_deal_movement.get(hid, {})
+        verdict = verdicts_by_deal.get(hid, {})
+        linked_plays = plays_for_deal.get(hid, [])
+        top_pd, top_play = linked_plays[0] if linked_plays else ({}, {})
+
+        risk_flag = str(ml.get("risk_flag") or "on_track")
+        mv_bucket = str(mv.get("bucket") or "unchanged")
+        em = str(d.get("owner_email") or "").strip().lower()
+        oname = str(d.get("owner_name") or owner_labels.get(em, "") or em or "Unassigned")
+        cd = to_date(d.get("closedate"))
+
+        urgency = 0
+        if linked_plays:
+            urgency += 30
+        if risk_flag not in {"on_track", ""}:
+            urgency += 20
+        if mv_bucket in {"slipped_out", "contracted"}:
+            urgency += 15
+        elif mv_bucket in {"new", "expanded", "pulled_in"}:
+            urgency += 5
+        if verdict:
+            urgency += 10
+
+        inspection_q = (
+            str(top_play.get("inspection_question") or "").strip()
+            or (
+                f"Model flags {risk_flag} ({ml.get('primary_risk_reason')}) — what buyer milestone confirms close by {cd.isoformat() if cd else 'quarter-end'}?"
+                if risk_flag not in {"on_track", ""}
+                else f"Confirm buyer close plan and paper-process timeline for {d.get('dealname') or hid}."
+            )
+        )
+        rec_action = (
+            str(top_play.get("recommended_action") or "").strip()
+            or "Verify buyer mutual action plan and confirm forecast category."
+        )
+
+        row = {
+            "docket_rank": 0,
+            "hubspot_id": hid,
+            "dealname": str(d.get("dealname") or hid),
+            "owner_name": oname,
+            "owner_email": em,
+            "dealstage": str(d.get("dealstage") or "Open"),
+            "amount": _r2(amt) or 0.0,
+            "close_date": cd.isoformat() if cd else None,
+            "hubspot_category": str(d.get("forecast_category") or "pipeline"),
+            "human_category": str(verdict.get("category") or "") or None,
+            "human_verdict_note": str(verdict.get("note") or "") or None,
+            "win_probability_pct": ml.get("win_probability_pct"),
+            "expected_value": ml.get("expected_value"),
+            "risk_flag": risk_flag,
+            "what_moved_bucket": mv_bucket,
+            "what_moved_delta": mv.get("delta", 0.0),
+            "what_moved_note": str(mv.get("note") or "No material change"),
+            "play_type": str(top_play.get("play_type") or "") or None,
+            "signal_detail": str(top_pd.get("signal_detail") or ml.get("primary_risk_reason") or "On track"),
+            "inspection_question": inspection_q,
+            "recommended_action": rec_action,
+            "slip_count": int(ml.get("slip_count") or 0) if ml.get("slip_count") is not None else None,
+            "days_in_stage": ml.get("days_in_stage"),
+            "concentration_pct": (
+                round((float(ml.get("expected_value") or 0.0) / total_weighted_open) * 100.0, 1)
+                if total_weighted_open > 0 and ml.get("expected_value") is not None
+                else None
+            ),
+        }
+        candidates.append((urgency, amt, hid, row))
+
+    candidates.sort(key=lambda x: (-x[0], -x[1], x[2]))
+    docket: list[dict[str, Any]] = []
+    for idx, (_, _, _, row) in enumerate(candidates[: max(1, max_docket_deals)], start=1):
+        row["docket_rank"] = idx
+        docket.append(row)
+    return docket
+
+
+# ---------------------------------------------------------------------------
+# 4. Call Decisions & Committed Actions Ledger
+# ---------------------------------------------------------------------------
+
+def build_call_decisions_ledger(
+    *,
+    current_cycle_submissions: Sequence[Mapping[str, Any]],
+    visible_node_keys: set[str],
+    node_display_by_key: Mapping[str, str],
+    primary_call_category: str = "most_likely",
+) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    """Extract live call overrides, deal verdicts, and committed follow-up call_actions."""
+    entries: list[dict[str, Any]] = []
+    verdicts_by_deal: dict[str, dict[str, Any]] = {}
+    primary_cat = str(primary_call_category or "most_likely").strip().lower()
+    kids_field = (
+        "children_rollup_commit"
+        if primary_cat == "commit"
+        else ("children_rollup_best_case" if primary_cat == "best_case" else "children_rollup_most_likely")
+    )
+
+    for sub in sorted(
+        current_cycle_submissions,
+        key=lambda s: (str(s.get("submitted_at") or ""), str(s.get("node_key") or "")),
+        reverse=True,
+    ):
+        nk = str(sub.get("node_key") or "")
+        if nk not in visible_node_keys:
+            continue
+        dname = node_display_by_key.get(nk, nk)
+        sub_at = str(sub.get("submitted_at") or "")
+        sub_by = str(sub.get("submitted_by_email") or "")
+        src = str(sub.get("source") or "human_mcp")
+
+        # 1. Call override or manager override rationale
+        call_amt = _submission_primary_call(sub, primary_cat)
+        kids_amt = _dec_opt(sub.get(kids_field))
+        override_delta = (call_amt - kids_amt) if (call_amt is not None and kids_amt is not None) else None
+        if src == "call_override" or sub.get("rationale") or (override_delta is not None and override_delta != ZERO):
+            entries.append({
+                "entry_type": "call_override" if src == "call_override" else "forecast_rationale",
+                "node_key": nk,
+                "display_name": dname,
+                "owner_email": sub_by,
+                "hubspot_id": "",
+                "category": src,
+                "amount": _r2(override_delta if override_delta is not None else call_amt),
+                "due_date": None,
+                "status": "recorded",
+                "detail": str(sub.get("rationale") or f"Submitted call override ({src})"),
+                "recorded_at": sub_at,
+            })
+
+        # 2. Deal verdicts (strictly stored in ForkOps, never HubSpot)
+        for v in sub.get("deal_verdicts") or ():
+            if not isinstance(v, Mapping):
+                continue
+            hid = str(v.get("hubspot_id") or "").strip()
+            if not hid:
+                continue
+            if hid not in verdicts_by_deal:
+                verdicts_by_deal[hid] = dict(v)
+            entries.append({
+                "entry_type": "deal_verdict",
+                "node_key": nk,
+                "display_name": dname,
+                "owner_email": sub_by,
+                "hubspot_id": hid,
+                "category": str(v.get("category") or v.get("risk_status") or "reviewed"),
+                "amount": None,
+                "due_date": str(v.get("expected_close_date") or "") or None,
+                "status": str(v.get("risk_status") or "confirmed"),
+                "detail": str(v.get("note") or f"Deal verdict recorded ({v.get('category') or 'reviewed'})"),
+                "recorded_at": sub_at,
+            })
+
+        # 3. Committed call follow-up actions
+        for act in sub.get("call_actions") or ():
+            if not isinstance(act, Mapping):
+                continue
+            entries.append({
+                "entry_type": "call_action",
+                "node_key": nk,
+                "display_name": dname,
+                "owner_email": str(act.get("owner_email") or sub_by),
+                "hubspot_id": str(act.get("deal_hubspot_id") or ""),
+                "category": str(act.get("play_id") or "action"),
+                "amount": None,
+                "due_date": str(act.get("due_date") or "") or None,
+                "status": str(act.get("status") or "open"),
+                "detail": str(act.get("action") or ""),
+                "recorded_at": sub_at,
+            })
+
+        # 4. Lightweight field insights (deal & market/competitive intelligence)
+        for ins in sub.get("field_insights") or ():
+            if not isinstance(ins, Mapping):
+                continue
+            note_txt = str(ins.get("note") or "").strip()
+            if not note_txt:
+                continue
+            entries.append({
+                "entry_type": "field_insight",
+                "node_key": nk,
+                "display_name": dname,
+                "owner_email": sub_by,
+                "hubspot_id": str(ins.get("deal_hubspot_id") or ""),
+                "category": str(ins.get("tag") or "general"),
+                "amount": None,
+                "due_date": None,
+                "status": "shared",
+                "detail": note_txt,
+                "recorded_at": sub_at,
+            })
+
+    return entries, verdicts_by_deal
+
+
+# ---------------------------------------------------------------------------
+# 5. Trailing Accuracy & Weekly Stability Panel
+# ---------------------------------------------------------------------------
+
+def build_trailing_accuracy_panel(
+    *,
+    cycles: Sequence[Mapping[str, Any]],
+    submissions: Sequence[Mapping[str, Any]],
+    root_node_keys: set[str],
+    fiscal_period: str,
+    human_accuracy_rows: Sequence[Mapping[str, Any]],
+    human_summary: Mapping[str, Any],
+    ml_summary: Mapping[str, Any],
+    ml_backtest: Sequence[Mapping[str, Any]] = (),
+    is_org_scope: bool = False,
+) -> list[dict[str, Any]]:
+    """Last 4 weekly cycles in current quarter + completed-quarter accuracy rows."""
+    panel: list[dict[str, Any]] = []
+
+    # Part A: Last 4 weekly cycles in current quarter (call stability)
+    q_cycles = sorted(
+        [c for c in cycles if str(c.get("fiscal_period") or "") == fiscal_period],
+        key=lambda c: (int(c.get("cycle_week_index") or 0), str(c.get("cycle_key") or "")),
+    )[-4:]
+
+    subs_by_cycle: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    for s in submissions:
+        if s.get("is_current", True):
+            subs_by_cycle[str(s.get("cycle_id") or "")].append(s)
+
+    prev_call: Decimal | None = None
+    for cyc in q_cycles:
+        cid = str(cyc.get("cycle_id") or "")
+        c_subs = subs_by_cycle.get(cid, [])
+        root_subs = [s for s in c_subs if str(s.get("node_key") or "") in root_node_keys]
+        call_sum = sum((_dec(s.get("most_likely_amount")) for s in root_subs if s.get("most_likely_amount") is not None), ZERO)
+        commit_sum = sum((_dec(s.get("commit_amount")) for s in root_subs if s.get("commit_amount") is not None), ZERO)
+        if is_org_scope and cyc.get("closed_won_at_lock") is not None:
+            cw_val: Decimal | None = _dec(cyc.get("closed_won_at_lock"))
+        elif root_subs:
+            cw_val = sum((_dec(s.get("closed_won_qtd")) for s in root_subs), ZERO)
+        else:
+            cw_val = None
+        wow_d = (call_sum - prev_call) if (prev_call is not None and root_subs) else None
+        if root_subs:
+            prev_call = call_sum
+
+        panel.append({
+            "panel_section": "weekly_stability",
+            "fiscal_period": fiscal_period,
+            "cycle_label": str(cyc.get("cycle_label") or cyc.get("cycle_key") or ""),
+            "cycle_status": str(cyc.get("status") or "open"),
+            "human_call": _r2(call_sum) if root_subs else None,
+            "commit_amount": _r2(commit_sum) if root_subs else None,
+            "actual_or_qtd": _r2(cw_val) if cw_val is not None else None,
+            "wow_delta": _r2(wow_d) if wow_d is not None else None,
+            "human_mape_pct": None,
+            "human_bias_pct": None,
+            "model_mape_pct": None,
+            "commit_hit_rate_pct": None,
+        })
+
+    # Part B: Completed-quarter accuracy summary (root level) + overall summary row
+    model_mape_by_quarter: dict[str, float] = {}
+    for bt_row in ml_backtest:
+        q_lbl = str(bt_row.get("quarter") or "").strip()
+        err = bt_row.get("error_pct")
+        if q_lbl and err is not None and str(bt_row.get("basis") or "") != "cannot_compute":
+            model_mape_by_quarter[q_lbl] = round(abs(float(err)), 1)
+
+    acc_by_period: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    for r in human_accuracy_rows:
+        if r.get("abs_error_pct") is not None:
+            acc_by_period[str(r.get("fiscal_period") or "")].append(r)
+
+    for fp in sorted(acc_by_period.keys()):
+        rows = acc_by_period[fp]
+        roots = [r for r in rows if int(r.get("layer_depth") or 0) == 0] or rows
+        avg_mape = round(sum(float(r["abs_error_pct"]) for r in roots) / len(roots), 1)
+        biases = [float(r["signed_bias_pct"]) for r in roots if r.get("signed_bias_pct") is not None]
+        avg_bias = round(sum(biases) / len(biases), 1) if biases else None
+        hits = [1.0 if str(r.get("commit_hit")) in {"yes", "True", "true"} else 0.0 for r in roots if r.get("commit_hit") not in (None, "n/a")]
+        hit_rate = round(sum(hits) / len(hits) * 100.0, 1) if hits else None
+        last_root = roots[-1]
+        panel.append({
+            "panel_section": "completed_quarter_accuracy",
+            "fiscal_period": fp,
+            "cycle_label": f"{fp} ({len(roots)} locked chk)",
+            "cycle_status": "completed",
+            "human_call": last_root.get("submitted_call"),
+            "commit_amount": last_root.get("commit_amount"),
+            "actual_or_qtd": last_root.get("actual_closed_won"),
+            "wow_delta": None,
+            "human_mape_pct": avg_mape,
+            "human_bias_pct": avg_bias,
+            "model_mape_pct": model_mape_by_quarter.get(fp),
+            "commit_hit_rate_pct": hit_rate,
+        })
+
+    # Always include an explicit overall accuracy benchmark row (honest None when no completed locked quarters exist)
+    panel.append({
+        "panel_section": "overall_benchmark",
+        "fiscal_period": "All Completed",
+        "cycle_label": "Trailing Accuracy Benchmark",
+        "cycle_status": "ok" if human_summary.get("overall_mape_pct") is not None else "cannot_compute",
+        "human_call": None,
+        "commit_amount": None,
+        "actual_or_qtd": None,
+        "wow_delta": None,
+        "human_mape_pct": human_summary.get("overall_mape_pct"),
+        "human_bias_pct": human_summary.get("overall_bias_pct"),
+        "model_mape_pct": ml_summary.get("backtest_mape_pct"),
+        "commit_hit_rate_pct": human_summary.get("commit_hit_rate_pct"),
+    })
+    return panel

@@ -1,0 +1,8 @@
+program_slug: default
+primary_call_category: most_likely
+variance_gap_threshold_pct: 10.0
+cadence: weekly
+final_due_weekday: 2
+final_due_time_local: '17:00'
+default_layer_offset_hours: 24
+business_days_only: true

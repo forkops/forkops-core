@@ -1,0 +1,229 @@
+"""Single-tenant local auth provider (zero Supabase) + Zero-Auth Demo read-only provider.
+
+Supports local role & row-scope simulation (`FORKOPS_SIMULATE_ROLE`, `FORKOPS_SIMULATE_EMAIL`,
+`FORKOPS_SIMULATE_SCOPE_OWNER`, `FORKOPS_SIMULATE_SCOPE_SEGMENT`, `FORKOPS_SIMULATE_SCOPE_PIPELINE`)
+so self-hosters and CI can test Rep / Manager / Viewer / Owner access locally.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping
+from contextlib import contextmanager
+from typing import Any, Literal
+from uuid import UUID
+
+from forkops_core.db.pool import ConnectionPool
+from forkops_core.db.reader import QueryError, Reader
+from forkops_core.protocols.auth import (
+    VALID_ACTOR_ROLES,
+    AccessDecision,
+    ActorContext,
+    ActorRole,
+    CapabilityLevel,
+)
+
+DEFAULT_LOCAL_TEAM_ID = UUID("00000000-0000-0000-0000-000000000001")
+DEMO_FAIRHARBOR_TEAM_ID = UUID("00000000-0000-0000-0000-000000000044")
+
+_SCOPE_TIERS: dict[CapabilityLevel, frozenset[str]] = {
+    "run": frozenset({"mcp:tools", "packages:run", "packages:draft", "packages:publish"}),
+    "draft": frozenset({"mcp:tools", "packages:draft", "packages:publish"}),
+    "publish": frozenset({"mcp:tools", "packages:publish"}),
+}
+
+
+def _clean_role(raw: str | None, *, default: ActorRole = "owner") -> ActorRole:
+    val = str(raw or "").strip().lower()
+    if val in VALID_ACTOR_ROLES:
+        return val  # type: ignore[return-value]
+    return default
+
+
+def _clean_email(raw: str | None) -> str | None:
+    val = str(raw or "").strip().lower()
+    return val or None
+
+
+class LocalSingleTenantAuthProvider:
+    """Default Core `AuthScopeProvider` backed by vanilla PostgreSQL 16+ (zero Supabase)."""
+
+    provider_id = "local_single_tenant"
+
+    def __init__(
+        self,
+        *,
+        database_url: str | None = None,
+        team_id: UUID | None = None,
+        actor_role: ActorRole | None = None,
+        actor_email: str | None = None,
+        actor_user_id: UUID | None = None,
+        row_scope: Mapping[str, str] | None = None,
+        env: Mapping[str, str] | None = None,
+        pool: ConnectionPool | None = None,
+    ) -> None:
+        self._env = os.environ if env is None else env
+        self._database_url = database_url
+        self._team_id = team_id
+        self._actor_role = actor_role
+        self._actor_email = actor_email
+        self._actor_user_id = actor_user_id
+        self._row_scope = dict(row_scope or {})
+        self._pool = pool
+
+    def _resolve_db_url(self) -> str:
+        url = (self._database_url or self._env.get("DATABASE_URL") or "").strip()
+        if not url:
+            raise QueryError("DATABASE_URL is required for PostgreSQL-backed ForkOps Core operations")
+        return url
+
+    def _get_pool(self) -> ConnectionPool:
+        if self._pool is None:
+            self._pool = ConnectionPool(self._resolve_db_url())
+        return self._pool
+
+    def close(self) -> None:
+        if self._pool is not None:
+            self._pool.close()
+
+    def resolve_actor(
+        self,
+        *,
+        headers: Mapping[str, str] | None = None,
+        transport: Literal["stdio", "http"] = "stdio",
+    ) -> ActorContext:
+        del headers, transport
+        if self._team_id is not None:
+            team_id = self._team_id
+        else:
+            raw_tid = (self._env.get("FORKOPS_TEAM_ID") or "").strip()
+            team_id = UUID(raw_tid) if raw_tid else DEFAULT_LOCAL_TEAM_ID
+
+        role = self._actor_role or _clean_role(self._env.get("FORKOPS_SIMULATE_ROLE"), default="owner")
+        email = _clean_email(
+            self._actor_email
+            if self._actor_email is not None
+            else self._env.get("FORKOPS_SIMULATE_EMAIL") or self._env.get("FORKOPS_ACTOR_EMAIL")
+        )
+        scope: dict[str, str] = {}
+        for key, env_key in (
+            ("owner_email", "FORKOPS_SIMULATE_SCOPE_OWNER"),
+            ("segment", "FORKOPS_SIMULATE_SCOPE_SEGMENT"),
+            ("pipeline_id", "FORKOPS_SIMULATE_SCOPE_PIPELINE"),
+        ):
+            val = (self._row_scope.get(key) or self._env.get(env_key) or "").strip()
+            if val:
+                scope[key] = val.lower() if key in {"owner_email", "segment"} else val
+
+        scopes = ("mcp:tools",) if role == "owner" else ("packages:run",)
+        return ActorContext(
+            team_id=team_id,
+            actor_role=role,
+            actor_email=email,
+            actor_user_id=self._actor_user_id,
+            scopes=scopes,
+            row_scope=scope,
+            permission_aware_sync=False,
+            is_demo=False,
+        )
+
+    def check_capability(
+        self,
+        actor: ActorContext,
+        level: CapabilityLevel,
+    ) -> tuple[bool, str | None]:
+        if actor.is_demo and level != "run":
+            return False, "Zero-Auth Demo MCP is strictly read-only."
+        allowed = _SCOPE_TIERS[level]
+        if any(s in allowed for s in actor.scopes):
+            return True, None
+        return False, f"Actor role '{actor.actor_role}' does not have '{level}' capability."
+
+    def check_package_access(
+        self,
+        reader: Any,
+        actor: ActorContext,
+        package_name: str,
+        *,
+        require_owner: bool = False,
+    ) -> AccessDecision:
+        if actor.actor_role == "owner":
+            return AccessDecision(
+                allowed=True,
+                effective_role="owner",
+                effective_row_scope=dict(actor.row_scope),
+            )
+        if require_owner:
+            return AccessDecision(
+                allowed=False,
+                effective_role=actor.actor_role,
+                effective_row_scope=dict(actor.row_scope),
+                reason="Only workspace owners can modify, publish, or manage package access.",
+            )
+        # Check explicit package_members row_scope when present; otherwise honor actor's simulated row_scope.
+        effective_scope = dict(actor.row_scope)
+        if actor.actor_email and reader is not None and getattr(reader, "conn", None) is not None:
+            row = reader.conn.execute(
+                """
+                SELECT role, row_scope
+                FROM public.package_members
+                WHERE team_id = %s AND package_name = %s AND member_email = %s AND status = 'active'
+                """,
+                (actor.team_id, package_name, actor.actor_email),
+            ).fetchone()
+            if row and isinstance(row.get("row_scope"), Mapping):
+                for k in ("owner_email", "segment", "pipeline_id"):
+                    v = str(row["row_scope"].get(k) or "").strip()
+                    if v and k not in effective_scope:
+                        effective_scope[k] = v.lower() if k in {"owner_email", "segment"} else v
+        return AccessDecision(
+            allowed=True,
+            effective_role=actor.actor_role,
+            effective_row_scope=effective_scope,
+        )
+
+    @contextmanager
+    def open_reader(self, actor: ActorContext):
+        pool = self._get_pool()
+        with pool.transaction(read_only=True) as conn:
+            yield Reader(conn, actor.team_id, actor=actor)
+
+    @contextmanager
+    def open_writer(self, actor: ActorContext):
+        if actor.is_demo:
+            raise QueryError("Zero-Auth Demo MCP does not permit write transactions.")
+        pool = self._get_pool()
+        with pool.transaction(read_only=False) as conn:
+            yield Reader(conn, actor.team_id, actor=actor)
+
+
+class DemoReadOnlyAuthProvider(LocalSingleTenantAuthProvider):
+    """Strictly read-only Zero-Auth Demo MCP provider over synthetic FairHarbor fixtures."""
+
+    provider_id = "demo_readonly"
+
+    def __init__(self, *, database_url: str | None = None, pool: ConnectionPool | None = None) -> None:
+        super().__init__(
+            database_url=database_url,
+            team_id=DEMO_FAIRHARBOR_TEAM_ID,
+            actor_role="viewer",
+            actor_email="demo@fairharbor.example",
+            pool=pool,
+        )
+
+    def resolve_actor(
+        self,
+        *,
+        headers: Mapping[str, str] | None = None,
+        transport: Literal["stdio", "http"] = "stdio",
+    ) -> ActorContext:
+        del headers, transport
+        return ActorContext(
+            team_id=DEMO_FAIRHARBOR_TEAM_ID,
+            actor_role="viewer",
+            actor_email="demo@fairharbor.example",
+            scopes=("packages:run",),
+            row_scope={},
+            permission_aware_sync=False,
+            is_demo=True,
+        )

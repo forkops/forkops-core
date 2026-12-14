@@ -1,0 +1,164 @@
+"""`forkops export` — zero-lock-in data & lossless Git package exit (`sql` or optional `parquet`)."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from datetime import date, datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+from psycopg.rows import dict_row
+
+from forkops_core import ABI_VERSION
+from forkops_core.auth.local import DEFAULT_LOCAL_TEAM_ID
+from forkops_core.observability.db_tls import connect_postgres
+from forkops_core.packages.compiler import spec_to_dir
+from forkops_core.packages.store import PackageStore
+from forkops_core.time import utcnow
+
+EXPORT_TABLES: tuple[str, ...] = (
+    "snapshots",
+    "snapshot_deals",
+    "goal_versions",
+    "goal_version_rows",
+    "goal_active",
+    "snapshot_goal_rows",
+    "forecast_submissions",
+)
+
+
+def _sql_literal(value: Any) -> str:
+    if value is None:
+        return "NULL"
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, (int, float, Decimal)):
+        return str(value)
+    if isinstance(value, (datetime, date)):
+        return "'" + value.isoformat().replace("'", "''") + "'"
+    if isinstance(value, UUID):
+        return "'" + str(value) + "'"
+    if isinstance(value, (dict, list)):
+        raw = json.dumps(value, default=str, ensure_ascii=False)
+        return "'" + raw.replace("'", "''") + "'::jsonb"
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def _write_sql_table(path: Path, table: str, rows: list[dict[str, Any]]) -> None:
+    lines = [f"-- ForkOps Core zero-lock-in export: public.{table} ({len(rows)} rows)"]
+    for row in rows:
+        cols = list(row.keys())
+        col_sql = ", ".join(f'"{c}"' for c in cols)
+        val_sql = ", ".join(_sql_literal(row[c]) for c in cols)
+        lines.append(f'INSERT INTO public."{table}" ({col_sql}) VALUES ({val_sql}) ON CONFLICT DO NOTHING;')
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _write_parquet_table(path: Path, rows: list[dict[str, Any]]) -> None:
+    try:
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+    except ImportError:
+        raise RuntimeError(
+            "Parquet export requires optional extra `[export]`: pip install 'forkops-core[export]'"
+        ) from None
+    normalized = [
+        {
+            k: (
+                json.dumps(v, default=str)
+                if isinstance(v, (dict, list))
+                else (str(v) if isinstance(v, (UUID, Decimal, datetime, date)) else v)
+            )
+            for k, v in row.items()
+        }
+        for row in rows
+    ]
+    tbl = pa.Table.from_pylist(normalized) if normalized else pa.table({})
+    pq.write_table(tbl, path)
+
+
+def run_export(
+    *,
+    out_dir: Path | str = "./export",
+    fmt: str = "sql",
+    database_url: str | None = None,
+    team_id: UUID | None = None,
+    stream: Any = None,
+) -> int:
+    """Export all workspace packages as lossless Git dirs + snapshots/goals/forecasts as SQL or Parquet."""
+    out = stream or sys.stdout
+    fmt_clean = fmt.strip().lower()
+    if fmt_clean not in {"sql", "parquet"}:
+        print("Error: --format must be 'sql' or 'parquet'.", file=sys.stderr)
+        return 2
+
+    db_url = (database_url or os.environ.get("DATABASE_URL") or "").strip()
+    if not db_url:
+        print("Error: --database-url or DATABASE_URL is required for `forkops export`.", file=sys.stderr)
+        return 2
+
+    tid = team_id or UUID(os.environ.get("FORKOPS_TEAM_ID") or str(DEFAULT_LOCAL_TEAM_ID))
+    root = Path(out_dir).resolve()
+    pkgs_dir = root / "packages"
+    data_dir = root / "data"
+    pkgs_dir.mkdir(parents=True, exist_ok=True)
+    data_dir.mkdir(parents=True, exist_ok=True)
+
+    exported_pkgs: list[str] = []
+    exported_tables: dict[str, int] = {}
+
+    with connect_postgres(db_url, autocommit=True, row_factory=dict_row, connect_timeout=15) as conn:
+        store = PackageStore(conn, tid)
+        for p in store.list_packages(include_archived=True):
+            slug = str(p["package_name"])
+            ver = store.get_version(slug, p["active_version"])
+            if ver is None:
+                continue
+            spec_to_dir(
+                dict(ver["definition"]),
+                name=slug,
+                version=str(ver["version"]),
+                out_dir=pkgs_dir / slug,
+                context_yaml=ver.get("context_yaml"),
+                lock_manifest=dict(ver.get("lock_manifest") or {}),
+            )
+            exported_pkgs.append(f"{slug}@{ver['version']}")
+
+        for table in EXPORT_TABLES:
+            rows = [
+                dict(r)
+                for r in conn.execute(
+                    f'SELECT * FROM public."{table}" WHERE team_id = %s',
+                    (tid,),
+                ).fetchall()
+            ]
+            exported_tables[table] = len(rows)
+            if fmt_clean == "sql":
+                _write_sql_table(data_dir / f"{table}.sql", table, rows)
+            else:
+                try:
+                    _write_parquet_table(data_dir / f"{table}.parquet", rows)
+                except RuntimeError as exc:
+                    print(f"Error: {exc}", file=sys.stderr)
+                    return 2
+
+    manifest = {
+        "schema_version": 1,
+        "core_abi": ABI_VERSION,
+        "team_id": str(tid),
+        "exported_at": utcnow().isoformat(),
+        "format": fmt_clean,
+        "packages": exported_pkgs,
+        "tables": exported_tables,
+    }
+    (root / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    print(
+        f"Exported {len(exported_pkgs)} package(s) and {sum(exported_tables.values())} rows "
+        f"across {len(EXPORT_TABLES)} tables ({fmt_clean}) to {root}",
+        file=out,
+    )
+    return 0

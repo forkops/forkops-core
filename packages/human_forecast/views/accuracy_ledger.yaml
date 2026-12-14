@@ -1,0 +1,87 @@
+id: accuracy_ledger
+title: Accuracy Ledger
+mode: blocks
+blocks:
+- id: accuracy_callout
+  kind: callout
+  span: 12
+  dataset: rollup_summary
+  tone: info
+  template: Cycle {{cycle_label}} ({{cycle_status}}) · {{submitted_nodes|integer}}/{{total_nodes|integer}}
+    submitted ({{overdue_nodes|integer}} overdue, {{stale_nodes|integer}} stale rollups) · Historical
+    MAPE {{overall_mape_pct|pct}} · Commit hit rate {{commit_hit_rate_pct|pct}}.
+- id: human_vs_model_table
+  kind: table
+  span: 12
+  title: Human vs Model Variance Audit
+  dataset: human_vs_model
+  search: true
+  page_size: 25
+  columns:
+  - field: display_name
+    label: Org / Rep
+  - field: layer_label
+    label: Layer
+  - field: human_call
+    label: Human Call
+    format: money
+    align: right
+  - field: model_p50
+    label: Model P50
+    format: money
+    align: right
+  - field: variance_dollars
+    label: Variance $
+    format: signedMoney
+    align: right
+  - field: variance_pct
+    label: Variance %
+    format: pct
+    align: right
+  - field: flag
+    label: Signal
+    format: badge
+- id: accuracy_history_table
+  kind: table
+  span: 12
+  title: Longitudinal Forecast Accuracy
+  subtitle: Locked weekly calls vs actual quarter bookings (positive override value-add = manager improved
+    accuracy)
+  dataset: forecast_accuracy
+  search: true
+  page_size: 25
+  collapsible: true
+  columns:
+  - field: fiscal_period
+    label: Period
+  - field: cycle_week_index
+    label: Wk
+    format: integer
+    align: right
+  - field: display_name
+    label: Org / Rep
+  - field: layer_label
+    label: Layer
+  - field: actual_closed_won
+    label: Actual
+    format: money
+    align: right
+  - field: submitted_call
+    label: Call
+    format: money
+    align: right
+  - field: abs_error_pct
+    label: Abs Err %
+    format: pct
+    align: right
+  - field: signed_bias_pct
+    label: Bias %
+    format: pct
+    align: right
+  - field: commit_hit
+    label: Commit Hit
+    format: badge
+  - field: override_value_add_pct
+    label: Override Lift
+    format: pts
+    align: right
