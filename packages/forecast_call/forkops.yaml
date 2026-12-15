@@ -3,7 +3,7 @@ name: forecast_call
 version: v1
 title: Weekly Forecast Call Agent
 summary: Composite Weekly Forecast Call orchestrator joining Revenue Pulse, ml_forecast@v1, human_forecast@v1,
-  play_calling@v1, and mbr_qbr@v1 into a prioritized agenda queue, deal inspection docket, live call decisions
+  and built-in deal inspection signals into a prioritized agenda queue, deal inspection docket, live call decisions
   ledger, and 3-phase BYO-token workflows (Prepare, Run Live, Follow-up & Lock).
 when_to_use: 'Use to prepare, facilitate live, and follow up on a business''s weekly forecast call: chase
   overdue/stale roll-ups, inspect the highest-variance leaders and deals first, record live overrides/verdicts/actions

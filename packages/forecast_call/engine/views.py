@@ -77,7 +77,7 @@ FORECAST_CALL_CONFIG_SCHEMA: dict[str, Any] = {
         "include_mbr_context": {
             "type": "boolean",
             "default": True,
-            "description": "Include QTD win-rate and mix context from mbr_qbr@v1.",
+            "description": "Include QTD win-rate context on call_brief.",
         },
         "slip_discount_pct": {
             "type": "number",
@@ -98,41 +98,41 @@ FORECAST_CALL_CONFIG_SCHEMA: dict[str, Any] = {
             "minimum": 5,
             "maximum": 180,
             "default": 21,
-            "description": "Forwarded to play_calling@v1: stage dwell days threshold triggering stalled_commit_rescue.",
+            "description": "Stage dwell days threshold triggering stalled-commit inspection signals.",
         },
         "stagnation_multiplier": {
             "type": "number",
             "minimum": 1.1,
             "maximum": 5.0,
             "default": 2.0,
-            "description": "Forwarded to ml_forecast@v1 and play_calling@v1: won median stage dwell multiplier for stall detection.",
+            "description": "Forwarded to ml_forecast@v1 and deal inspection signals: won median stage dwell multiplier for stall detection.",
         },
         "min_push_count": {
             "type": "integer",
             "minimum": 1,
             "maximum": 10,
             "default": 2,
-            "description": "Forwarded to play_calling@v1: minimum cross-quarter close-date pushes for serial_slipper_intervention.",
+            "description": "Minimum cross-quarter close-date pushes for serial-slipper inspection signals.",
         },
         "min_play_deal_amount": {
             "type": "number",
             "minimum": 0,
             "default": 25000.0,
-            "description": "Forwarded to play_calling@v1: minimum deal amount required to trigger deal-backed plays.",
+            "description": "Minimum deal amount required to trigger deal-backed risk signals.",
         },
         "model_gap_pct": {
             "type": "number",
             "minimum": 1.0,
             "maximum": 100.0,
             "default": 15.0,
-            "description": "Forwarded to play_calling@v1: % by which Human Call exceeds Model P50 to trigger commit_vs_model_audit.",
+            "description": "% by which Human Call exceeds Model P50 to trigger commit-vs-model audit signals.",
         },
         "concentration_pct": {
             "type": "number",
             "minimum": 10.0,
             "maximum": 90.0,
             "default": 35.0,
-            "description": "Forwarded to play_calling@v1 and ml_forecast@v1: single-deal concentration risk threshold (%).",
+            "description": "Forwarded to ml_forecast@v1 and deal inspection signals: single-deal concentration risk threshold (%).",
         },
         "variance_gap_threshold_pct": {
             "type": "number",
@@ -156,7 +156,7 @@ FORECAST_CALL_CONFIG_SCHEMA: dict[str, Any] = {
             "type": "array",
             "items": {"type": "string"},
             "default": [],
-            "description": "Layer-3 SQL play hooks forwarded to play_calling@v1 (list of query slugs in spec.queries).",
+            "description": "Layer-3 SQL signal hooks for custom forecast call inspection items (list of query slugs in spec.queries).",
         },
         "deal_filter_query": {
             "type": ["string", "null"],
@@ -236,7 +236,7 @@ FORECAST_CALL_OUTPUTS_SCHEMA: list[dict[str, Any]] = [
     {
         "id": "deal_inspection_docket",
         "title": "Deal Inspection Docket",
-        "description": "Prioritized open deals merging What-Moved deltas, ml_forecast win probability & risk flags, play_calling inspection questions, and live human verdicts.",
+        "description": "Prioritized open deals merging What-Moved deltas, ml_forecast win probability & risk flags, deal inspection questions, and live human verdicts.",
         "columns": [
             "docket_rank", "hubspot_id", "dealname", "owner_name", "owner_email",
             "dealstage", "amount", "close_date", "hubspot_category", "human_category",
@@ -521,10 +521,9 @@ FORECAST_CALL_DEFAULT_WORKFLOWS: list[dict[str, Any]] = [
 
 FORECAST_CALL_CONTEXT: dict[str, Any] = {
     "methodology": (
-        "Composite Weekly Forecast Call orchestrator joining all 4 Sales Analytics branches in one governed read snapshot: "
-        "Revenue Pulse (What moved since last locked cycle), ml_forecast@v1 (empirical P10/P50/P90 & deal risk), "
-        "human_forecast@v1 (arbitrary N-layer roll-ups, cascading deadlines, WoW waterfall, verdicts/actions, accuracy), "
-        "play_calling@v1 (dollar-ranked plays & inspection questions), and mbr_qbr@v1 (QTD win-rate context). "
+        "Composite Weekly Forecast Call orchestrator joining Revenue Pulse (What moved since last locked cycle), "
+        "ml_forecast@v1 (empirical P10/P50/P90 & deal risk), human_forecast@v1 (arbitrary N-layer roll-ups, "
+        "cascading deadlines, WoW waterfall, verdicts/actions, accuracy), and built-in deal inspection signals & QTD win-rate context. "
         "Zero ForkOps-billed LLM calls — the customer's own Claude/LLM runtime facilitates Prepare, Run, and Follow-up "
         "using their own tokens, writing live call decisions strictly to ForkOps Postgres via manage_forecast (never HubSpot)."
     ),
@@ -534,7 +533,7 @@ FORECAST_CALL_CONTEXT: dict[str, Any] = {
         "followup": "run_workflow(package='forecast_call', workflow='forecast_call_followup')",
     },
     "reading_guidance": [
-        "Every headline figure in call_brief reconciles identically to standalone ml_forecast, human_forecast, play_calling, and What moved.",
+        "Every headline figure in call_brief reconciles identically to standalone ml_forecast, human_forecast, and What moved.",
         "Always check overdue_nodes and stale_nodes before treating headline roll-ups as final.",
         "Use agenda_queue in priority_rank order to spend call time where variance and risk are highest.",
         "Persist live overrides, deal verdicts, and committed actions via manage_forecast(action='submit', payload={..., source: 'call_override'}) and lock the cycle via manage_forecast(action='lock', ...).",

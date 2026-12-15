@@ -13,7 +13,7 @@ from forkops_core.time import DEFAULT_FY_START_MONTH, period_bounds
 
 from ...human_forecast.engine.cadence import parse_timestamp
 from ...human_forecast.engine.rollup import _dec_opt, _submission_primary_call
-from ...mbr_qbr.engine.analytics import _deal_state_as_of
+from ._history import _deal_state_as_of
 
 ZERO = Decimal("0")
 TWO_DP = Decimal("0.01")

@@ -1,4 +1,4 @@
-"""Unified Package v2 execution engine for all 7 Official Packages and workspace forks.
+"""Unified Package v2 execution engine for all 4 Official Packages and workspace forks.
 
 Supports both interactive SEP-1865 MCP App rendering (`include_ui=True`, gzip+base64
 `_meta.package_v2_payload`) and compact headless JSON (`include_ui=False`, `<= 120 KB`)
@@ -215,7 +215,7 @@ def resolve_package_record(
 
 
 def list_workspace_and_official_packages(reader: Reader) -> list[dict[str, Any]]:
-    """List all 7 official packages plus accessible workspace forks."""
+    """List all 4 official packages plus accessible workspace forks."""
     items: list[dict[str, Any]] = []
 
     # 1. Official Revenue Pulse
@@ -960,7 +960,7 @@ def execute_package(
     writer: Reader | None = None,
     on_refresh: Callable[[UUID], Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Execute any of the 7 official packages or workspace forks deterministically."""
+    """Execute any of the 4 official packages or workspace forks deterministically."""
     t0 = perf_counter()
     rec = resolve_package_record(reader, package, version=version, draft=draft)
     slug = rec["name"]

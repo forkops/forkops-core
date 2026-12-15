@@ -1,15 +1,14 @@
-"""Suite B · Universal Package Conformance Suite across all 7 Official ForkOps Packages.
+"""Suite B · Universal Package Conformance Suite across all 4 Official ForkOps Packages.
 
 Verifies every official package (`revenue_pulse`, `ml_forecast`, `human_forecast`,
-`play_calling`, `mbr_qbr`, `forecast_call`, `territory_design`) against live vanilla
+`forecast_call`) against live vanilla
 PostgreSQL 16+ (`0001_core_v1.sql`) for:
   1. Canonical Git directory compilation, 4-Gate Verify, and byte-identical SHA-256 round-trip.
   2. Deterministic execution, non-empty structured outputs, and headless payload budget (<= 120 KB).
   3. Honest `cannot_compute` / empty-workspace degradation with zero fabricated zeroes.
   4. End-to-end stateful Human Forecasting (`forecast_service`), cycle locking, and
      `forecast_notifications_ledger` cadence/nudge idempotency.
-  5. Single-snapshot `forecast_call` reconciliation against `human_forecast`, `ml_forecast`,
-     `play_calling`, and `mbr_qbr`.
+  5. Single-snapshot `forecast_call` reconciliation against `human_forecast` and `ml_forecast`.
   6. Strict `row_scope` and Member Quota Visibility isolation across non-owner callers.
 """
 
@@ -247,7 +246,7 @@ def test_all_seven_packages_execute_reconcile_and_respect_headless_budget(pg_con
     team_id = uuid4()
     reader = _seed_rich_workspace(pg_conn, team_id)
 
-    # All 6 non-Pulse BaseEngines registered cleanly
+    # All 3 non-Pulse BaseEngines registered cleanly
     assert {e.name for e in list_base_engines()} == OFFICIAL_PACKAGE_NAMES - {"revenue_pulse"}
 
     # Package #1: revenue_pulse
@@ -255,9 +254,9 @@ def test_all_seven_packages_execute_reconcile_and_respect_headless_budget(pg_con
     assert rp_res["citation"] == "revenue_pulse@v1"
     assert rp_res["sections"]["quota_pacing"]["team"]["quota_total"] == Decimal(1_250_000)
 
-    # Packages #2-#7: execute every BaseEngine deterministically
+    # Packages #2-#4: execute every BaseEngine deterministically
     results: dict[str, dict] = {}
-    for slug in ("ml_forecast", "human_forecast", "play_calling", "mbr_qbr", "forecast_call", "territory_design"):
+    for slug in ("ml_forecast", "human_forecast", "forecast_call"):
         eng = get_base_engine(slug)
         assert eng is not None
         out = eng.compute_fn(reader, as_of=AS_OF_STR, params={"period": "FY27 Q4", "fiscal_period": "FY27 Q4"})

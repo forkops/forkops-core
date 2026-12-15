@@ -294,7 +294,7 @@ def test_full_stack_connector_sync_profiler_and_engines_across_archetypes(pg_con
     rp = run_revenue_pulse(reader, as_of=AS_OF_DATE)
     assert rp["citation"] == "revenue_pulse@v1"
 
-    for slug in ("ml_forecast", "play_calling", "mbr_qbr", "territory_design"):
+    for slug in ("ml_forecast", "human_forecast", "forecast_call"):
         eng = get_base_engine(slug)
         assert eng is not None
         out = eng.compute_fn(reader, as_of=AS_OF_DATE.isoformat())

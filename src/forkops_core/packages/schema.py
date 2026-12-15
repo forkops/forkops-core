@@ -131,10 +131,7 @@ ALLOWED_EXTENDS: frozenset[str] = frozenset({
     "revenue_pulse@v1",
     "ml_forecast@v1",
     "human_forecast@v1",
-    "play_calling@v1",
-    "mbr_qbr@v1",
     "forecast_call@v1",
-    "territory_design@v1",
 })
 PARAM_SCOPES: frozenset[str] = frozenset({"global", "view"})
 VIEW_MODES: frozenset[str] = frozenset({"blocks", "sandbox", "editorial"})
@@ -6433,10 +6430,7 @@ _BASE_ROUTING_LABELS: dict[str, str] = {
     "revenue_pulse@v1": "Revenue Pulse",
     "ml_forecast@v1": "ML Forecast",
     "human_forecast@v1": "Human Forecast",
-    "play_calling@v1": "Play Calling",
-    "mbr_qbr@v1": "MBR / QBR",
     "forecast_call@v1": "Weekly Forecast Call",
-    "territory_design@v1": "Territory Design",
 }
 
 
@@ -7062,10 +7056,10 @@ def authoring_schema_reference() -> dict[str, Any]:
             ),
             "scope.deal_filter_query": (
                 "\"<spec.queries key>\" — query returns (hubspot_id|deal_hubspot_id); "
-                "also supported as top-level deal_filter_query on ml_forecast@v1, human_forecast@v1, play_calling@v1, mbr_qbr@v1, forecast_call@v1, and territory_design@v1"
+                "also supported as top-level deal_filter_query on ml_forecast@v1, human_forecast@v1, and forecast_call@v1"
             ),
             "custom_play_queries": (
-                "[\"<spec.queries key>\", ...] on play_calling@v1 — each query returns "
+                "[\"<spec.queries key>\", ...] on forecast_call@v1 — each query returns "
                 "(play_key|play_id, headline, dollar_impact, recommended_action, category?, severity?, owner_email?, hubspot_id?, inspection_question?)"
             ),
         },

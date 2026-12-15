@@ -7,7 +7,7 @@ Verifies:
 - P1-2: Tier-2 `hubspot_goal_targets` fallback & team-only quota/gap propagation in `human_forecast` / `forecast_call`.
 - P1-3: L2 SQL compute hooks (`deal_filter_query`, `custom_play_queries`, `stage_weights_query`, `pacing.curve.type=sql_query`).
 - P1-4: Exact `$0.00` ML vs Human/Forecast Call P10/P50/Median/P90 parity, honest `cannot_compute`, and `history_syncing`.
-- P1-5: `mbr_qbr` `state_code` + `low_sample`, demo `deal_property_history`, `revenue_pulse` payload dedup, and waterfall end-caps.
+- P1-5: demo `deal_property_history`, `revenue_pulse` payload dedup, and waterfall end-caps.
 - P1-6: `forkops pull --fork`, `forkops test` without `pytest`, `forkops push` L3 Cloud vs local PG, and `compiler` preservation.
 - P1-7: `human_forecast` notifications unified onto canonical Core `NotificationChannelAdapter` + `SmtpAdapter` fallback.
 """
@@ -485,7 +485,7 @@ def test_p1_1_l2_fork_stock_view_edit_sets_stock_views_modified_and_dedup_params
     # 3. Deduplicated params_schema across official packages (zero duplicate quarter/fiscal_period fields)
     prov = DemoMemoryAuthProvider()
     with prov.open_reader(prov.resolve_actor()) as demo_r:
-        for slug in ("ml_forecast", "human_forecast", "play_calling", "mbr_qbr", "forecast_call"):
+        for slug in ("ml_forecast", "human_forecast", "forecast_call"):
             ui = _unpack_ui(execute_package(demo_r, package=slug, include_ui=True))
             pnames = [p["name"] for p in ui["params_schema"]]
             assert "period" in pnames
@@ -540,15 +540,15 @@ def test_p1_3_sql_compute_hooks_execute_in_executor(pg_database_url: str):
         _seed_pg_workspace(write_conn, team_id)
         pstore = PackageStore(write_conn, team_id)
 
-        # 1. Play Calling fork with deal_filter_query + custom_play_queries
-        base_pc = dir_to_spec(Path("packages/play_calling")).spec
-        pc_spec = {
-            **base_pc,
-            "title": "Hooked Play Calling",
-            "extends": "play_calling@v1",
-            "parent": "play_calling@v1",
+        # 1. Forecast Call fork with deal_filter_query + custom_play_queries
+        base_fc = dir_to_spec(Path("packages/forecast_call")).spec
+        fc_spec = {
+            **base_fc,
+            "title": "Hooked Forecast Call",
+            "extends": "forecast_call@v1",
+            "parent": "forecast_call@v1",
             "config": {
-                **(base_pc.get("config") or {}),
+                **(base_fc.get("config") or {}),
                 "deal_filter_query": "alice_deals",
                 "custom_play_queries": ["custom_vip_play"],
             },
@@ -569,9 +569,9 @@ def test_p1_3_sql_compute_hooks_execute_in_executor(pg_database_url: str):
             },
         }
         pstore.save_version(
-            name="hooked_pc",
-            definition=pc_spec,
-            definition_yaml=yaml.safe_dump(pc_spec),
+            name="hooked_fc",
+            definition=fc_spec,
+            definition_yaml=yaml.safe_dump(fc_spec),
             created_by="owner@hardening.test",
         )
 
@@ -609,11 +609,10 @@ def test_p1_3_sql_compute_hooks_execute_in_executor(pg_database_url: str):
 
     with connect_postgres(pg_database_url, autocommit=True, row_factory=dict_row) as read_conn:
         reader = Reader(read_conn, team_id)
-        pc_res = execute_package(reader, package="hooked_pc", params={"as_of": "2026-11-18"}, include_ui=False)["structured_content"]
-        ranked = next(o for o in pc_res["outputs"] if o["id"] == "ranked_plays")["rows"]
-        assert any("vip_rescue" in str(p.get("play_id")) for p in ranked)
-        assert "custom_vip_play" in (pc_res["diagnostics"].get("custom_play_queries_executed") or [])
-        assert "q_open_2" not in json.dumps(pc_res["outputs"])
+        fc_res = execute_package(reader, package="hooked_fc", params={"as_of": "2026-11-18"}, include_ui=False)["structured_content"]
+        docket = next(o for o in fc_res["outputs"] if o["id"] == "deal_inspection_docket")["rows"]
+        assert any(r.get("inspection_question") == "Has CFO approved budget?" for r in docket)
+        assert "q_open_2" not in json.dumps(fc_res["outputs"])
 
         rp_res = execute_package(reader, package="hooked_rp", params={"as_of": "2026-11-18"}, include_ui=False)["structured_content"]
         assert rp_res["package"]["name"] == "hooked_rp"
@@ -648,7 +647,7 @@ def test_p1_4_exact_parity_cannot_compute_and_history_syncing(pg_conn):
         [{"hubspot_owner_id": "o1", "name": "Solo Rep", "email": "solo@empty.test", "synced_at": now}],
     )
     empty_reader = Reader(pg_conn, empty_tid)
-    for slug in ("ml_forecast", "human_forecast", "mbr_qbr", "forecast_call", "territory_design"):
+    for slug in ("ml_forecast", "human_forecast", "forecast_call"):
         sc = execute_package(empty_reader, package=slug, params={"as_of": "2026-11-18"}, include_ui=False)["structured_content"]
         assert (sc.get("diagnostics") or {}).get("status") == "cannot_compute", f"{slug} should be cannot_compute on 0 deals"
         if slug in {"human_forecast", "forecast_call"}:
@@ -656,30 +655,23 @@ def test_p1_4_exact_parity_cannot_compute_and_history_syncing(pg_conn):
             assert row0.get("model_p50") is None
             assert "+$0 vs Model P50" not in sc["headline"]
 
-    # 3. History syncing propagates cleanly across packages #2-#7
+    # 3. History syncing propagates cleanly across non-Pulse official packages
     sync_tid = uuid4()
     sync_store = _seed_pg_workspace(pg_conn, sync_tid)
     sync_store.set_state("history.pending_ids", json.dumps(["q_open_1", "q_open_2"]), observed_at=now)
     sync_reader = Reader(pg_conn, sync_tid)
-    for slug in ("ml_forecast", "human_forecast", "play_calling", "mbr_qbr", "forecast_call", "territory_design"):
+    for slug in ("ml_forecast", "human_forecast", "forecast_call"):
         sc = execute_package(sync_reader, package=slug, params={"as_of": "2026-11-18"}, include_ui=False)["structured_content"]
         assert (sc.get("diagnostics") or {}).get("history_syncing") is True, f"{slug} missed history_syncing=True"
 
 
-# ── P1-5: MBR state_code/low_sample, demo history, payload dedup, waterfalls ─
+# ── P1-5: Demo history, payload dedup, and waterfalls ───────────────────────
 
 
-def test_p1_5_mbr_state_code_demo_history_payload_dedup_and_waterfalls(pg_conn):
+def test_p1_5_demo_history_payload_dedup_and_waterfalls(pg_conn):
     prov = DemoMemoryAuthProvider()
     with prov.open_reader(prov.resolve_actor()) as demo_r:
-        # 1. MBR funnel has non-zero stage progression & median dwell days from demo deal_property_history
-        mbr_res = execute_package(demo_r, package="mbr_qbr", include_ui=True)
-        funnel = next(o for o in mbr_res["structured_content"]["outputs"] if o["id"] == "funnel_conversion")["rows"]
-        assert len(funnel) >= 5
-        assert all(r["deals_entered"] > 0 for r in funnel)
-        assert all(r["median_dwell_days"] is not None for r in funnel)
-
-        # 2. Revenue Pulse UI payload removes redundant `queries`, deduplicates `starter_cards`,
+        # 1. Revenue Pulse UI payload removes redundant `queries`, deduplicates `starter_cards`,
         #    clears `starter_metrics` on native-only, AND preserves `outputs` (`forward_coverage`)
         rp_res = execute_package(demo_r, package="revenue_pulse", include_ui=True)
         rp_ui = _unpack_ui(rp_res)
@@ -688,9 +680,8 @@ def test_p1_5_mbr_state_code_demo_history_payload_dedup_and_waterfalls(pg_conn):
         assert rp_ui["starter_metrics"] == {}
         assert any(o["id"] == "forward_coverage" for o in rp_ui["outputs"])
 
-        # 3. Narrative waterfalls <= 16 KB preserve start, closed_lost, closed_won, and end caps
+        # 2. Narrative waterfalls <= 16 KB preserve start, closed_lost, closed_won, and end caps
         for slug, wf_id, expected_end in (
-            ("mbr_qbr", "revenue_bridge", "Ending Open Pipeline"),
             ("forecast_call", "call_movement_summary", "Current Open Pipeline"),
             ("human_forecast", "wow_waterfall", "Current Call"),
         ):
@@ -701,15 +692,6 @@ def test_p1_5_mbr_state_code_demo_history_payload_dedup_and_waterfalls(pg_conn):
             wf = next(o for o in narr["outputs"] if o["id"] == wf_id)
             steps = [r.get("step") for r in wf["rows"]]
             assert steps[-1] == expected_end, f"{slug}:{wf_id} dropped end-cap row: {steps}"
-
-    # 4. MBR segment_and_win_loss extracts company_state_code from `companies.state_code`
-    tid = uuid4()
-    _seed_pg_workspace(pg_conn, tid)
-    reader = Reader(pg_conn, tid)
-    mbr_pg = execute_package(reader, package="mbr_qbr", params={"as_of": "2026-11-18", "period": "FY27 Q3"}, include_ui=False)["structured_content"]
-    seg_rows = next(o for o in mbr_pg["outputs"] if o["id"] == "segment_and_win_loss")["rows"]
-    state_buckets = {r["bucket"] for r in seg_rows if r["dimension"] == "company_state_code"}
-    assert "CA" in state_buckets or "TX" in state_buckets
 
 
 # ── P1-6: CLI --fork, test without pytest, L3 local vs Cloud, compiler ───────

@@ -1284,7 +1284,9 @@ def _merged_pacing_chart_inner(data, result, tips_by_day):
             end_label_texts[key] = ((data.get("periods") or {}).get(key) or {}).get("period") or key
     max_end_chars = max((len(lbl) for lbl in end_label_texts.values()), default=0)
     right_margin = max(84, ceil(max_end_chars * 7.0) + 16)
-    width, height, left, top, bottom = 660, 280, 48, 14, 250
+    max_y_chars = max((len(fmt.axis_money(v)) for v in ticks), default=4)
+    left = max(48, ceil(max_y_chars * 7.2) + 14)
+    width, height, top, bottom = 660, 280, 14, 250
     right = max(left + 260, width - right_margin)
 
     def x(day_val):

@@ -46,9 +46,15 @@ export function resolvedThemeColors(theme) {
   return colors;
 }
 
+export function isDefaultForkopsColors(colors) {
+  const base = THEME_PRESETS[DEFAULT_THEME_PRESET];
+  return Boolean(colors) && COLOR_TOKENS.every(t => colors[t] === base[t]);
+}
+
 export function themeCssRule(theme) {
   if (!theme || typeof theme !== 'object') return '';
   const colors = resolvedThemeColors(theme);
+  if (isDefaultForkopsColors(colors)) return '';
   const decls = COLOR_TOKENS.map(t => '--' + t + ':' + colors[t]);
   decls.push('--border:' + colors.ghost);
   return ':root{' + decls.join(';') + '}';
@@ -56,25 +62,36 @@ export function themeCssRule(theme) {
 
 export function mapThemeColor(hex, colors) {
   const token = DEFAULT_HEX_TO_TOKEN[hex];
-  if (!token || token === 'white') return hex;
+  if (!token) return hex;
+  if (isDefaultForkopsColors(colors)) return token === 'white' ? 'var(--surface)' : 'var(--' + token + ')';
+  if (token === 'white') return hex;
   return colors[token] || hex;
 }
 
 export function applyThemeSvgTokens(container, colors) {
   if (!container?.querySelectorAll) return;
+  const useVars = isDefaultForkopsColors(colors);
   for (const attr of ['fill', 'stroke']) {
     for (const node of container.querySelectorAll(`svg [data-${attr}-token]`)) {
       const tok = node.getAttribute(`data-${attr}-token`);
-      if (tok && tok !== 'white' && colors[tok]) node.setAttribute(attr, colors[tok]);
+      if (tok === 'white') node.setAttribute(attr, useVars ? 'var(--surface)' : 'white');
+      else if (tok && colors[tok]) node.setAttribute(attr, useVars ? 'var(--' + tok + ')' : colors[tok]);
     }
   }
 }
 
 export function applyThemeVars(targetEl, theme) {
   if (!targetEl?.style?.setProperty) return;
-  const colors = resolvedThemeColors(theme), setVars = el => { for (const t of COLOR_TOKENS) el.style.setProperty('--' + t, colors[t]); };
+  const colors = resolvedThemeColors(theme), isDefault = isDefaultForkopsColors(colors);
+  const setVars = el => {
+    for (const t of COLOR_TOKENS) {
+      if (isDefault) el.style.removeProperty?.('--' + t);
+      else el.style.setProperty('--' + t, colors[t]);
+    }
+  };
   setVars(targetEl);
-  targetEl.style.setProperty('--border', colors.ghost);
+  if (isDefault) targetEl.style.removeProperty?.('--border');
+  else targetEl.style.setProperty('--border', colors.ghost);
   const nativeHost = targetEl.querySelector?.('.native-dashboard-host');
   if (nativeHost?.style?.setProperty) { setVars(nativeHost); applyThemeSvgTokens(nativeHost, colors); }
 }

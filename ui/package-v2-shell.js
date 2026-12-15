@@ -20,7 +20,7 @@ import {
 import { mountPackageSwitcher } from './package-switcher.js';
 import { LAYOUT_LABELS, PROMO_KINDS, baseSectionFlips, createLayoutContextMenu, createUndoToast, tweakPrompt } from './shared/context-menu.js';
 import { openPackageDealsDrawer } from './shared/deals-drawer.js';
-import { bindOverflowTooltips, btn as makeBtn, el as makeEl, on, positionPopover } from './shared/dom.js';
+import { bindOverflowTooltips, btn as makeBtn, el as makeEl, on, positionPopover, safeFocus } from './shared/dom.js';
 import {
   buildLogoControls,
   buildPresetAndColorControls,
@@ -840,7 +840,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       viewsMenuEl.style.left = viewsMenuEl.style.right = viewsMenuEl.style.maxWidth = '';
     }
     viewsMenuBtnEl?.setAttribute('aria-expanded', 'false');
-    if (restoreFocus) viewsMenuBtnEl?.focus?.();
+    if (restoreFocus) safeFocus(viewsMenuBtnEl);
   }
 
   function syncAppearanceDraftFromPayload() {
@@ -936,9 +936,13 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     headerMore = null;
     headerHost.replaceChildren();
     const pkg = payload.package, theme = payload.theme, logoUri = safeLogoDataUri(theme?.logo_data_uri), brandName = str(theme?.brand_name, null);
+    const isDemoPublic = payload.demo_public === true;
+    headerHost.classList.toggle('is-demo-public', isDemoPublic);
     const brandRow = div('fo-masthead'), brandLeft = div('fo-masthead__left brand-row');
-    renderCustomOrForkOpsBrand(document, brandLeft, { logoUri, brandName, wordmarkUri: readWordmarkUri(document), logoAlt: brandName || pkg.title });
-    brandLeft.append(sp('/', 'fo-masthead__sep', { 'aria-hidden': 'true' }));
+    if (!isDemoPublic || logoUri || brandName) {
+      renderCustomOrForkOpsBrand(document, brandLeft, { logoUri, brandName, wordmarkUri: readWordmarkUri(document), logoAlt: brandName || pkg.title });
+      brandLeft.append(sp('/', 'fo-masthead__sep', { 'aria-hidden': 'true' }));
+    }
     if (!pkg.preview && typeof actions.listPackages === 'function' && typeof actions.selectPackage === 'function') {
       brandLeft.append(mountPackageSwitcher(document, {
         currentSlug: pkg.name, listPackages: actions.listPackages, onSelect: actions.selectPackage,
@@ -948,7 +952,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       }).element);
     } else brandLeft.append(el('h1', pkg.title, 'fo-masthead__title'));
     brandLeft.append(sp(pkg.preview ? 'Preview' : pkg.version, pkg.preview ? 'version-pill is-preview' : 'version-pill'));
-    if (payload.is_demo) brandLeft.append(sp('Demo', 'badge', { title: 'Sample demo data from HubSpot' }));
+    if (payload.is_demo && !isDemoPublic) brandLeft.append(sp('Demo', 'badge', { title: 'Sample demo data from HubSpot' }));
     if (payload.freshness?.stale === true) brandLeft.append(sp('Stale', 'badge is-stale freshness-note', { title: 'Source data is stale' }));
     brandRow.append(brandLeft);
 
@@ -1449,7 +1453,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     manageBtnEl?.setAttribute('aria-expanded', 'false');
     const target = manageReturnFocus?.isConnected ? manageReturnFocus : manageBtnEl;
     manageReturnFocus = null;
-    target?.focus?.({ preventScroll: true });
+    safeFocus(target, { preventScroll: true });
   }
 
   async function callManageTool(name, args) {
@@ -1773,7 +1777,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
         on(copyBtn, 'click', () => copyToClipboardOrFallback(
           view, inv.url,
           () => { if (manageOpen && manageInvite === inv) { inv.copied = true; inv.fallback = false; announce.textContent = 'Invite link copied.'; renderManageBody(); } },
-          () => { if (manageOpen && manageInvite === inv) { inv.copied = false; inv.fallback = true; renderManageBody(); const box = manageBodyEl?.querySelector('.manage-copy-input'); box?.focus?.({ preventScroll: true }); box?.select?.(); } },
+          () => { if (manageOpen && manageInvite === inv) { inv.copied = false; inv.fallback = true; renderManageBody(); const box = manageBodyEl?.querySelector('.manage-copy-input'); safeFocus(box, { preventScroll: true }); box?.select?.(); } },
         ));
         strip.append(head, copyBtn);
         if (inv.fallback) strip.append(pEl('Copy link below:', 'muted'), mkInp('manage-copy-input', { type: 'text', readOnly: true, value: inv.url }, { 'aria-label': 'Invite link' }));
@@ -1823,7 +1827,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     const targetTab = ['people', 'appearance', 'layout', 'versions'].includes(initialTab) ? initialTab : 'people';
     if (manageOpen) {
       if (manageTab !== targetTab) { manageTab = targetTab; manageError = manageNotice = ''; renderManageBody(); }
-      return void manageTitleEl?.focus?.({ preventScroll: true });
+      return void safeFocus(manageTitleEl, { preventScroll: true });
     }
     manageReturnFocus = document.activeElement;
     manageTab = targetTab; manageLoading = true; manageBusy = false;
@@ -1876,7 +1880,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     manageOpen = true; root.append(backdrop);
     manageBtnEl?.setAttribute('aria-expanded', 'true');
     renderManageBody();
-    heading.focus?.({ preventScroll: true });
+    safeFocus(heading, { preventScroll: true });
     void runManageAccess('list');
   }
 
@@ -1931,14 +1935,31 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     if (cs) containerEl.querySelector('.fo-story__top')?.after(pEl(cs, 'fo-support fo-story__custom-sub'));
   }
 
-  function mountNativeKpiStripBlock(containerEl, block, viewData) {
+  function mountNativeKpiStripBlock(containerEl, block, viewData, viewDef = null) {
     const baseDash = viewData.base_dashboard || payload.base_dashboard;
     let kpis = Array.isArray(baseDash?.executive_kpis) ? baseDash.executive_kpis : [];
     if (Array.isArray(block?.kpis)) { const byId = new Map(kpis.map(k => [k.id, k])); kpis = block.kpis.map(id => byId.get(id)).filter(Boolean); }
     else if (block?.hidden_kpis?.length) { const hide = new Set(block.hidden_kpis); kpis = kpis.filter(k => !hide.has(k.id)); }
     if (!kpis.length) return void containerEl.append(el('div', 'Key metrics unavailable.', 'fv-empty'));
+    const mountedMetrics = new Set();
+    for (const b of Array.isArray(viewDef?.blocks) ? viewDef.blocks : []) {
+      if (!b || b.hidden === true || b.kind !== 'native_card') continue;
+      const raw = str(b.card) || (b.metric || '');
+      const m = raw.startsWith('revenue_pulse:') ? raw.slice(14) : raw;
+      if (m) mountedMetrics.add(m);
+    }
     mountNativeDash(containerEl, { executive_kpis: kpis }, {
-      onFocusMetric: (metric) => { stageHost.querySelector(`[data-metric="${metric}"]`)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }); },
+      canFocusMetric: viewDef ? (metric) => mountedMetrics.has(metric) : undefined,
+      onFocusMetric: (metric) => {
+        const target = stageHost.querySelector(`[data-metric="${metric}"]`);
+        if (!target) return;
+        target.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+        target.classList.remove('is-kpi-focus');
+        void target.offsetWidth;
+        target.classList.add('is-kpi-focus');
+        target.setAttribute('data-kpi-focused', 'true');
+        announce.textContent = 'Showing ' + (target.querySelector('h2')?.textContent || metric) + '.';
+      },
     });
     const ct = trimStr(block?.title, 128), cs = trimStr(block?.subtitle, 500);
     if (ct || cs) {
@@ -2040,7 +2061,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     activeIframe = null; activeFrameId = null; iframeMounted = iframeReady = false;
     activeBlocksCtrl = null; activeBlocksSetCf = null;
     const viewData = activeViewData();
-    if (tabsHost.hidden && payload.package.role === 'owner' && !payload.package.preview && hasMsg()) {
+    if (tabsHost.hidden && payload.package.role === 'owner' && !payload.package.preview && !canEditPackage(payload) && hasMsg()) {
       const bar = div('view-toolbar-row'), editBtn = button('Edit with Claude', 'edit-with-claude-btn');
       on(editBtn, 'click', () => { void sendChatPrompt(`Edit view '${viewDef.id}' in ForkOps package '${payload.package.name}' using patch_package.`, editBtn); });
       bar.append(editBtn); stageHost.append(bar);
@@ -2110,7 +2131,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       },
       renderNativeCard: (c, b) => mountNativeCardBlock(c, b, viewData),
       renderNativeStory: (c, b) => mountNativeStoryBlock(c, b, viewData),
-      renderNativeKpiStrip: (c, b) => mountNativeKpiStripBlock(c, b, viewData),
+      renderNativeKpiStrip: (c, b) => mountNativeKpiStripBlock(c, b, viewData, viewDef),
       renderCustomSandbox: (bEl, b, bCtx) => mountCustomSandboxBlock(bEl, b, viewData, bCtx),
       updateCustomSandbox: (bEl, b, bCtx) => updateCustomSandboxBlock(bEl, b, viewData, bCtx),
     });
@@ -2120,7 +2141,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     stageHost.classList.remove('is-native');
     iframeMounted = iframeReady = false;
     activeFrameId = viewDef.id || 'editorial';
-    if (tabsHost.hidden && payload.package.role === 'owner' && !payload.package.preview && hasMsg()) {
+    if (tabsHost.hidden && payload.package.role === 'owner' && !payload.package.preview && !canEditPackage(payload) && hasMsg()) {
       const bar = div('view-toolbar-row'), editBtn = button('Edit with Claude', 'edit-with-claude-btn');
       on(editBtn, 'click', () => { void sendChatPrompt(`Edit view '${viewDef.id}' in ForkOps package '${payload.package.name}' using patch_package.`, editBtn); });
       bar.append(editBtn); stageHost.append(bar);
@@ -2496,6 +2517,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       onSwitchView: (vid) => { const t = allTabs().find(x => x.id === vid); if (t) void selectTab(t); },
       onAskClaude: hasMsg() ? (prompt, triggerBtn) => sendChatPrompt(prompt, triggerBtn) : undefined,
       onAnnounce: (msg) => { announce.textContent = msg; },
+      showTopbarDone: false,
     });
   }
 

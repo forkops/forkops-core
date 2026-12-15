@@ -155,7 +155,7 @@ def extract_active_config_sql_hooks(
             )
         )
 
-    # 3. Scope deal filter SQL hook (revenue_pulse@v1 + ml_forecast@v1 + territory_design@v1)
+    # 3. Scope deal filter SQL hook (revenue_pulse@v1, ml_forecast@v1, human_forecast@v1, forecast_call@v1)
     scope_sec = config.get("scope")
     if isinstance(scope_sec, Mapping) and isinstance(scope_sec.get("deal_filter_query"), str):
         df_ref = scope_sec["deal_filter_query"].strip()
@@ -169,7 +169,7 @@ def extract_active_config_sql_hooks(
                 )
             )
     elif isinstance(config.get("deal_filter_query"), str) and config["deal_filter_query"].strip():
-        if not ext_base or ext_base in {"revenue_pulse", "ml_forecast", "human_forecast", "play_calling", "mbr_qbr", "forecast_call", "territory_design"}:
+        if not ext_base or ext_base in {"revenue_pulse", "ml_forecast", "human_forecast", "forecast_call"}:
             out.append(
                 ConfigSqlHookBinding(
                     hook_kind=HOOK_KIND_DEAL_FILTER,
@@ -179,12 +179,12 @@ def extract_active_config_sql_hooks(
                 )
             )
 
-    # 4. Custom SQL play hooks (play_calling@v1 and forecast_call@v1)
+    # 4. Custom SQL inspection signal hooks (forecast_call@v1)
     raw_custom_plays = config.get("custom_play_queries")
     if (
         isinstance(raw_custom_plays, Sequence)
         and not isinstance(raw_custom_plays, (str, bytes))
-        and (not ext_base or ext_base in {"play_calling", "forecast_call"})
+        and (not ext_base or ext_base in {"forecast_call"})
     ):
         for idx, raw_ref in enumerate(raw_custom_plays):
             if isinstance(raw_ref, str) and raw_ref.strip():
@@ -425,7 +425,7 @@ def parse_sql_custom_play_rows(
     *,
     query_ref: str,
 ) -> list[dict[str, Any]]:
-    """Parse and validate governed SQL rows for Layer-3 custom play hooks (`play_calling@v1`).
+    """Parse and validate governed SQL rows for Layer-3 custom inspection signal hooks (`forecast_call@v1`).
 
     Required columns:
       - `play_key` (or `play_id`)

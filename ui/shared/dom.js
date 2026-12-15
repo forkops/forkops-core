@@ -15,6 +15,12 @@ export function btn(doc, text, className, attrs) {
 
 export const on = (node, ev, fn) => node.addEventListener(ev, fn);
 
+export function safeFocus(node, opts) {
+  const ua = node?.ownerDocument?.defaultView?.navigator?.userActivation;
+  if (ua && !ua.isActive) return;
+  node?.focus?.(opts);
+}
+
 /**
  * Horizontally align an absolutely positioned popover/menu to its trigger while
  * keeping it strictly inside [pad, viewportWidth - pad] on both sides.
