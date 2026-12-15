@@ -5152,6 +5152,8 @@ def _presentation_inner(result, *, template=None, contract=None, theme=None):
         if compact_qs:
             cal_payload["questions"] = compact_qs
         payload["calibration"] = cal_payload
+    if isinstance(result.get("goals_entry_points"), dict):
+        payload["goals_entry_points"] = dict(result["goals_entry_points"])
     if resolved_theme is not None:
         payload["theme"] = resolved_theme
     return payload

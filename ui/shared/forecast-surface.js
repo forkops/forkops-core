@@ -147,6 +147,7 @@ export function buildForecastModel(payload) {
   const scns = arr(payload?.scenarios).filter(x => x && isStr(x.id)), actS = str(payload?.active_scenario);
   const sg = k => sum[k] ?? diag[k], s = (k, fb = '') => str(sg(k), fb), pk = (a, c = a) => numOpt(br?.[a] ?? hf?.[a] ?? mlS?.[c]);
   const pr = s('fiscal_period') || s('period') || str(payload?.period);
+  const pid = s('pipeline_id') || str(payload?.params?.pipeline_id) || str(payload?.pipeline_id) || null;
   const wkD = numOpt(sum.cycle_week_index), wkM = /(?:Week|Wk)\s*(\d+)/i.exec(str(sum.cycle_label || diag.cycle_key));
   const wk = wkD > 0 ? round(wkD) : (wkM ? +wkM[1] : null);
   const ck = s('cycle_key'), cl = str(sum.cycle_label || ck), sl = s('program_slug', 'default'), tz = s('timezone', 'America/Chicago');
@@ -241,7 +242,7 @@ export function buildForecastModel(payload) {
   const rawDr = isO ? obj(diag.roster_drift) : null, su = isO ? obj(diag.program_setup) : null, rd = obj(diag.range_distribution);
 
   return {
-    engine, sym, sl, pr, wk, ck, cl, tz, da, due, mL, mS, qd, lk, pi, tier, ak, an, ns, byPri, bk, ds, won, mv, scns, actS,
+    engine, sym, sl, pr, pid, wk, ck, cl, tz, da, due, mL, mS, qd, lk, pi, tier, ak, an, ns, byPri, bk, ds, won, mv, scns, actS,
     mn: str(diag.movement_window?.window_label || br?.movement_window_label).replace(/->/g, '→'),
     led: arr(outs.call_decisions_ledger), tap: arr(outs.trailing_accuracy_panel), hvm: arr(outs.human_vs_model),
     fc: {
@@ -283,7 +284,7 @@ export function buildForecastModel(payload) {
 }
 
 export function renderForecastSurface(document, host, initialPayload, actions = {}) {
-  const view = document.defaultView, { callServerTool: callT, refreshPackage: refP, selectPackage: selPkg, openLibrary: openLib, sendMessage: sendM, openManage: openM, openEdit: openE, openLink: openL, updateModelContext: updC } = actions;
+  const view = document.defaultView, { callServerTool: callT, refreshPackage: refP, selectPackage: selPkg, openLibrary: openLib, sendMessage: sendM, openManage: openM, openEdit: openE, openGoals: openG, openLink: openL, updateModelContext: updC } = actions;
   let m = buildForecastModel(initialPayload);
   const homeScr = () => (m.engine === 'ml_forecast' ? K_MD : K_HM);
   const viewScr = v => (v && VIEW_SCR[lo(v)]) || homeScr();
@@ -459,7 +460,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     if (isHome()) {
       const ttl = selPkg ? btn('flows', 'flag-btn', al('Switch ForkOps view'), flagTitle(), ic('down')) : flagTitle();
       return D('mast between', D('flex flag', stamp(), ttl, m.mL && S(`${K_MT} long`, m.mL), m.mS && S(`${K_MT} short`, m.mS)),
-        FL(m.due && btn('schedule', 'time-link', al('View schedule'), D('flex deadline', ic('clock'), m.due)), ib('options', 'More options', 'more')));
+        FL(m.due && btn('schedule', 'time-link', al('View schedule'), D('flex deadline', ic('clock'), m.due)), openG && btn('goals', 'time-link goals-toolbar-button', al('Open goals'), 'Goals'), ib('options', 'More options', 'more')));
     }
     return D('mast between', act(K_BK, stack.length ? stack[stack.length - 1][7] : pageLbl(homeScr()), K_BK, K_BK),
       FL(m.mL && S(K_MT, m.mL), ib(K_HM, 'Close', 'close')));
@@ -1292,6 +1293,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
           nm && ['notes', LBL_FN, 'note', m.ins.length ? `${m.ins.length}` : ''],
           nm && !ro && ['thread', 'Link Claude thread', 'link', m.th ? 'Linked' : 'Set once'],
           ow && nm && ['setup_team', 'Team & schedule', 'tree', m.hm === 'auto_derived' ? 'Setup' : `${new Set(m.ns.map(n => n.lv)).size} layers`],
+          openG && ['goals', 'Goals & quotas', 'sliders', m.ml.q ? $(m.ml.q) : 'Set'],
           (ow || m.lk) && nm && [m.lk ? 'recap' : K_LK, m.lk ? 'Locked recap' : lkLbl(), K_LK],
           O.keys(saved).length && ['saved', 'Saved changes', K_DN],
         ]),
@@ -1638,6 +1640,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       case 'odds_rep': push(key); df.odds.rep = g; df.odds.q = ''; exp.oddsall = 0; scr = 'odds'; return paint(f);
       case 'manage': return void openM?.();
       case 'customize': return void openE?.();
+      case 'goals': return void openG?.({ period: m.pr || undefined, pipelineId: m.pid, metric: 'closed_won', packageName: m.engine, returnFocusEl: qs('[data-go="goals"]') || undefined });
       case 'dprev': case 'dnext': dIdx = max(0, min(edOf(edN()).length - 1, dIdx + (a === 'dnext' ? 1 : -1))); return paint();
       case 'match_sum': { const n = edN(); if (n?.cr) { [dr.n0, dr.n1, dr.n2] = n.cr.slice(0, 3).map(toK); dirty = true; err = ''; paint(); } return; }
       case 'roll_root': rScp = null; return paint(f);
@@ -1768,7 +1771,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
   const onBlur = e => { const h0 = hitOf(e); if (h0 && root.contains(h0)) setTip(h0, false); };
   const onOutMl = e => { if (mlMenu && !mlMenu.b.parentElement?.contains(e.target)) dismissMlMenu(); };
   const onKey = e => {
-    if (dead) return;
+    if (dead || root.closest?.('.fo-gd-split.is-open')) return;
     const k = e.key, tg = e.target;
     if (mlMenu) {
       if (k === 'Escape') { e.preventDefault(); return dismissMlMenu(true); }

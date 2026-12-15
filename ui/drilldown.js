@@ -476,7 +476,7 @@ export function mountPipelineBridge({
 // ---------------------------------------------------------------------------
 export function mountStoryDrill({
   document: doc, view, triggerBtn, panelHost, drillData, periodLabel,
-  openLink, openFullView, announce, initialDrill,
+  openLink, openFullView, addRepBtn, announce, initialDrill,
 }) {
   const el = (t, tx, c, a) => makeEl(doc, t, tx === '' ? undefined : tx, c, a);
   const btn = (tx, c, a) => makeBtn(doc, tx, c, a);
@@ -532,6 +532,7 @@ export function mountStoryDrill({
       const totalRow = el('div', '', 'fo-panel__total');
       totalRow.append(el('span', plural(drillData.rep_count, 'rep') + ' · ' + plural(drillData.deal_count, 'deal')), el('span', drillData.total_exact, 'n'));
       panel.append(totalRow);
+      if (addRepBtn) panel.append(addRepBtn());
       if (drillData.excluded_missing_amount > 0) panel.append(el('div', drillData.excluded_missing_amount + ' excluded: missing amount', 'fo-panel__excluded'));
       if (reps.length > MAX_INLINE_ROWS && typeof openFullView === 'function') {
         panel.append(moreRow(doc, reps.length, openFullView, () => ({

@@ -4,7 +4,7 @@ import { renderDashboardCore as renderDashboard } from './dashboard-core.js';
 import { createEditController } from './editor/edit-controller.js';
 import { mountStandaloneEditor } from './editor/edit-inspector.js';
 import { unpackPackageV2Payload } from './package-v2-payload.js';
-import { renderPackageV2 } from './package-v2-shell.js';
+import { mountGoalsHost, renderPackageV2 } from './package-v2-shell.js';
 import { extractPackagesFromToolResult, renderPackageLibrary } from './package-switcher.js';
 import { unpackPayload } from './payload.js';
 import { baseSectionFlips, createLayoutContextMenu, tweakPrompt } from './shared/context-menu.js';
@@ -14,8 +14,8 @@ const app = new App({ name: 'ForkOps Package View', version: '2.0.0' }, { availa
 const status = document.getElementById('status');
 const root = document.getElementById('package-root');
 let delivery = 0;
-let nativeCtxCleanup = null;
-let nativeEditCleanup = null;
+const nativeCleanups = [];
+const clearNative = () => { while (nativeCleanups.length) nativeCleanups.pop()?.(); };
 let lastToolInput = null;
 
 const INTEGRATIONS_URL = 'https://forkops.ai/workspace/integrations';
@@ -35,6 +35,12 @@ const setStatus = (msg, role = 'status', cls = '', clearRoot = true) => {
 };
 
 const hasTools = typeof app.callServerTool === 'function';
+const notifyHeightChange = () => {
+  if (typeof app.sendSizeChanged !== 'function') return;
+  const w = Math.ceil(document.defaultView?.innerWidth || document.documentElement?.clientWidth || 0);
+  const h = Math.ceil(Math.max(document.body?.getBoundingClientRect?.().height || 0, root?.scrollHeight || 0));
+  if (h > 0) Promise.resolve(app.sendSizeChanged({ width: w, height: h })).catch(() => {});
+};
 
 function reportAppError(code, runId) {
   if (!hasTools) return;
@@ -286,6 +292,7 @@ const MUTATING_TOOLS = new Set([
   'manage_forecast', 'patch_package', 'update_package_layout', 'customize_package',
   'rename_package', 'set_package_version', 'apply_package_edit',
   'manage_package_access', 'fork_package', 'save_package',
+  'set_goals', 'save_goals_slice',
 ]);
 
 function callServerToolTracked(params) {
@@ -349,8 +356,7 @@ async function renderEvent(event, { keepExistingOnError = false, updatedNotice =
     );
   }
   const current = ++delivery;
-  nativeCtxCleanup?.(); nativeCtxCleanup = null;
-  nativeEditCleanup?.(); nativeEditCleanup = null;
+  clearNative();
   if (!keepExistingOnError) { root.replaceChildren(); root.hidden = true; }
   if (event?.isError) {
     const errText = extractToolError(event, "ForkOps couldn't run this package. Please check the package and try again.");
@@ -381,25 +387,25 @@ async function renderEvent(event, { keepExistingOnError = false, updatedNotice =
           ? info.package
           : (typeof info?.package?.name === 'string' && info.package.name ? info.package.name : '')
       );
-      const runRefresh = hasTools && !isPublicDemo ? async () => {
-        const startDelivery = delivery, freshArgs = { package: activePkg, refresh: true };
-        if (compareArg) freshArgs.selection = { compare: compareArg };
-        const res = await app.callServerTool({ name: 'run_package', arguments: freshArgs });
+      const runPulse = async (extra, renderOpts, errMsg, tracked) => {
+        const startDelivery = delivery, args = { package: activePkg, ...extra };
+        if (compareArg) args.selection = { ...(args.selection || {}), compare: compareArg };
+        const req = { name: 'run_package', arguments: args };
+        const res = await (tracked ? callServerToolTracked(req) : app.callServerTool(req));
         if (startDelivery !== delivery) return;
-        if (!res || res.isError) throw new Error('Could not refresh Revenue Pulse.');
-        await renderEvent(res, { keepExistingOnError: true });
-      } : undefined;
+        if (!res || res.isError) throw new Error(tracked ? errMsg : extractToolError(res, errMsg));
+        await renderEvent(res, { keepExistingOnError: true, ...renderOpts });
+      };
+      const runRefresh = hasTools && !isPublicDemo ? () => runPulse({ refresh: true }, {}, 'Could not refresh Revenue Pulse.') : undefined;
       const checkSyncStatus = hasTools ? async (runId) => {
         const res = await app.callServerTool({ name: 'get_sync_status', arguments: runId ? { run_id: runId } : {} });
         return extractToolJson(res, 'Could not check sync status.');
       } : undefined;
-      const reloadData = hasTools ? async () => {
-        const startDelivery = delivery, reloadArgs = { package: activePkg };
-        if (compareArg) reloadArgs.selection = { compare: compareArg };
-        const next = await app.callServerTool({ name: 'run_package', arguments: reloadArgs });
-        if (startDelivery !== delivery) return;
-        if (!next || next.isError) throw new Error('Could not reload Revenue Pulse.');
-        await renderEvent(next, { keepExistingOnError: true, updatedNotice: 'Updated just now.' });
+      const reloadData = hasTools ? () => {
+        const extra = {};
+        if (lastToolInput?.params && typeof lastToolInput.params === 'object') extra.params = lastToolInput.params;
+        if (lastToolInput?.selection && typeof lastToolInput.selection === 'object') extra.selection = { ...lastToolInput.selection };
+        return runPulse(extra, { updatedNotice: 'Updated just now.' }, 'Could not reload Revenue Pulse.', true);
       } : undefined;
       const runCustomize = hasTools && isOwner ? async (payload) => {
         const toolArgs = { ...payload };
@@ -427,42 +433,48 @@ async function renderEvent(event, { keepExistingOnError = false, updatedNotice =
         return extractToolJson(res, 'Could not load custom date range.');
       } : undefined;
       const saveCalibration = hasTools && isOwner ? async (patch) => {
-        const startDelivery = delivery;
         const saveRes = await app.callServerTool({ name: 'save_workspace_profile', arguments: { ...patch, confirm: true } });
         extractToolJson(saveRes, 'Could not save calibration.');
-        const rerunArgs = { package: activePkg };
-        if (compareArg) rerunArgs.selection = { compare: compareArg };
-        const next = await app.callServerTool({ name: 'run_package', arguments: rerunArgs });
-        if (startDelivery !== delivery) return;
-        if (!next || next.isError) throw new Error(extractToolError(next, 'Could not reload Revenue Pulse.'));
-        await renderEvent(next, { keepExistingOnError: true });
+        await runPulse({}, {}, 'Could not reload Revenue Pulse.');
       } : undefined;
-      let standaloneEd = null;
-      let standaloneEditBtn = null;
-      let dashTarget = root;
+      let standaloneEd = null, standaloneEditBtn = null, dashTarget = root, nativeGoals = null;
       const canStandaloneEdit = isOwner && hasTools && typeof mountStandaloneEditor === 'function' && typeof createEditController === 'function';
-      if (canStandaloneEdit) {
+      if (hasTools && typeof mountGoalsHost === 'function') {
         root.replaceChildren();
+        nativeGoals = mountGoalsHost(document, root, [], {
+          callServerTool: callServerToolTracked, sendMessage: sendRuntimeMessage, onHeightChange: notifyHeightChange,
+          currencyCode: embedded.dashboard_data?.semantic_profile?.currency_code,
+          packageName: activePkg, packageLabel: result.saved_package?.display_name || 'Revenue Pulse',
+          getDefaults: () => {
+            const ep = embedded.dashboard_data?.goals_entry_points || {};
+            return { period: ep.period, pipelineId: ep.pipeline_id, metric: ep.metric || 'closed_won', packageName: activePkg };
+          },
+          onAfterSave: reloadData,
+        });
+        dashTarget = nativeGoals.side;
+        nativeCleanups.push(() => { nativeGoals?.destroy(); nativeGoals = null; });
+      }
+      if (canStandaloneEdit) {
+        const editHost = dashTarget;
         dashTarget = document.createElement('div');
         dashTarget.className = 'edit-canvas-col';
-        standaloneEd = mountStandaloneEditor(document, root, {
+        standaloneEd = mountStandaloneEditor(document, editHost, {
           createController: createEditController,
           displayMode: displayModeAction,
           canvasHost: dashTarget,
           getPackageName: () => activePkg,
           getSelection: () => (compareArg ? { compare: compareArg } : {}),
-          callServerTool: (params) => app.callServerTool(params),
+          callServerTool: callServerToolTracked,
           updateModelContext: updateRuntimeContext,
           sendMessage: sendRuntimeMessage,
           onEditStateChange: (st) => standaloneEditBtn?.sync(st.active, st.loading),
           onPayload: (nextPayload, meta) => {
             if (current !== delivery) return;
             delivery++;
-            nativeCtxCleanup?.(); nativeCtxCleanup = null;
-            nativeEditCleanup?.(); nativeEditCleanup = null;
+            clearNative();
             renderPackageV2(document, root, nextPayload, {
-              callServerTool: (params) => app.callServerTool(params), openLink, sendMessage: sendRuntimeMessage,
-              updateModelContext: updateRuntimeContext, listPackages,
+              callServerTool: callServerToolTracked, openLink, sendMessage: sendRuntimeMessage,
+              updateModelContext: updateRuntimeContext, listPackages, onHeightChange: notifyHeightChange,
               selectPackage: hasTools ? selectPackage : undefined, openLibrary: hasTools ? openLibrary : undefined,
               displayMode: displayModeAction,
               initialEditState: meta?.editorHandoff || null,
@@ -471,12 +483,12 @@ async function renderEvent(event, { keepExistingOnError = false, updatedNotice =
             setStatus(`${nextPayload.package.title} · ${nextPayload.package.citation}`, 'status', 'sr-only', false);
           },
         });
-        nativeEditCleanup = () => standaloneEd?.destroy();
+        nativeCleanups.push(() => standaloneEd?.destroy());
       }
       renderDashboard(document, dashTarget, embedded.dashboard_data, {
         openLink, refresh: runRefresh, refreshOutcome, refreshNotice, updatedNotice,
         checkSyncStatus, reloadData, customize: runCustomize, share: runShare,
-        saveCalibration,
+        saveCalibration, openGoals: nativeGoals ? (opts) => nativeGoals.open(opts) : undefined,
         chrome: { openCustomizeDrawer, openShareDrawer },
         isOfficialPackage: () => activePkg === 'revenue_pulse',
         sendMessage: sendRuntimeMessage, loadMovementRange, currentSlug: activePkg, listPackages,
@@ -511,7 +523,7 @@ async function renderEvent(event, { keepExistingOnError = false, updatedNotice =
           } finally { busy = false; }
         };
         const ctx = createLayoutContextMenu(document, root, {
-          isDisabled: () => busy || Boolean(standaloneEd?.controller?.getState?.().active),
+          isDisabled: () => busy || Boolean(standaloneEd?.controller?.getState?.().active || nativeGoals?.isOpen?.()),
           canHideTarget: (t) => hasTools && (t.kind === 'base_story' || t.kind === 'base_kpi' || (t.kind === 'base_section' && root.querySelectorAll('.pulse-card:not([hidden])').length > 1)),
           getQuickFlips: (t) => hasTools ? baseSectionFlips(t, ch => runNativeLayout(ch, t)) : null,
           onHide: (t) => runNativeLayout(t.kind === 'base_story' ? { kind: 'base_story', hidden: true } : { kind: t.kind, id: t.id, hidden: true }, t),
@@ -523,7 +535,7 @@ async function renderEvent(event, { keepExistingOnError = false, updatedNotice =
             }).catch(() => {});
           } : undefined,
         });
-        nativeCtxCleanup = () => ctx.destroy();
+        nativeCleanups.push(() => ctx.destroy());
       }
       if (updateRuntimeContext && embedded.dashboard_data?.calibration?.show_banner === true && embedded.dashboard_data.calibration.summary) {
         updateRuntimeContext(`ForkOps workspace calibration note: ${embedded.dashboard_data.calibration.summary}`).catch(() => {});
@@ -607,7 +619,7 @@ async function renderEvent(event, { keepExistingOnError = false, updatedNotice =
     const payloadWithOutcome = refreshOutcome ? { ...payload, refresh_outcome: refreshOutcome } : payload;
     renderPackageV2(document, root, payloadWithOutcome, {
       callServerTool: callServerToolTracked, openLink, sendMessage: sendRuntimeMessage,
-      updateModelContext: updateRuntimeContext, listPackages, refreshNotice,
+      updateModelContext: updateRuntimeContext, listPackages, refreshNotice, onHeightChange: notifyHeightChange,
       selectPackage: hasTools ? selectPackage : undefined, openLibrary: hasTools ? openLibrary : undefined,
       displayMode: displayModeAction,
       pinnedVersion: Boolean(typeof lastToolInput?.version === 'string' && PKG_VER_RE.test(lastToolInput.version)),
@@ -626,8 +638,7 @@ app.ontoolresult = (event) => renderEvent(event);
 
 app.ontoolcancelled = () => {
   delivery++;
-  nativeCtxCleanup?.(); nativeCtxCleanup = null;
-  nativeEditCleanup?.(); nativeEditCleanup = null;
+  clearNative();
   setStatus('Package view was cancelled. Run it again when you are ready.');
 };
 

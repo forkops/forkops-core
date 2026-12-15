@@ -70,7 +70,10 @@ export function errDetail(err, fallback) {
 export function extractToolError(res, fallback) {
   const text = (Array.isArray(res?.content) ? res.content : [])
     .map(c => (typeof c?.text === 'string' ? c.text : '')).filter(Boolean).join(' ').trim();
-  if (!text) return fallback;
+  if (!text) {
+    const sc = res?.structuredContent, m = typeof sc?.message === 'string' ? sc.message : sc?.error;
+    return typeof m === 'string' && m.trim() ? m.trim().slice(0, 220) : fallback;
+  }
   try {
     const parsed = JSON.parse(text);
     const msg = typeof parsed?.message === 'string' ? parsed.message : parsed?.error;
