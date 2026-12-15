@@ -4,6 +4,26 @@ All notable changes to **ForkOps Core** (`forkops-core`) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.3] - 2026-12-15
+
+### Changed
+
+- **Focused 4-Package v1 Launch Suite (`packages/`, `src/forkops_core/`, `ui/`)**
+  - Focused the official Apache-2.0 launch suite strictly on the 4 core RevOps & Forecasting packages (`revenue_pulse@v1`, `ml_forecast@v1`, `human_forecast@v1`, and `forecast_call@v1`), removing `play_calling`, `mbr_qbr`, and `territory_design` from the repo, PyPI wheel, registry, MCP server/discovery, CLI, and UI suite switcher (noting them as non-interactive *Coming soon* roadmap items).
+  - Decoupled `forecast_call@v1` completely into self-contained private helpers (`packages/forecast_call/engine/_history.py`, `_signals.py`, and inline QTD win-rate calculation), preserving exact single-snapshot reconciliation (`$1.46M` at risk, `9` signals, `11` deals on docket, `14` decisions on FairHarbor Demo).
+- **UI Bundle Headroom Reclaimed (`~27 KB` under `465 KB` ceiling)**
+  - Tree-shook Web-Studio-only `BASE_DATASET_SCHEMAS` out of `forkops-app.js` (`ui/studio/adjacent-looks.js`), delegated `package-v2-inner.js` formatting to the loaded `forkops-viz.js` runtime with import-scoped shims (`ui/build-package-v2.mjs`, saving `3.7 KB` in `INNER_BOOTSTRAP`), and removed retired UI screens — dropping `ui/dist/forkops-app.js` to `437,910 B` (`27,090 B` headroom).
+
+### Fixed
+
+- **Forecast Suite Visual Craft Polish (`ml_forecast`, `human_forecast`, `forecast_call`, `ui/shared/forecast-surface.js`)**
+  - Eliminated the `-16px` `size-changed` height under-report across all screens (`.sr-only, #status.sr-only` zeroed geometry + `#package-root`-only `scrollHeight` floor preserving shrink) and guarded programmatic `.focus()` on `navigator.userActivation` (`0` Chrome permissions-policy console violations).
+  - Fixed monotonic Home gauge & anchored ML quota tick placement, strict Org Viewer RBAC gating (`diagnostics.can_write` + write-workflow role gates), responsive `860px` desktop / `780px` split-pane column collapse, tabular 1dp column alignment, `ml_forecast` honest `cannot_compute` & upgraded `model_diagnostics` (`Tier`, `Brier`, 3-model comparison, stage calibration, backtest), `human_forecast` inline `Commit / Most Likely / Best Case` strip + `open_pipeline`/`open_deals` + dynamic breadcrumbs, and `forecast_call` Weekly Call Command Center + `call_decisions_ledger` / `trailing_accuracy_panel` + Agenda Priority queue + `Open in HubSpot ↗` (`openLink` forwarding).
+- **Revenue Pulse Top-Spacing, Visual Craft & Full Dark-Mode Parity (`revenue_pulse`, `ui/`, `src/forkops_core/mcp/revenue_presentation/`)**
+  - Removed the orphaned `[Edit with Claude]` row on single-tab live owner views, deduplicated stacked `Done` buttons in Edit Mode, balanced top chrome spacing (`main` padding + `.sandbox-stage` margin + `demo_public` header streamlining), aligned Story Block grid & `even pace` / `$1.37M pace` clearance, unified native block vertical rhythm, and fixed `.fo-unfurl__inner` horizontal clipping & `Pipeline coverage` KPI focus feedback.
+  - Added full dark-mode parity across `revenue_pulse` and outer shell drawers (`tokens.css`, `components.css`, `forkops-app.css`, `theme.js` default-theme cascade preservation).
+  - Fixed `$1.25M` Bookings pace Y-axis SVG left overflow via dynamic left margin (`revenue_overview_display.py`), omitted all-null comparison columns (`FY26 Q4`) with honest `"FY26 Q4: no history"` disclosure, rendered unelapsed pacing days as `—` and low-sample `where_we_win` raw table cells as `n<5` / `n<2`, trimmed leading `$0` quarters in `quarterly mix` chart rendering with `"History starts ..."` disclosure, and fixed `kpi_strip` `tone: 'info'` badge fabrication.
+
 ## [1.0.2] - 2026-12-14
 
 ### Security
