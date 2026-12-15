@@ -76,12 +76,13 @@ html[data-theme="dark"] :is(.fo-gd, .fo-gd-toast-host),
   .fo-gd-split.is-open:not(.is-viewer):has(.fo-gd-side) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(540px, 52%);
-    align-items: start;
+    align-items: stretch;
   }
   .fo-gd-split.is-open:not(.is-viewer) .fo-gd-side {
     display: block;
     width: 100%;
     min-width: 0;
+    padding-right: 20px;
   }
   .fo-gd-split.is-open:not(.is-viewer) .fo-gd-side[inert] {
     opacity: 0.55;
@@ -90,17 +91,11 @@ html[data-theme="dark"] :is(.fo-gd, .fo-gd-toast-host),
   }
   .fo-gd-split.is-open:not(.is-viewer) .fo-gd-side + .fo-gd {
     border-left: 1px solid var(--line);
-    min-height: 100%;
-    display: flex;
-    flex-direction: column;
   }
   .fo-gd-split.is-open:not(.is-viewer) .fo-gd-side + .fo-gd .sheet {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-  }
-  .fo-gd-split.is-open:not(.is-viewer) .fo-gd-side + .fo-gd .sheet .body {
-    flex: 1;
+    position: sticky;
+    top: 0;
+    margin: 0 auto;
   }
 }
 

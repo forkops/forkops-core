@@ -5123,6 +5123,7 @@ test('PR A2: Day-1 official Revenue Pulse restores Customize & Share for Owners,
   assert.equal(memberRoot.querySelector('.share-button'), null);
   const memberGoalsBtn = memberRoot.querySelector('.goals-toolbar-button');
   assert.ok(memberGoalsBtn, 'Member/Viewer must see native Goals button (opens restricted personal quota sheet)');
+  assert.equal(memberGoalsBtn.textContent.trim(), 'Goals', 'Member/Viewer toolbar label must be Goals, never Add goals');
   assert.equal(/docs\.google\.com|spreadsheets/i.test(memberRoot.outerHTML), false);
 });
 
@@ -7567,6 +7568,82 @@ test('Core PR 4: Standalone Revenue Pulse wires ResizeObserver height sync, MUTA
   await new Promise(r => setTimeout(r, 15));
   assert.equal(demo.calls.filter(c => c.name === 'save_goals_slice').length, 0);
   assert.equal(demo.sentMsgs.length, 0);
+});
+
+test('Core PR 4 regressions: 1200px split CSS geometry, default Revenue Pulse missing Q+1 fallback mount, and Viewer/Demo role hygiene', async () => {
+  // 1) CSS regression: 1200px split adds side breathing room & sticky sheet without stretching .body over 1,000px
+  const gdCss = readFileSync(new URL('./design-system/goals-drawer.css', import.meta.url), 'utf8');
+  assert.match(gdCss, /\.fo-gd-side\s*\{[^}]*padding-right:\s*20px;/s);
+  assert.match(gdCss, /\.fo-gd-side\s*\+\s*\.fo-gd\s+\.sheet\s*\{[^}]*position:\s*sticky;/s);
+  assert.doesNotMatch(gdCss, /\.fo-gd-side\s*\+\s*\.fo-gd\s+\.sheet\s+\.body\s*\{\s*flex:\s*1/s);
+
+  // 2) Default Revenue Pulse (slots = pacing/pipeline_movement/where_we_win, NO coverage slot) still mounts missing Q+1 callout
+  const defaultDash = sampleBaseDashboard();
+  defaultDash.goals_entry_points = {
+    period: 'FY27-Q4', pipeline_id: 'default', metric: 'closed_won',
+    goal_basis: 'explicit_team', is_sample: false,
+    team_only_no_rep_quotas: true, missing_q1_goal: true,
+    target_period: 'FY28-Q1', missing_q1_callout: 'No FY28-Q1 goal configured',
+  };
+  defaultDash.hero = {
+    eyebrow: 'FY27 Q4 · Bookings', label_role: 'Bookings pace', label_subject: 'Sales Pipeline',
+    sample: { label: 'Placeholder goals', text: 'Sample target.' },
+    primary_stat: { value: '$2.10M', label: 'won' },
+    ledger: [{ label: 'Target', value: '$5.00M' }],
+    action: 'goals', note: 'Add goals.',
+    drill: { reps: [{ name: 'Maya Lin', won_disp: '$1.2M', quota_disp: '—', pace_disp: '—', status: 'neutral' }] },
+  };
+  defaultDash.executive_kpis = [{ id: 'qtd', label: 'QTD Won', value: '$2.10M', context: 'FY27 Q4', metric: 'pacing' }];
+
+  const openCalls = [];
+  const { document: dDef, root: rDef } = mountPr4Shell(samplePayload({
+    extends: 'revenue_pulse@v1', base_dashboard: defaultDash, views: [],
+  }), {
+    callServerTool: async (req) => {
+      openCalls.push(req);
+      return { isError: false, structuredContent: sampleGoalsDrawerPayload() };
+    },
+  });
+  const defQ1 = rDef.querySelector('.fo-q1-goal-callout');
+  assert.ok(defQ1, 'Default Revenue Pulse without coverage slot must render missing Q+1 callout');
+  assert.equal(rDef.querySelectorAll('.fo-q1-goal-callout').length, 1);
+  let focusedKey = '';
+  const origCreate = dDef.createElement.bind(dDef);
+  dDef.createElement = (...a) => {
+    const n = origCreate(...a);
+    if (a[0] === 'input') n.focus = () => { focusedKey = n.dataset.key || ''; };
+    return n;
+  };
+  try {
+    defQ1.querySelector('.fo-q1-goal-btn').click();
+    await new Promise(r => setTimeout(r, 15));
+  } finally {
+    dDef.createElement = origCreate;
+  }
+  assert.match(focusedKey, /^FY28-Q1\u001f/, 'Default Q+1 callout must focus Next Quarter input');
+
+  // 3) Role hygiene: Viewer (role='viewer') and /demo (demo_public=true) see 'Goals' (never 'Add goals') and ZERO write CTAs
+  for (const [label, pkgRole, demoPub] of [['Viewer', 'viewer', false], ['Demo', 'owner', true]]) {
+    const restricted = samplePayload({
+      extends: 'revenue_pulse@v1',
+      demo_public: demoPub,
+      package: { name: 'acme_pulse', title: 'Acme Pulse', version: 'v1', citation: 'acme_pulse@v1', role: pkgRole, preview: false, manage_enabled: false, active_view: 'overview' },
+      base_dashboard: { ...defaultDash, is_owner: pkgRole === 'owner', demo_public: demoPub },
+      views: [],
+    });
+    const { root: rRest } = mountPr4Shell(restricted, {
+      callServerTool: async () => ({ isError: false, structuredContent: sampleGoalsDrawerPayload({ can_edit: false, demo_public: demoPub }) }),
+    });
+    const btn = rRest.querySelector('.goals-toolbar-button');
+    assert.ok(btn, `${label} must keep Goals toolbar button`);
+    assert.equal(btn.textContent.trim(), 'Goals', `${label} toolbar button must say Goals, not Add goals`);
+    assert.equal(rRest.querySelector('.fo-goals-cta'), null, `${label} must not see Add goals CTA`);
+    assert.equal(rRest.querySelector('.fo-q1-goal-callout'), null, `${label} must not see Set Q+1 target CTA`);
+    const smp = rRest.querySelector('.fo-sample-flag');
+    assert.ok(smp && smp.tagName === 'SPAN', `${label} sample badge must stay non-interactive SPAN`);
+    rRest.querySelector('.fo-hero')?.click();
+    assert.equal(rRest.querySelector('.fo-add-rep-quotas'), null, `${label} must not see + Add rep quotas CTA`);
+  }
 });
 
 

@@ -1028,3 +1028,75 @@ test('Theme toggle, load error retry, and static zero-innerHTML / strict CSP sec
   }
   assert.equal(changeKey('FY27 Q4', 'nb', 'closed_won').split('\u001f').length, 6);
 });
+
+test('PR 4 regressions: clean reopen loading state, HubSpot live revert/pill accuracy, and sample placeholder auto-sum', async () => {
+  // 1) Reopen after close shows .loading while fetchDrawer is pending (no stale data / empty base flash)
+  const { doc, mount } = makeDom();
+  let resolveFetch = null;
+  let fetchCount = 0;
+  const drawer = createGoalsDrawer(doc, mount, {
+    fetchDrawer: () => {
+      fetchCount++;
+      if (fetchCount === 1) return Promise.resolve(makeOwnerPayload({ can_edit: false, demo_public: true }));
+      return new Promise((r) => { resolveFetch = r; });
+    },
+  });
+  await drawer.open();
+  assert.equal(drawer.getState().isDemo, true);
+  drawer.close();
+  assert.equal(drawer.isOpen(), false);
+
+  const pendingOpen = drawer.open();
+  assert.ok(mount.querySelector('.loading'), 'Reopen must render .loading while fetchDrawer is in flight');
+  assert.equal(mount.querySelector('.num.big'), null, 'Reopen must not flash stale inputs with empty base');
+  assert.equal(drawer.getState().isDemo, false, 'Stale demo flag must be cleared on close');
+  resolveFetch(makeOwnerPayload());
+  await pendingOpen;
+  assert.equal(mount.querySelector('.num.big').value, '$5,000,000');
+  drawer.destroy();
+
+  // 2) HubSpot edge cases: live edit of raw HubSpot row + × reverts to HubSpot; reverting override then retyping old override hides HubSpot pill
+  const d2 = makeDom();
+  const dr2 = createGoalsDrawer(d2.doc, d2.mount);
+  await dr2.open({
+    initialPayload: makeOwnerPayload({
+      owners: [
+        { owner_id: '2', email: 'jordan@acme.com', display_name: 'Jordan Patel', prior_q_actual: 1120000, quota: 1150000, source: 'hubspot', has_hubspot_default: true, hubspot_amount: 1150000, is_active_default: true },
+        { owner_id: '5', email: 'override@acme.com', display_name: 'Sam Override', prior_q_actual: 900000, quota: 1300000, source: 'manual', has_hubspot_default: true, hubspot_amount: 1150000, is_active_default: true },
+      ],
+    }),
+    expanded: 'reps',
+  });
+  // Edit raw HubSpot row (Jordan) to $1.4M without saving, then click × -> MUST revert to HubSpot ($1.15M, revert_to_hubspot), not tombstone
+  const jInp = d2.mount.querySelector('[aria-label="Jordan Patel quota"]');
+  setInput(jInp, '1.4M');
+  d2.mount.querySelector('[aria-label="Clear Jordan Patel"]').click();
+  const jStage = dr2.getState().staged.find((c) => c.dimension_value === 'jordan@acme.com');
+  assert.equal(jStage.clear_mode, 'revert_to_hubspot');
+  assert.equal(d2.mount.querySelector('[aria-label="Jordan Patel quota"]').value, '$1,150,000');
+
+  // Revert saved manual override (Sam: $1.3M -> HubSpot $1.15M), then type old override ($1.3M) back -> HubSpot pill must hide
+  d2.mount.querySelector('[aria-label="Clear Sam Override"]').click();
+  const sRow = [...d2.mount.querySelectorAll('.rep.row')].find((r) => r.textContent.includes('Sam Override'));
+  const sPill = sRow.querySelector('.import');
+  assert.ok(sPill && !sPill.hidden, 'HubSpot pill visible after reverting override to HubSpot');
+  setInput(d2.mount.querySelector('[aria-label="Sam Override quota"]'), '1.3M');
+  assert.equal(sPill.hidden, true, 'Typing old manual override back must hide HubSpot pill');
+  dr2.destroy();
+
+  // 3) Sample team placeholder switches from $5,000,000 to Auto-sum once a rep quota sets eff != null
+  const d3 = makeDom();
+  const dr3 = createGoalsDrawer(d3.doc, d3.mount);
+  await dr3.open({
+    initialPayload: makeOwnerPayload({
+      hero: { explicit_target: null, effective_target: null, is_sample: true, sample_target: 5000000, actual: { value: 2100000, verb: 'won' } },
+      owners: [{ owner_id: '1', email: 'maya@acme.com', display_name: 'Maya Chen', prior_q_actual: 900000, quota: null, source: 'none', has_hubspot_default: false, is_active_default: true }],
+    }),
+    expanded: 'reps',
+  });
+  assert.equal(d3.mount.querySelector('.num.big').placeholder, '$5,000,000');
+  setInput(d3.mount.querySelector('[aria-label="Maya Chen quota"]'), '1.2M');
+  assert.equal(d3.mount.querySelector('.source').textContent, 'Sum of quotas');
+  assert.equal(d3.mount.querySelector('.num.big').placeholder, 'Auto-sum');
+  dr3.destroy();
+});

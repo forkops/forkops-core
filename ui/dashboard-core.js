@@ -211,11 +211,18 @@ export function renderDashboardCore(document, root, data, actions = {}) {
   }
 
   const isStoryBlock = Boolean(data.hero && Array.isArray(data.hero.ledger));
+  const canEditGoals = data.is_owner !== false && !data.demo_public;
   const gBtn = typeof actions.openGoals === 'function' ? (lbl, cls, f = 'team') => {
     const b = button(lbl, cls, { 'aria-haspopup': 'dialog' }), ep = data.goals_entry_points;
     on(b, CLK, () => actions.openGoals({ period: ep?.period, pipelineId: ep?.pipeline_id, metric: ep?.metric || 'closed_won', focus: f, ...(f === 'reps' ? { expanded: 'reps' } : {}), returnFocusEl: b }));
     return b;
   } : null;
+  const gEdit = canEditGoals ? gBtn : null;
+  const mkQ1 = () => {
+    const ep = data.goals_entry_points, tp = ep.target_period || 'next quarter', q1 = div('fo-q1-goal-callout', { role: 'status' });
+    q1.append(sp(ep.missing_q1_callout || `No ${tp} goal configured`), gEdit(`Set ${tp} target →`, 'fo-q1-goal-btn', 'next'));
+    return q1;
+  };
   function applyThemeVisuals(themeState, titleOverride) {
     if (themeStateObj.hasThemeApplied || themeState !== themeStateObj.activeTheme) {
       const isDef = isDefaultForkopsColors(themeState.colors);
@@ -243,8 +250,8 @@ export function renderDashboardCore(document, root, data, actions = {}) {
       if (h?.stale) headerBrandRow.append(sp('Stale', 'badge is-stale freshness-note', { title: h.updated ? 'Source data is stale · ' + h.updated : 'Source data is stale' }));
       if (h?.run_label) headerBrandRow.append(sp(h.run_label, 'badge is-run'));
       if (h?.sample_goals && !isStoryBlock) {
-        const sb = gBtn ? gBtn(h.sample_goals.label, 'badge is-sample') : sp(h.sample_goals.label, 'badge is-sample', { tabindex: '0' });
-        attachTooltip(sb, () => h.sample_goals.tooltip, { tapToggle: !gBtn });
+        const sb = gEdit ? gEdit(h.sample_goals.label, 'badge is-sample') : sp(h.sample_goals.label, 'badge is-sample', { tabindex: '0' });
+        attachTooltip(sb, () => h.sample_goals.tooltip, { tapToggle: !gEdit });
         headerBrandRow.append(sb);
       }
     }
@@ -388,7 +395,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
 
   if (!actions.embedded && !actions.singleCard && gBtn) {
     const ep = data.goals_entry_points;
-    controls.append(gBtn(ep?.is_sample || ep?.goal_basis === 'sample' || ep?.goal_basis === 'missing' || data.header?.sample_goals || data.hero?.sample || data.hero?.action === 'goals' ? 'Add goals' : 'Goals', 'ghost-action goals-toolbar-button'));
+    controls.append(gBtn(canEditGoals && (ep?.is_sample || ep?.goal_basis === 'sample' || ep?.goal_basis === 'missing' || data.header?.sample_goals || data.hero?.sample || data.hero?.action === 'goals') ? 'Add goals' : 'Goals', 'ghost-action goals-toolbar-button'));
   }
 
   if (!actions.embedded && typeof actions.refresh === 'function') {
@@ -614,8 +621,8 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     top.append(buildRoleLabel(hero.label_role || hero.context || hero.eyebrow || '', hero.label_subject || ''));
     for (const [f, c] of [[hero.assumptions, 'fo-assumptions-flag'], [hero.sample, 'fo-sample-flag']]) {
       if (!f) continue;
-      const isSmp = c === 'fo-sample-flag' && gBtn;
-      const n = isSmp ? gBtn(f.label.toLowerCase(), c + ' is-sample') : sp(f.label.toLowerCase(), c, { tabindex: '0' });
+      const isSmp = c === 'fo-sample-flag' && gEdit;
+      const n = isSmp ? gEdit(f.label.toLowerCase(), c + ' is-sample') : sp(f.label.toLowerCase(), c, { tabindex: '0' });
       attachTooltip(n, () => f.text, { tapToggle: !isSmp });
       top.append(n);
     }
@@ -707,8 +714,8 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     }
     storyGrid.append(leftCol, ledger); heroCard.append(storyGrid);
 
-    const addRepBtn = gBtn && (data.goals_entry_points?.team_only_no_rep_quotas || (hero.drill?.reps?.length && hero.drill.reps.every(r => r.quota_disp === '—')))
-      ? () => gBtn('+ Add rep quotas', 'fo-add-rep-quotas', 'reps') : undefined;
+    const addRepBtn = gEdit && (data.goals_entry_points?.team_only_no_rep_quotas || (hero.drill?.reps?.length && hero.drill.reps.every(r => r.quota_disp === '—')))
+      ? () => gEdit('+ Add rep quotas', 'fo-add-rep-quotas', 'reps') : undefined;
     if (hero.drill && drillTrigger) {
       const drillHost = div('fo-story__drill'); drillHost.hidden = true; heroCard.append(drillHost);
       storyDrillCtrl = mountStoryDrill({
@@ -831,7 +838,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     } else if (hero.action === 'goals') {
       const cc = div('fo-cc-field');
       cc.append(sp('can’t compute', 'fo-cc'), pEl(hero.note || 'Add goals to track attainment, pace to plan, and coverage.'));
-      if (gBtn) cc.append(gBtn('Add goals →', 'fo-goals-cta'));
+      if (gEdit) cc.append(gEdit('Add goals →', 'fo-goals-cta'));
       heroCard.append(cc);
     }
     if (hero.provenance) heroCard.append(el('div', hero.provenance, 'fo-prov'));
@@ -1027,8 +1034,15 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     : { before: [], after: [] };
   if (overviewBefore.length) root.append(...overviewBefore);
 
+  const hasCovSlot = actions.hasCoverageCard || (data.template?.slots || []).some(s => s?.metric === 'coverage' && data.cards?.[s.metric]);
+  let q1Callout = null;
+  if (gEdit && data.goals_entry_points?.missing_q1_goal && !hasCovSlot) {
+    const anchor = actions.singleCard ? heroCard : (execStrip || heroCard);
+    if (anchor) { q1Callout = mkQ1(); anchor.after(q1Callout); }
+  }
+
   const hideOverview = (hidden) => {
-    for (const node of [execStrip, attentionStrip, recStrip, heroCard, ...overviewBefore, ...overviewAfter]) if (node) node.hidden = hidden;
+    for (const node of [execStrip, q1Callout, attentionStrip, recStrip, heroCard, ...overviewBefore, ...overviewAfter]) if (node) node.hidden = hidden;
   };
   const states = [];
   function focusView(metric) {
@@ -1236,7 +1250,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
       const box = el('div', '', 'goals-empty-card fo-cc-field');
       box.append(el('span', 'can’t compute', 'fo-cc'), el('h3', card.empty_heading && card.empty_heading !== card.headline ? card.empty_heading : 'Set goals with set_goals or goals.yaml to unlock quota coverage', 'empty-heading'));
       if (card.empty) box.append(el('p', card.empty, 'empty-state'));
-      if (gBtn) box.append(gBtn('Add goals →', 'fo-goals-cta'));
+      if (gEdit) box.append(gEdit('Add goals →', 'fo-goals-cta'));
       section.append(box);
     } else if (!hasBridge && card.chart_state === 'syncing' && !card.charts.length) {
       const box = el('div', '', 'fo-syncing-field', { role: 'status', 'aria-live': 'polite' });
@@ -1544,11 +1558,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     }
     thead.append(tr); table.append(caption, thead, tbody); wrapper.append(table); disclosure.append(tableSearch, wrapper, noRows);
     if (slot.display !== 'chart') section.append(disclosure);
-    if (slot.metric === 'coverage' && gBtn && data.goals_entry_points?.missing_q1_goal) {
-      const ep = data.goals_entry_points, tp = ep.target_period || 'next quarter', q1 = div('fo-q1-goal-callout', { role: 'status' });
-      q1.append(sp(ep.missing_q1_callout || `No ${tp} goal configured`), gBtn(`Set ${tp} target →`, 'fo-q1-goal-btn', 'next'));
-      section.append(q1);
-    }
+    if (slot.metric === 'coverage' && gEdit && data.goals_entry_points?.missing_q1_goal) section.append(mkQ1());
     if (sectionProv) section.append(sectionProv);
 
     const choose = (choice) => {

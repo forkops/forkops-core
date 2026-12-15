@@ -51,7 +51,7 @@ const MIN_INLINE_IFRAME_HEIGHT = 50;
 const MAX_IFRAME_HEIGHT = 12000;
 const VERSION_RE = /^v[1-9]\d*$/;
 const cleanups = new WeakMap();
-const [AL, AH, AE, CLK] = 'aria-label|aria-hidden|aria-expanded|click'.split('|');
+const [AL, AH, AE, CLK, T_STR, T_FN, RP_SLUG] = 'aria-label|aria-hidden|aria-expanded|click|string|function|revenue_pulse'.split('|');
 
 export { THEME_PRESETS, safeHubSpotUrl, safeInviteUrl, safeLogoDataUri };
 
@@ -75,7 +75,7 @@ export function mountGoalsHost(document, root, sideNodes, cfg) {
     saveSlice: (b) => call('save_goals_slice', b),
   });
   const win = document.defaultView;
-  if (typeof win?.ResizeObserver === 'function' && cfg.onHeightChange) {
+  if (typeof win?.ResizeObserver === T_FN && cfg.onHeightChange) {
     ro = new win.ResizeObserver(() => drawer.isOpen() && cfg.onHeightChange());
     ro.observe(mount);
   }
@@ -102,22 +102,22 @@ export function innerCsp(bootstrapHash = INNER_BOOTSTRAP_HASH, vizHash = VIZ_BUN
 
 // Neutralize any "</" inside CSS so user styles can never close <style> or inject HTML tags.
 export function escapeStyleCss(css) {
-  if (typeof css !== 'string' || !css) return '';
+  if (typeof css !== T_STR || !css) return '';
   return css.replace(/<\//g, '\\3c /');
 }
 
 // Build strict sandbox srcdoc. User HTML and JS are NEVER interpolated into raw srcdoc;
 // they are delivered over postMessage only after the SHA-256-pinned bootstrap freezes window.forkops.
 export function buildSandboxSrcdoc(view = {}, options = {}) {
-  const fontCss = typeof options.fontCss === 'string' ? escapeStyleCss(options.fontCss) : '';
-  const dsCss = typeof options.dsCss === 'string' ? escapeStyleCss(options.dsCss) : '';
-  const vizCss = typeof options.vizCss === 'string' ? escapeStyleCss(options.vizCss) : '';
-  const innerCss = typeof options.innerCss === 'string' ? escapeStyleCss(options.innerCss) : '';
+  const fontCss = typeof options.fontCss === T_STR ? escapeStyleCss(options.fontCss) : '';
+  const dsCss = typeof options.dsCss === T_STR ? escapeStyleCss(options.dsCss) : '';
+  const vizCss = typeof options.vizCss === T_STR ? escapeStyleCss(options.vizCss) : '';
+  const innerCss = typeof options.innerCss === T_STR ? escapeStyleCss(options.innerCss) : '';
   const themeCss = themeCssRule(options.theme);
   const userCss = escapeStyleCss(view?.css || '');
   const bootstrapHash = options.bootstrapHash || INNER_BOOTSTRAP_HASH;
-  const bootstrap = typeof options.bootstrap === 'string' ? options.bootstrap : INNER_BOOTSTRAP;
-  const vizSource = typeof options.vizSource === 'string' ? options.vizSource : '';
+  const bootstrap = typeof options.bootstrap === T_STR ? options.bootstrap : INNER_BOOTSTRAP;
+  const vizSource = typeof options.vizSource === T_STR ? options.vizSource : '';
   const vizHash = options.vizHash !== undefined ? options.vizHash : (vizSource ? VIZ_BUNDLE_HASH : '');
   if (/<\/script/i.test(vizSource) || /<\/script/i.test(bootstrap)) {
     throw new Error('Sandbox runtime script must not contain closing script tags');
@@ -139,25 +139,25 @@ function canManagePackage(pkg) {
 }
 
 function formatManageTimestamp(raw) {
-  if (typeof raw !== 'string' || !raw.trim()) return '';
+  if (typeof raw !== T_STR || !raw.trim()) return '';
   const d = new Date(raw);
   return Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
 }
 
 function formatUpdatedLabel(freshness) {
-  if (typeof freshness?.updated_label === 'string' && freshness.updated_label.trim()) return freshness.updated_label.trim();
+  if (typeof freshness?.updated_label === T_STR && freshness.updated_label.trim()) return freshness.updated_label.trim();
   const raw = freshness?.hubspot_last_poll_at;
-  if (typeof raw !== 'string' || !raw.trim()) return null;
+  if (typeof raw !== T_STR || !raw.trim()) return null;
   const d = new Date(raw);
   if (Number.isNaN(d.getTime())) return null;
-  const tz = typeof freshness?.timezone === 'string' && freshness.timezone.trim() ? freshness.timezone.trim() : 'America/Chicago';
+  const tz = typeof freshness?.timezone === T_STR && freshness.timezone.trim() ? freshness.timezone.trim() : 'America/Chicago';
   const fmt = z => 'Updated ' + new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: z }).format(d);
   try { return fmt(tz); } catch { return fmt('UTC'); }
 }
 
 function formatCellValue(value) {
   if (value === null || value === undefined) return '—';
-  if (typeof value === 'string') return value;
+  if (typeof value === T_STR) return value;
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
   try { return JSON.stringify(value); } catch { return String(value); }
 }
@@ -207,8 +207,8 @@ function innerDataEnvelope(payload, block = null, extraGeoPacks = null, viewCtx 
   const th = payload.theme, allDs = payload.datasets || payload.queries || {}, allQ = payload.queries || payload.datasets || {};
   let sDs = allDs, sQ = allQ;
   if (block && typeof block === 'object') {
-    const dK = [...(typeof block.dataset === 'string' && block.dataset ? [block.dataset] : []), ...(Array.isArray(block.datasets) ? block.datasets.filter(k => typeof k === 'string' && k) : [])];
-    const qK = Array.isArray(block.query_refs) ? block.query_refs.filter(k => typeof k === 'string' && k) : [];
+    const dK = [...(typeof block.dataset === T_STR && block.dataset ? [block.dataset] : []), ...(Array.isArray(block.datasets) ? block.datasets.filter(k => typeof k === T_STR && k) : [])];
+    const qK = Array.isArray(block.query_refs) ? block.query_refs.filter(k => typeof k === T_STR && k) : [];
     sDs = scopeMapForBlock(allDs, allQ, dK, qK);
     sQ = scopeMapForBlock(allQ, allDs, qK, dK);
   }
@@ -309,11 +309,11 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
   const pEl = (t, cls, attrs) => el('p', t, cls, attrs);
   const button = (text, className, attrs) => makeBtn(document, text, className, attrs);
   const mkInp = (cls, props, attrs) => Object.assign(el('input', '', cls, attrs), props);
-  const str = (v, fb = '') => (typeof v === 'string' && v ? v : fb);
-  const trimStr = (v, max = 220) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
-  const hasTool = () => typeof actions.callServerTool === 'function';
-  const hasMsg = () => typeof actions.sendMessage === 'function';
-  const hasLink = () => typeof actions.openLink === 'function';
+  const str = (v, fb = '') => (typeof v === T_STR && v ? v : fb);
+  const trimStr = (v, max = 220) => (typeof v === T_STR ? v.trim().slice(0, max) : '');
+  const hasTool = () => typeof actions.callServerTool === T_FN;
+  const hasMsg = () => typeof actions.sendMessage === T_FN;
+  const hasLink = () => typeof actions.openLink === T_FN;
 
   const announce = pEl('', 'sr-only', { role: 'status', 'aria-live': 'polite' });
   const mkSec = (cls, attrs) => { const n = el('section', '', cls, attrs); n.hidden = true; return n; };
@@ -347,10 +347,10 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
   const goalsHost = hasTool() && payload.package.preview !== true ? mountGoalsHost(document, root, shellNodes, {
     callServerTool: actions.callServerTool, sendMessage: hasMsg() ? actions.sendMessage : undefined,
     onHeightChange: actions.onHeightChange, currencyCode: payload.semantic_profile?.currency_code,
-    packageName: payload.package?.name || 'revenue_pulse', packageLabel: payload.package?.title,
+    packageName: payload.package?.name || RP_SLUG, packageLabel: payload.package?.title,
     getDefaults: () => {
       const ep = payload.base_dashboard?.goals_entry_points || {}, pm = payload.params || {};
-      return { period: ep.period ?? pm.period ?? payload.period, pipelineId: ep.pipeline_id ?? pm.pipeline_id ?? payload.pipeline_id, metric: ep.metric || 'closed_won', packageName: payload.package?.name || 'revenue_pulse' };
+      return { period: ep.period ?? pm.period ?? payload.period, pipelineId: ep.pipeline_id ?? pm.pipeline_id ?? payload.pipeline_id, metric: ep.metric || 'closed_won', packageName: payload.package?.name || RP_SLUG };
     },
     onAfterSave: async () => {
       if (isForecastSurfaceActive(payload)) {
@@ -462,7 +462,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     const ctx = rec.context || {};
     const viewsList = Array.isArray(ctx.views) && ctx.views.length
       ? ctx.views
-      : (Array.isArray(payload.views) ? payload.views.map(v => ({ id: v.id, title: v.title || v.id, hidden: Boolean(v.hidden), is_base: v.id === 'revenue_pulse' && payload.extends === 'revenue_pulse@v1' })) : []);
+      : (Array.isArray(payload.views) ? payload.views.map(v => ({ id: v.id, title: v.title || v.id, hidden: Boolean(v.hidden), is_base: v.id === RP_SLUG && payload.extends === 'revenue_pulse@v1' })) : []);
     const controls = inferTweakControls({ scope: rec.scope, block: ctx.block || null, recentEdit: rec });
     renderRelevantTweaks(document, recentEditBar, {
       viewId: rec.view_id || activeViewId || '',
@@ -593,7 +593,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     const slice = extractViewSlice(p);
     if (Array.isArray(p.loaded_views)) {
       for (const vid of p.loaded_views) {
-        if (typeof vid === 'string' && vid) viewCache.set(viewCacheKey(vid, p), slice);
+        if (typeof vid === T_STR && vid) viewCache.set(viewCacheKey(vid, p), slice);
       }
     } else {
       const loadedId = p.view_id || initialActiveView(p);
@@ -601,7 +601,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     }
     if (hasImplicitBaseTab(p)) {
       for (const ft of baseFlatTabs(p)) viewCache.set(viewCacheKey(ft.id, p), slice);
-      if (!p.flat_base_tabs) viewCache.set(viewCacheKey('revenue_pulse', p), slice);
+      if (!p.flat_base_tabs) viewCache.set(viewCacheKey(RP_SLUG, p), slice);
     }
   }
 
@@ -642,7 +642,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
   }
 
   function syncModelContext(errMsg = '') {
-    if (typeof actions.updateModelContext !== 'function') return;
+    if (typeof actions.updateModelContext !== T_FN) return;
     const pkg = payload.package, parts = [`ForkOps active package: ${pkg.title} (${pkg.citation})`, `role=${pkg.role}`, `active_view=${activeViewId || 'none'}`];
     if (payload.active_scenario) parts.push(`scenario=${payload.active_scenario}`);
     if (payload.draft?.is_draft) parts.push(`draft_of=${payload.draft.base_version || pkg.version}`);
@@ -697,7 +697,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
   }
 
   async function runBusyTool(getBusy, setBusy, argsFn, onDone, onFailRender, fallbackErr, applyOpts) {
-    if (getBusy() || typeof actions.callServerTool !== 'function') return;
+    if (getBusy() || typeof actions.callServerTool !== T_FN) return;
     const token = ++refreshToken;
     setBusy(true); onFailRender();
     try {
@@ -738,12 +738,12 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     );
     const acts = el('div', '', 'draft-banner-actions');
     const mk = (lbl, cls, fn, attrs) => { const b = button(lbl, cls, attrs); b.disabled = draftBusy; on(b, CLK, fn); acts.append(b); };
-    if (typeof actions.callServerTool === 'function') {
+    if (typeof actions.callServerTool === T_FN) {
       mk(draftBusy ? 'Publishing…' : 'Publish', 'draft-publish-btn', () => { void runDraftAction('publish_package'); });
       mk('Diff', 'draft-diff-btn', () => { diffOpen = !diffOpen; renderDraftBanner(); }, { [AE]: String(diffOpen) });
       mk('Discard', 'draft-discard-btn', () => { void runDraftAction('discard_draft'); });
     }
-    if (typeof actions.sendMessage === 'function') {
+    if (typeof actions.sendMessage === T_FN) {
       const refineBtn = button('Refine with Claude', 'draft-refine-btn');
       refineBtn.disabled = draftBusy;
       on(refineBtn, CLK, () => {
@@ -770,7 +770,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
   function renderWorkflowsBar() {
     workflowsBar.replaceChildren();
     const wfs = Array.isArray(payload.workflows) ? payload.workflows : [];
-    if (!wfs.length || typeof actions.sendMessage !== 'function') return void (workflowsBar.hidden = true);
+    if (!wfs.length || typeof actions.sendMessage !== T_FN) return void (workflowsBar.hidden = true);
     workflowsBar.hidden = false;
     workflowsBar.append(el('span', 'Workflows', 'workflows-label'));
     const list = el('div', '', 'workflows-list');
@@ -806,7 +806,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     scenariosBar.hidden = false;
     scenariosBar.append(el('span', 'Scenarios', 'scenarios-label'));
     const list = el('div', '', 'scenarios-list'), activeId = payload.active_scenario || scens[0].id;
-    const canSwitch = !payload.package.preview && typeof actions.callServerTool === 'function';
+    const canSwitch = !payload.package.preview && typeof actions.callServerTool === T_FN;
     for (const sc of scens) {
       const isCur = sc.id === activeId;
       const b = button(sc.title, 'scenario-pill', { 'aria-pressed': String(isCur), 'data-scenario-id': sc.id, title: sc.description || sc.title });
@@ -822,7 +822,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
   }
 
   function hasComposablePulseView(p = payload) {
-    return Boolean(Array.isArray(p?.views) && p.views.some(v => v && v.id === 'revenue_pulse' && v.mode === 'blocks'));
+    return Boolean(Array.isArray(p?.views) && p.views.some(v => v && v.id === RP_SLUG && v.mode === 'blocks'));
   }
 
   function hasImplicitBaseTab(p = payload) {
@@ -835,7 +835,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     const out = [];
     for (const s of slots) {
       const id = s?.metric;
-      if (typeof id === 'string' && id && p.base_dashboard?.cards?.[id]) {
+      if (typeof id === T_STR && id && p.base_dashboard?.cards?.[id]) {
         out.push({ id, title: p.base_dashboard.cards[id]?.title || LAYOUT_LABELS[id] || id, native: true, baseMetric: id });
       }
     }
@@ -851,9 +851,9 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       }
       return flat[0].id;
     }
-    if (hasImplicitBaseTab(p) && p.package.active_view === 'revenue_pulse') return 'revenue_pulse';
+    if (hasImplicitBaseTab(p) && p.package.active_view === RP_SLUG) return RP_SLUG;
     if (p.package.active_view && visibleViews.some(v => v.id === p.package.active_view)) return p.package.active_view;
-    if (hasImplicitBaseTab(p)) return 'revenue_pulse';
+    if (hasImplicitBaseTab(p)) return RP_SLUG;
     return visibleViews[0]?.id || p.views[0]?.id || '';
   }
 
@@ -863,7 +863,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     if (flat.length) {
       for (const ft of flat) list.push(ft);
     } else if (hasImplicitBaseTab(p)) {
-      list.push({ id: 'revenue_pulse', title: 'Revenue Pulse', native: true, baseMetric: null });
+      list.push({ id: RP_SLUG, title: 'Revenue Pulse', native: true, baseMetric: null });
     }
     for (const v of p.views) if (v.hidden !== true) list.push({ id: v.id, title: v.title, native: false, baseMetric: null });
     return list;
@@ -873,7 +873,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     if (!hasImplicitBaseTab()) return false;
     const flat = baseFlatTabs();
     if (flat.length) return flat.some(t => t.id === activeViewId);
-    return activeViewId === 'revenue_pulse';
+    return activeViewId === RP_SLUG;
   }
 
   function currentView() {
@@ -899,14 +899,14 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
 
   function syncAppearanceDraftFromPayload() {
     const t = payload.theme || {};
-    const presetKey = typeof t.preset === 'string' && Object.hasOwn(THEME_PRESETS, t.preset) ? t.preset : DEFAULT_THEME_PRESET;
+    const presetKey = typeof t.preset === T_STR && Object.hasOwn(THEME_PRESETS, t.preset) ? t.preset : DEFAULT_THEME_PRESET;
     const colors = resolvedThemeColors(t);
     appearPreset = presetKey;
     appearAccent = colors.accent;
     appearInk = colors.ink;
     appearSurface = colors.surface;
-    appearSubtitle = typeof t.subtitle === 'string' ? t.subtitle : '';
-    appearBrandName = typeof t.brand_name === 'string' ? t.brand_name : '';
+    appearSubtitle = typeof t.subtitle === T_STR ? t.subtitle : '';
+    appearBrandName = typeof t.brand_name === T_STR ? t.brand_name : '';
     appearLogo = safeLogoDataUri(t.logo_data_uri);
     appearLogoDirty = false;
   }
@@ -997,7 +997,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       renderCustomOrForkOpsBrand(document, brandLeft, { logoUri, brandName, wordmarkUri: readWordmarkUri(document), logoAlt: brandName || pkg.title });
       brandLeft.append(sp('/', 'fo-masthead__sep', { [AH]: 'true' }));
     }
-    if (!pkg.preview && typeof actions.listPackages === 'function' && typeof actions.selectPackage === 'function') {
+    if (!pkg.preview && typeof actions.listPackages === T_FN && typeof actions.selectPackage === T_FN) {
       brandLeft.append(mountPackageSwitcher(document, {
         currentSlug: pkg.name, listPackages: actions.listPackages, onSelect: actions.selectPackage,
         onOpenLibrary: actions.openLibrary, buttonLabel: pkg.title,
@@ -1023,7 +1023,8 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
 
     if (openGoals) {
       const bd = payload.base_dashboard, ep = bd?.goals_entry_points || {}, gb = ep.goal_basis || payload.goal_basis;
-      const gBtn = button(ep.is_sample || gb === 'sample' || gb === 'missing' || bd?.header?.sample_goals || bd?.hero?.sample || bd?.hero?.action === 'goals' ? 'Add goals' : 'Goals', 'ghost-action goals-toolbar-button', { 'aria-haspopup': 'dialog', [AE]: String(goalsHost.isOpen()) });
+      const isAdd = isOwnerLive() && !payload.demo_public && (ep.is_sample || gb === 'sample' || gb === 'missing' || bd?.header?.sample_goals || bd?.hero?.sample || bd?.hero?.action === 'goals');
+      const gBtn = button(isAdd ? 'Add goals' : 'Goals', 'ghost-action goals-toolbar-button', { 'aria-haspopup': 'dialog', [AE]: String(goalsHost.isOpen()) });
       on(gBtn, CLK, () => { void openGoals({ focus: 'team', returnFocusEl: gBtn }); });
       headerActions.append(gBtn);
     }
@@ -1254,10 +1255,10 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     const refNames = new Set(Array.isArray(vDef.query_refs) ? vDef.query_refs : []);
     for (const blk of vDef.blocks || []) {
       if (!blk || typeof blk !== 'object') continue;
-      if (typeof blk.dataset === 'string' && blk.dataset && !Object.hasOwn(vDs, blk.dataset)) refNames.add(blk.dataset);
-      if (Array.isArray(blk.datasets)) for (const d of blk.datasets) if (typeof d === 'string' && d && !Object.hasOwn(vDs, d)) refNames.add(d);
-      if (Array.isArray(blk.query_refs)) for (const q of blk.query_refs) if (typeof q === 'string' && q) refNames.add(q);
-      if (blk.kind === 'callout' && typeof blk.template === 'string') {
+      if (typeof blk.dataset === T_STR && blk.dataset && !Object.hasOwn(vDs, blk.dataset)) refNames.add(blk.dataset);
+      if (Array.isArray(blk.datasets)) for (const d of blk.datasets) if (typeof d === T_STR && d && !Object.hasOwn(vDs, d)) refNames.add(d);
+      if (Array.isArray(blk.query_refs)) for (const q of blk.query_refs) if (typeof q === T_STR && q) refNames.add(q);
+      if (blk.kind === 'callout' && typeof blk.template === T_STR) {
         for (const m of blk.template.matchAll(/\{\{\s*((?:base:)?[a-zA-Z_][a-zA-Z0-9_]*)(?:\[\s*\d+\s*\])?\.[a-zA-Z_][a-zA-Z0-9_]*(?:\s*\|\s*[a-zA-Z0-9_]+)?\s*\}\}/g)) {
           if (!Object.hasOwn(vDs, m[1])) refNames.add(m[1]);
         }
@@ -1267,7 +1268,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     const refs = isUnannotatedSandbox
       ? Object.values({ ...(payload.queries || {}), ...(vd.queries || {}), ...(payload.datasets || {}), ...(vd.datasets || {}) })
       : [...refNames].map(r => vd.queries?.[r] || payload.queries?.[r] || vd.datasets?.[r] || payload.datasets?.[r]);
-    return [...Object.values(vDs), ...refs].some(ds => typeof ds?.sql === 'string' && ds.sql.includes(token));
+    return [...Object.values(vDs), ...refs].some(ds => typeof ds?.sql === T_STR && ds.sql.includes(token));
   }
 
   function renderFilters() {
@@ -1342,7 +1343,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     const addSec = (t, items) => { if (items.length) { const s = div('raw-section'); s.append(el('h3', t), ...items); rawDataHost.append(s); } };
     addSec('Starter metrics', mEnt.map(([id, val]) => {
       const b = div('raw-block'); b.append(el('h4', val?.title || id));
-      if (typeof val?.headline === 'string') b.append(pEl(val.headline, 'raw-headline'));
+      if (typeof val?.headline === T_STR) b.append(pEl(val.headline, 'raw-headline'));
       if (val?.rows?.length) b.append(buildPlainTable(Object.keys(val.rows[0]).filter(k => k !== 'deal_ids' && k !== 'lineage'), val.rows));
       else if (val && typeof val === 'object') {
         const sr = Object.entries(val).filter(([k, v]) => k !== 'lineage' && k !== 'lineage_by_rep' && (typeof v !== 'object' || v === null)).map(([field, value]) => ({ field, value }));
@@ -1374,7 +1375,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
   }
 
   function showRuntimeError(message) {
-    lastRuntimeError = typeof message === 'string' ? message : '';
+    lastRuntimeError = typeof message === T_STR ? message : '';
     syncModelContext(lastRuntimeError);
     errorBanner.hidden = false;
     const toggle = button(rawDataVisible ? 'Hide governed data' : 'Show governed data', 'show-governed-toggle', { [AE]: String(rawDataVisible) });
@@ -1518,7 +1519,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
   }
 
   async function callManageTool(name, args) {
-    if (typeof actions.callServerTool !== 'function') throw new Error('Unavailable in this host.');
+    if (typeof actions.callServerTool !== T_FN) throw new Error('Unavailable in this host.');
     return extractToolJson(await actions.callServerTool({ name, arguments: args }));
   }
 
@@ -1876,7 +1877,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       const stamp = formatManageTimestamp(v.created_at);
       if (stamp) head.append(sp(stamp, 'muted'));
       meta.append(head);
-      if (typeof v.note === 'string' && v.note.trim()) meta.append(pEl(v.note.trim()));
+      if (typeof v.note === T_STR && v.note.trim()) meta.append(pEl(v.note.trim()));
       acts.append(isActive ? sp('Active', 'version-pill is-preview manage-active-pill') : mBtn('Set active', 'manage-set-active', { 'data-version': ver }, false, '', () => { if (!manageBusy && ver) void runSetVersion(ver); }));
       row.append(meta, acts); vList.append(row);
     }
@@ -1959,7 +1960,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
   const loadNativeMovementRange = !payload.package.preview && hasTool()
     ? async ({ start_date, end_date, period }) => {
         const toolArgs = { start_date, end_date, package: payload.package.name };
-        if (typeof period === 'string' && period) toolArgs.period = period;
+        if (typeof period === T_STR && period) toolArgs.period = period;
         return callJsonTool('get_pipeline_movement_range', toolArgs, 'Could not load custom date range.');
       }
     : undefined;
@@ -1970,14 +1971,15 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     renderDashboardCore(document, h, {
       schema_version: 1, contract: { schema_version: 1, metrics: {} },
       template: { language: 'forkops-slots@v1', layout: 'pulse-grid', slots: [] },
-      cards: {}, header: undefined, theme: resolvedNativeTheme(), goals_entry_points: payload.base_dashboard?.goals_entry_points, ...extraData,
+      cards: {}, header: undefined, theme: resolvedNativeTheme(), is_owner: payload.package.role === 'owner', demo_public: payload.demo_public === true, goals_entry_points: payload.base_dashboard?.goals_entry_points, ...extraData,
     }, { embedded: true, singleCard: true, openLink: actions.openLink, openGoals, ...extraActions });
   };
 
-  function mountNativeStoryBlock(containerEl, block, viewData) {
+  function mountNativeStoryBlock(containerEl, block, viewData, viewDef = null) {
     const baseDash = viewData.base_dashboard || payload.base_dashboard;
     if (!baseDash?.hero) return void containerEl.append(el('div', 'Story summary unavailable.', 'fv-empty'));
     const ct = trimStr(block?.title, 128), cs = trimStr(block?.subtitle, 500);
+    const hasCov = Array.isArray(viewDef?.blocks) && viewDef.blocks.some(b => b && !b.hidden && b.kind === 'native_card' && (str(b.card) || b.metric || '').replace(/^revenue_pulse:/, '') === 'coverage');
     mountNativeDash(containerEl, {
       hero: {
         ...baseDash.hero,
@@ -1988,8 +1990,8 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       ...(block?.show_recommendations && isOwnerLive() && Array.isArray(baseDash.recommended_views) ? { recommended_views: baseDash.recommended_views } : {}),
       ...(block?.show_calibration !== false && isOwnerLive() && baseDash.calibration ? { calibration: baseDash.calibration } : {}),
       ...(baseDash.semantic_profile ? { semantic_profile: baseDash.semantic_profile } : {}),
-      is_owner: payload.package.role === 'owner',
     }, {
+      hasCoverageCard: hasCov,
       sendMessage: actions.sendMessage,
       ...(isOwnerLive() && hasTool() ? { saveCalibration: async (patch) => { await callJsonTool('save_workspace_profile', { ...patch, confirm: true }, 'Could not save calibration.'); await runHeaderRefresh(false); } } : {}),
     });
@@ -2180,7 +2182,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
         },
       } : {}),
       onLoadGeoPack: async mapKey => {
-        const normKey = typeof mapKey === 'string' ? mapKey.trim() : '';
+        const normKey = typeof mapKey === T_STR ? mapKey.trim() : '';
         const cached = loadedGeoPacks[normKey] || loadedGeoPacks[normKey.toLowerCase()];
         if (cached) return cached;
         if (!hasTool() || payload.package.preview) return null;
@@ -2191,7 +2193,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
         } catch { return null; }
       },
       renderNativeCard: (c, b) => mountNativeCardBlock(c, b, viewData),
-      renderNativeStory: (c, b) => mountNativeStoryBlock(c, b, viewData),
+      renderNativeStory: (c, b) => mountNativeStoryBlock(c, b, viewData, viewDef),
       renderNativeKpiStrip: (c, b) => mountNativeKpiStripBlock(c, b, viewData, viewDef),
       renderCustomSandbox: (bEl, b, bCtx) => mountCustomSandboxBlock(bEl, b, viewData, bCtx),
       updateCustomSandbox: (bEl, b, bCtx) => updateCustomSandboxBlock(bEl, b, viewData, bCtx),
@@ -2278,8 +2280,8 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
         sendMessage: hasMsg() ? (prompt) => sendChatPrompt(prompt) : undefined,
         updateModelContext: actions.updateModelContext,
         refreshPackage: hasTool() && payload.package.preview !== true ? refreshForecastPayload : undefined,
-        selectPackage: typeof actions.selectPackage === 'function' ? actions.selectPackage : undefined,
-        openLibrary: typeof actions.openLibrary === 'function' ? actions.openLibrary : undefined,
+        selectPackage: typeof actions.selectPackage === T_FN ? actions.selectPackage : undefined,
+        openLibrary: typeof actions.openLibrary === T_FN ? actions.openLibrary : undefined,
         openManage: canManagePackage(payload.package) ? () => openManageDrawer('people') : undefined,
         openEdit: canEditPackage(payload) ? () => { void editCtrl?.enter(); } : undefined,
         openGoals,
@@ -2300,6 +2302,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
         ...baseDash, template: scopedTemplate,
         ...(flatTab && flatTab.id !== baseFlatTabs()[0]?.id ? { executive_kpis: undefined, attention_signals: undefined } : {}),
         ...(payload.package.role !== 'owner' ? { calibration: undefined } : {}),
+        is_owner: payload.package.role === 'owner', demo_public: payload.demo_public === true,
         header: undefined, theme: resolvedNativeTheme(),
       }, {
         embedded: true, hasParentTabs,
@@ -2350,23 +2353,23 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
           }, '*');
         }
       }
-      iframe.contentWindow.postMessage(innerDataEnvelope(viewData, blockSpec, loadedGeoPacks, typeof getViewCtx === 'function' ? getViewCtx() : null), '*');
+      iframe.contentWindow.postMessage(innerDataEnvelope(viewData, blockSpec, loadedGeoPacks, typeof getViewCtx === T_FN ? getViewCtx() : null), '*');
     } else if (t === 'forkops:resize' && typeof msg.height === 'number' && Number.isFinite(msg.height)) {
       iframe.style.height = Math.max(blockSpec ? MIN_INLINE_IFRAME_HEIGHT : MIN_IFRAME_HEIGHT, Math.min(MAX_IFRAME_HEIGHT, Math.ceil(msg.height))) + 'px';
     } else if (t === 'forkops:open_deals') openSourceDeals(msg.hubspot_ids, msg.title, viewData);
     else if (t === 'forkops:open_link') { const safe = safeHubSpotUrl(msg.url); if (safe && hasLink()) actions.openLink(safe); }
-    else if (t === 'forkops:set_cross_filter' && typeof onSetCrossFilter === 'function') {
+    else if (t === 'forkops:set_cross_filter' && typeof onSetCrossFilter === T_FN) {
       if (!msg.field) onSetCrossFilter(null);
-      else if (typeof msg.field === 'string') {
+      else if (typeof msg.field === T_STR) {
         const field = msg.field.trim().slice(0, 128);
         if (!field || /^(?:__proto__|constructor|prototype)$/.test(field)) return;
         if (msg.value == null) onSetCrossFilter(null);
-        else if (typeof msg.value === 'string' || (typeof msg.value === 'number' && Number.isFinite(msg.value)) || typeof msg.value === 'boolean') {
-          onSetCrossFilter({ field, value: typeof msg.value === 'string' ? msg.value.slice(0, 200) : msg.value, ...(blockSpec?.id ? { blockId: blockSpec.id } : {}) });
+        else if (typeof msg.value === T_STR || (typeof msg.value === 'number' && Number.isFinite(msg.value)) || typeof msg.value === 'boolean') {
+          onSetCrossFilter({ field, value: typeof msg.value === T_STR ? msg.value.slice(0, 200) : msg.value, ...(blockSpec?.id ? { blockId: blockSpec.id } : {}) });
         }
       }
     } else if (t === 'forkops:load_geo_pack') {
-      const mapKey = typeof (msg.map ?? msg.mapKey) === 'string' ? (msg.map ?? msg.mapKey).trim() : '', reqId = msg.request_id ?? msg.requestId ?? null;
+      const mapKey = typeof (msg.map ?? msg.mapKey) === T_STR ? (msg.map ?? msg.mapKey).trim() : '', reqId = msg.request_id ?? msg.requestId ?? null;
       const reply = pack => iframe.contentWindow?.postMessage({ type: 'forkops:geo_pack_result', request_id: reqId, requestId: reqId, map: mapKey, mapKey, pack: pack || null }, '*');
       if (!/^[a-z0-9_]{1,32}$/i.test(mapKey)) return reply(null);
       const cached = loadedGeoPacks[mapKey] || loadedGeoPacks[mapKey.toLowerCase()];
@@ -2375,14 +2378,14 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       void callUnpackedTool('run_package_view', versionedArgs({ view_id: activeViewId, params: payload.params || {}, geo_pack: mapKey }), 'geo')
         .then(nv => { Object.assign(loadedGeoPacks, nv.geo_packs || {}); reply(loadedGeoPacks[mapKey] || loadedGeoPacks[mapKey.toLowerCase()] || null); })
         .catch(() => reply(null));
-    } else if (t === 'forkops:runtime_error') onErr(typeof msg.message === 'string' ? msg.message : '');
+    } else if (t === 'forkops:runtime_error') onErr(typeof msg.message === T_STR ? msg.message : '');
   }
 
   // Strictly validate event.source === activeIframe.contentWindow (or active inline custom_sandbox)
   // and enforce the strict message allowlist + frameId binding.
   const onMessage = event => {
     const msg = event.data;
-    if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return;
+    if (!msg || typeof msg !== 'object' || typeof msg.type !== T_STR) return;
     if (activeIframe?.contentWindow && event.source === activeIframe.contentWindow) {
       return handleFrameMsg(
         activeIframe, msg, () => currentView(), activeViewData(),
@@ -2590,7 +2593,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
   applyThemeVars(root, payload.theme);
   renderHeader();
   if (initialPayload?.refresh_outcome) syncPoller.startFromOutcome(initialPayload.refresh_outcome);
-  else if (typeof actions.refreshNotice === 'string' && actions.refreshNotice) syncPoller.showInfo(actions.refreshNotice);
+  else if (typeof actions.refreshNotice === T_STR && actions.refreshNotice) syncPoller.showInfo(actions.refreshNotice);
   renderDraftBanner();
   renderWorkflowsBar();
   renderScenariosBar();

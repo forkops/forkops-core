@@ -185,7 +185,7 @@ export function createGoalsDrawer(doc, mountEl, o = {}) {
         for (let i = 0; i < 40; i++) g.append(sv('rect', { x: 1 + i * 5, ...(i < lit && { class: 'lit' }) }));
         put(msEl, [div(BW, sp(SM, lb), sp(`${MN} good`, `${Math.round(100 * av / mv)}%`)), g], 1);
       }
-      qs('.num.big').placeholder = smp ? fmt(st0 ?? 5e6) : eff != Z ? ASUM : ST;
+      qs('.num.big').placeholder = smp && eff == Z ? fmt(st0 ?? 5e6) : eff != Z ? ASUM : ST;
       tc(qs('.repcount'), rv.length ? `${rv.length} set` : 'None set · Optional');
       for (const row of qsa('.treeline')) {
         const st = ns.get(row._k);
@@ -203,7 +203,7 @@ export function createGoalsDrawer(doc, mountEl, o = {}) {
     un || qs('.undo')?.remove();
   };
 
-  const field = (k, label, c, hsD, cur = val(k), clrB, bdg) => {
+  const field = (k, label, c, hsD, cur = val(k), clrB, bdg, hsA) => {
     const m = mGet(k.split(SEP)[2]), u = m.unit, hid = 'gd-w-' + (++fid), big = c !== CELL;
     const x = tx('num ' + c, label, big ? ST : '—', fmt0(cur, u), { 'data-key': k, 'aria-describedby': hid }), hp = sp('feedback', { id: hid, ...LIVE });
     const box = div('field ' + c, x, big && ic(13), hp);
@@ -220,7 +220,7 @@ export function createGoalsDrawer(doc, mountEl, o = {}) {
       cl(box, 'invalid', bad); cl(box, FLD, msg);
       bad || stage(k, p.val, p.val == Z && hsD ? TMB : Z);
       clrB && (clrB.hidden = !x.value);
-      bdg && (bdg.hidden = bad || p.val !== (base.get(k) ?? Z));
+      bdg && (bdg.hidden = bad || p.val !== hsA);
       sync();
     };
     on(x, PD, () => { f1 = doc.activeElement !== x; });
@@ -379,11 +379,11 @@ export function createGoalsDrawer(doc, mountEl, o = {}) {
           const fill = () => {
             const term = q.toLowerCase().trim(), vis = ow.filter((x) => oVis(x) && x[1].toLowerCase().includes(term));
             put(ul, vis.length ? vis.map((x) => {
-              const [k, v, hs] = oSt(x), nm = x[1], hd = x[5], rvH = hd && !hs && x[6] != Z;
-              const cb0 = ico(4, `Clear ${nm}`, editOr('clear_rep', () => undoStage(k, `${nm} ${rvH ? 'reverted to HubSpot' : 'cleared'}`, rvH ? RVH : hd ? TMB : Z)));
+              const [k, v, hs] = oSt(x), nm = x[1], hd = x[5];
+              const cb0 = ico(4, `Clear ${nm}`, editOr('clear_rep', () => { const rv = hd && !oSt(x)[2] && x[6] != Z; undoStage(k, `${nm} ${rv ? 'reverted to HubSpot' : 'cleared'}`, rv ? RVH : hd ? TMB : Z); }));
               cb0.hidden = v == Z;
               const bdg = hs && sp(`import ${M2}`, 'HubSpot');
-              return div('rep row', div(LN, nm, bdg), sp(`${MN} prior`, fmt(x[2], u0, 1)), field(k, `${nm} quota`, CELL, hd, v, cb0, bdg), div('remove', cb0));
+              return div('rep row', div(LN, nm, bdg), sp(`${MN} prior`, fmt(x[2], u0, 1)), field(k, `${nm} quota`, CELL, hd, v, cb0, bdg, x[6]), div('remove', cb0));
             }) : [div(EMP, 'No matching owners. Try a different name.')], 1);
             ul.scrollTop = 0;
           };
@@ -463,7 +463,7 @@ export function createGoalsDrawer(doc, mountEl, o = {}) {
     try { res = await o.fetchDrawer({ ...req }); } catch (e) { if (id === seq) lErr = errDetail(e, 'Could not load goals.'); }
     if (id === seq && open) { loading = 0; res && apply(res); render(res && focusFor(fw)); }
   };
-  const closeNow = () => { open = busy = 0; exp = lErr = q = ''; view = TM; clr(1); base.clear(); put(mountEl, [], 1); mountEl.hidden = true; syncSplit(); o.onClose?.(); o.onHeightChange?.(); const rf = o.returnFocusEl; foc(rf?.call ? rf() : rf); };
+  const closeNow = () => { open = busy = isDemo = canEd = isVw = hier = 0; data = Z; ow = tree = []; exp = lErr = q = ''; view = TM; clr(1); base.clear(); put(mountEl, [], 1); mountEl.hidden = true; syncSplit(); o.onClose?.(); o.onHeightChange?.(); const rf = o.returnFocusEl; foc(rf?.call ? rf() : rf); };
   const closeReq = () => {
     if (!open || busy) return;
     if (gd) return keepEdit();
