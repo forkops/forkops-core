@@ -19,6 +19,7 @@ from forkops_core.auth.local import LocalSingleTenantAuthProvider
 from forkops_core.db.pool import ConnectionPool
 from forkops_core.db.reader import Reader
 from forkops_core.db.store import Store
+from forkops_core.goals import capture_snapshot_goals
 from forkops_core.goals import save_goals_slice as save_goals_slice_db
 from forkops_core.mcp.revenue_presentation.dashboard_builder import build_revenue_pulse_bundle
 from forkops_core.mcp.server import STAGE1_INSTRUCTIONS, create_server
@@ -410,6 +411,74 @@ def test_pr3_owner_drawer_full_payload_reconciliation_slices_and_restore(pg_data
         assert sam_v7["has_hubspot_default"] is True
         assert sam_v7["is_tombstoned"] is True
 
+        # Regression #1: Archive-only HubSpot snapshot freeze (applied=false, plan_snapshot IS NULL)
+        # MUST NOT pollute Owner hero.provenance.version OR Viewer team_target.version!
+        with pool.transaction(read_only=False) as conn:
+            conn.execute(
+                """
+                INSERT INTO public.hubspot_goal_targets (
+                    team_id, hubspot_id, owner_email, pipeline_id, period, metric, target_amount
+                ) VALUES (%s, 'hs_extra_q3', 'maya@drw.test', 'pipe_default', 'FY27 Q3', 'closed_won', 950000)
+                """,
+                (team_id,),
+            )
+            snap_id = conn.execute(
+                """
+                INSERT INTO public.snapshots (team_id, taken_at, snapshot_date, label)
+                VALUES (%s, %s, %s, 'hs_freeze_snap')
+                RETURNING snapshot_id
+                """,
+                (team_id, datetime(2026, 11, 18, 18, 0, tzinfo=UTC), datetime(2026, 11, 18, 18, 0, tzinfo=UTC).date()),
+            ).fetchone()["snapshot_id"]
+            capture_snapshot_goals(conn, team_id, snap_id)
+            raw_max_ver = conn.execute(
+                "SELECT MAX(version) AS max_ver FROM public.goal_versions WHERE team_id = %s",
+                (team_id,),
+            ).fetchone()["max_ver"]
+            assert raw_max_ver == 8  # archive-only freeze created v8; last real applied version is v7!
+
+        d_after_freeze = _call(
+            server,
+            "get_goals_drawer",
+            {"period": "FY27 Q4", "pipeline_id": "pipe_default"},
+        ).structured_content
+        assert d_after_freeze["versions"][0]["version"] == 7
+        assert d_after_freeze["hero"]["provenance"]["version"] == 4  # team target itself was confirmed at v4 (or <= 7, NEVER 8!)
+        assert d_after_freeze["hero"]["provenance"]["version"] != 8
+        assert d_after_freeze["next_quarter"]["provenance"]["version"] != 8
+
+        member_srv = create_server(
+            auth_provider=LocalSingleTenantAuthProvider(
+                team_id=team_id, actor_role="member", actor_email="maya@drw.test", pool=pool
+            )
+        )
+        m_after_freeze = _call(
+            member_srv,
+            "get_goals_drawer",
+            {"period": "FY27 Q4", "pipeline_id": "pipe_default"},
+        ).structured_content
+        assert m_after_freeze["team_target"]["version"] == 7
+        assert m_after_freeze["team_target"]["provenance_label"] == "Confirmed · v7"
+
+        # Regression #2: Clearing all goals on a slice with prior-Q wins triggers sample fallback,
+        # and versions[0]["active_slice_target"] MUST be None (NEVER the unsaved sample target!)
+        r_clear_all = _call(
+            server,
+            "save_goals_slice",
+            {
+                "action": "save",
+                "changes": [
+                    {"period": "FY27 Q4", "pipeline_id": "pipe_default", "metric": "closed_won", "dimension_type": "team", "dimension_value": "team", "amount": None},
+                    {"period": "FY27 Q4", "pipeline_id": "pipe_default", "metric": "closed_won", "dimension_type": "rep", "dimension_value": "maya@drw.test", "amount": None},
+                ],
+                "active_context": {"period": "FY27 Q4", "pipeline_id": "pipe_default", "metric": "closed_won"},
+            },
+        ).structured_content
+        d_cleared = r_clear_all["drawer"]
+        assert d_cleared["hero"]["is_sample"] is True
+        assert d_cleared["hero"]["sample_target"] is not None
+        assert d_cleared["versions"][0]["active_slice_target"] is None
+
         # Validation guardrails: <=0, win_rate > 100, non-integer deals_won, contradictory is_deleted+amount
         for bad_change, err_pat in (
             ({"period": "FY27 Q4", "dimension_type": "team", "amount": 0}, "positive value"),
@@ -566,6 +635,31 @@ def test_pr3_hierarchy_drawer_overrides_and_non_double_counting(pg_database_url:
         v_by_num = {v["version"]: v["active_slice_target"] for v in r_v4["drawer"]["versions"]}
         assert v_by_num[4] == 5_200_000.0
         assert v_by_num[3] == 4_900_000.0
+
+        # Regression #3 (multi-pipeline hierarchy): selecting pipeline 'pipe_exp' resolves program bound to 'pipe_exp'
+        with pool.transaction(read_only=False) as conn:
+            exp_prog_id = uuid4()
+            exp_mgr_id = uuid4()
+            conn.execute(
+                "INSERT INTO public.forecast_programs (team_id, program_id, slug, title, pipeline_id) VALUES (%s, %s, 'expansion', 'Expansion', 'pipe_exp')",
+                (team_id, exp_prog_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO public.forecast_hierarchy_nodes (
+                    team_id, program_id, node_id, node_key, layer_depth, layer_label, node_type, display_name, owner_email
+                ) VALUES (%s, %s, %s, 'exp_vp', 0, 'VP Expansion', 'rollup', 'Exp VP', 'exp@hd.test')
+                """,
+                (team_id, exp_prog_id, exp_mgr_id),
+            )
+        d_exp = _call(
+            server,
+            "get_goals_drawer",
+            {"period": "FY27 Q4", "pipeline_id": "pipe_exp", "package_name": "human_forecast"},
+        ).structured_content
+        assert d_exp["supports_hierarchy"] is True
+        assert d_exp["hierarchy"]["program_slug"] == "expansion"
+        assert [n["node_key"] for n in d_exp["hierarchy"]["nodes"]] == ["exp_vp"]
 
         # Non-additive metric on human_forecast disables hierarchy mode cleanly
         d_nonadd = _call(

@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 from forkops_core.db.sql_query import execute_query
@@ -411,12 +411,23 @@ def _load_full_goal_layers(
     current_version: int | None = None
 
     try:
+        all_version_rows = list(reader.rows("goal_version_rows"))
+    except Exception:
+        all_version_rows = []
+    applied_version_ids = {
+        str(r.get("version_id") or "")
+        for r in all_version_rows
+        if bool(r.get("applied", True)) and r.get("version_id")
+    }
+
+    try:
         for gv in reader.rows("goal_versions"):
             vid = str(gv.get("version_id") or "")
             ver = int(gv.get("version") or 0)
             if vid:
                 version_nums[vid] = ver
-            if ver > (current_version or 0):
+            is_applied_ver = (gv.get("plan_snapshot") is not None) or (vid in applied_version_ids)
+            if is_applied_ver and ver > (current_version or 0):
                 current_version = ver
     except Exception:
         pass
@@ -431,7 +442,7 @@ def _load_full_goal_layers(
             for p in active_ptrs
         }
         if ptr_map:
-            for row in reader.rows("goal_version_rows"):
+            for row in all_version_rows:
                 vr_key = (str(row.get("version_id")), str(row.get("row_id")))
                 if vr_key not in ptr_map:
                     continue
@@ -825,6 +836,28 @@ def _build_dimension_catalog(
     ]
 
 
+def _select_forecast_program(
+    programs: Sequence[Mapping[str, Any]],
+    *,
+    selected_pipeline: str,
+    default_pipeline: str,
+) -> Mapping[str, Any] | None:
+    """Prefer a forecast_programs row bound to `selected_pipeline`, then default slug / first."""
+    if not programs:
+        return None
+    for p in programs:
+        if str(p.get("pipeline_id") or "").strip() == selected_pipeline:
+            return p
+    if selected_pipeline == default_pipeline:
+        for p in programs:
+            if not str(p.get("pipeline_id") or "").strip():
+                return p
+    return next(
+        (p for p in programs if str(p.get("slug") or "").strip().lower() == "default"),
+        programs[0],
+    )
+
+
 def _build_hierarchy_section(
     reader: Any,
     *,
@@ -833,6 +866,8 @@ def _build_hierarchy_section(
     fy_start_month: int,
     rep_quotas: Mapping[str, Decimal],
     hier_rows: Mapping[str, Mapping[str, Any]],
+    selected_pipeline: str,
+    default_pipeline: str,
 ) -> tuple[dict[str, Any] | None, Decimal | None, Decimal]:
     """Build nested hierarchy tree and non-double-counting manager_rollup_total + raw_rep_total."""
     try:
@@ -844,9 +879,10 @@ def _build_hierarchy_section(
     if not all_nodes:
         return None, None, ZERO
 
-    prog = next(
-        (p for p in programs if str(p.get("slug") or "").strip().lower() == "default"),
-        programs[0] if programs else None,
+    prog = _select_forecast_program(
+        programs,
+        selected_pipeline=selected_pipeline,
+        default_pipeline=default_pipeline,
     )
     prog_id = str(prog.get("program_id") or "") if prog else ""
     prog_slug = str(prog.get("slug") or "default").strip().lower() if prog else "default"
@@ -1266,18 +1302,27 @@ def _build_redacted_viewer_payload(
                         matched_owner_name = str(row["owner_name"])
 
         if team_best is not None and str(team_best[1].get("source") or "").lower() != "hubspot":
+            applied_ver_sql = """
+                SELECT MAX(v.version) AS max_ver
+                FROM public.goal_versions v
+                WHERE v.team_id = %s
+                  AND (
+                    v.plan_snapshot IS NOT NULL
+                    OR EXISTS (
+                      SELECT 1
+                      FROM public.goal_version_rows r
+                      WHERE r.team_id = v.team_id
+                        AND r.version_id = v.version_id
+                        AND r.applied = true
+                    )
+                  )
+            """
             rls_ctx = reader.rls_scope() if hasattr(reader, "rls_scope") else None
             if rls_ctx is not None:
                 with rls_ctx:
-                    ver_row = conn.execute(
-                        "SELECT MAX(version) AS max_ver FROM public.goal_versions WHERE team_id = %s",
-                        (reader.team_id,),
-                    ).fetchone()
+                    ver_row = conn.execute(applied_ver_sql, (reader.team_id,)).fetchone()
             else:
-                ver_row = conn.execute(
-                    "SELECT MAX(version) AS max_ver FROM public.goal_versions WHERE team_id = %s",
-                    (reader.team_id,),
-                ).fetchone()
+                ver_row = conn.execute(applied_ver_sql, (reader.team_id,)).fetchone()
             if ver_row and ver_row.get("max_ver"):
                 latest_version = int(ver_row["max_ver"])
 
@@ -1487,11 +1532,16 @@ def build_goals_drawer(
             try:
                 progs = list(reader.rows("forecast_programs"))
                 if progs:
-                    chosen_prog = next(
-                        (p for p in progs if str(p.get("slug") or "").strip().lower() == "default"),
-                        progs[0],
+                    chosen_prog = _select_forecast_program(
+                        progs,
+                        selected_pipeline=selected_pid,
+                        default_pipeline=default_pid,
                     )
-                    active_program_slug = str(chosen_prog.get("slug") or "default").strip().lower() or "default"
+                    active_program_slug = (
+                        str(chosen_prog.get("slug") or "default").strip().lower() or "default"
+                        if chosen_prog is not None
+                        else None
+                    )
                 elif reader.rows("forecast_hierarchy_nodes"):
                     active_program_slug = "default"
             except Exception:
@@ -1618,6 +1668,8 @@ def build_goals_drawer(
                 fy_start_month=fy_start_month,
                 rep_quotas=rep_quotas_map,
                 hier_rows=slice_data["hier_rows"],
+                selected_pipeline=selected_pid,
+                default_pipeline=default_pid,
             )
             if hierarchy_raw is not None:
                 prepared_hier_nodes = hierarchy_raw.pop("_prepared_nodes", None)
@@ -1702,7 +1754,7 @@ def build_goals_drawer(
         elif assigned_count > 0 and assigned_sum is not None:
             buf_amt = (explicit_team - assigned_sum) if explicit_team is not None else None
             buf_pct = (
-                round(float((buf_amt / assigned_sum) * HUNDRED), 1)
+                float(((buf_amt / assigned_sum) * HUNDRED).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
                 if (buf_amt is not None and assigned_sum > ZERO)
                 else None
             )
@@ -1822,7 +1874,7 @@ def build_goals_drawer(
             owner_names=owner_names,
             hs_agg=layers["hs_agg"],
             is_additive=metric_spec.additive,
-            current_effective_target=effective_target,
+            current_effective_target=(None if is_sample else effective_target),
             hierarchy_nodes=prepared_hier_nodes if hierarchy_active else None,
             program_slug=active_program_slug if hierarchy_active else None,
         )
