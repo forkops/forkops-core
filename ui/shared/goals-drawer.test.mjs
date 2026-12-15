@@ -9,7 +9,6 @@ import {
   computeReconciliation,
   createGoalsDrawer,
   formatGoalAmount,
-  GOALS_ICON_PATHS,
   parseGoalInput,
 } from './goals-drawer.js';
 
@@ -1017,7 +1016,7 @@ test('Theme toggle, load error retry, and static zero-innerHTML / strict CSP sec
   // Static security & contract checks on source files
   const jsSrc = readFileSync(new URL('./goals-drawer.js', import.meta.url), 'utf8');
   const cssSrc = readFileSync(new URL('../design-system/goals-drawer.css', import.meta.url), 'utf8');
-  assert.equal(Object.keys(GOALS_ICON_PATHS).length, 20);
+  for (let i = 0; i < 20; i++) assert.ok(cssSrc.includes(`.gd-i-${i} path`), `Missing CSS icon path .gd-i-${i}`);
   for (const forbidden of [
     'innerHTML', 'outerHTML', 'insertAdjacentHTML', 'fetch(', 'eval(', 'new Function',
     'XMLHttpRequest', 'WebSocket', 'sendBeacon', 'allow-same-origin',

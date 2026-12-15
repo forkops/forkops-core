@@ -179,13 +179,6 @@ html[data-theme="dark"] :is(.fo-gd, .fo-gd-toast-host),
     display: block;
     flex-shrink: 0;
   }
-  & svg.gd-ic {
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 1.65;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-  }
   & [hidden],
   & :empty:is(.feedback, .recon) {
     display: none !important;
@@ -533,6 +526,22 @@ html[data-theme="dark"] :is(.fo-gd, .fo-gd-toast-host),
   }
   & .measure svg {
     margin-top: 1px;
+    width: 100%;
+    height: 26px;
+  }
+  & .measure rect {
+    width: 2.7px;
+    rx: 1.35px;
+    y: 6.5px;
+    height: 13px;
+    fill: var(--line);
+  }
+  & .measure rect:nth-child(5n+1) {
+    y: 3.5px;
+    height: 19px;
+  }
+  & .measure rect.lit {
+    fill: var(--good);
   }
   & .measure .mono {
     font-size: 13px;
@@ -999,15 +1008,87 @@ html[data-theme="dark"] :is(.fo-gd, .fo-gd-toast-host),
   font-size: 14px;
   border-radius: 7px;
 }
-.fo-gd-toast svg.gd-ic {
+:is(.fo-gd, .fo-gd-toast) svg.gd-ic {
   display: block;
   flex-shrink: 0;
+  width: 16px;
+  height: 16px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.65;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+.fo-gd .gd-logo {
+  width: 17px;
+  height: 22px;
+}
+.fo-gd .icon svg,
+.fo-gd .next svg {
+  width: 17px;
+  height: 17px;
+}
+.fo-gd .select svg,
+.fo-gd .field > svg,
+.fo-gd .treeBtn svg,
+.fo-gd .version svg,
+.fo-gd .mast .meta svg {
+  width: 14px;
+  height: 14px;
+}
+.fo-gd .back svg,
+.fo-gd .find svg,
+.fo-gd .viewerBottom svg,
+.fo-gd .foot svg,
+.fo-gd .draft + .between svg {
+  width: 15px;
+  height: 15px;
+}
+.fo-gd .foot .quiet + .quiet svg {
+  width: 16px;
+  height: 16px;
+}
+.fo-gd .fold > svg:first-child,
+.fo-gd .treeHead svg {
+  width: 18px;
+  height: 18px;
+}
+.fo-gd .confirmation svg {
+  width: 19px;
+  height: 19px;
+}
+.fo-gd .chip svg {
+  width: 13px;
+  height: 13px;
+}
+.fo-gd .gd-logo .p1 {
+  d: path("M2.5 2 12 .5Q14.5 0 14.6 2.5L16 17q.1 2-2 2.2L4 20.6q-2 .3-2.3-2L0 4q-.2-1.6 2.5-2Z");
+  fill: #c6f135;
+}
+.fo-gd .gd-logo .p2 {
+  d: path("m9 4.3 2.4-.3-4 12.8L5 17Z");
+  fill: #0c0e12;
+}
+:is(.fo-gd, .fo-gd-toast) .gd-i-0 path { d: path("M16 10H4m5 5-5-5 5-5"); }
+:is(.fo-gd, .fo-gd-toast) .gd-i-1 path { d: path("m7 4 6 6-6 6"); }
+:is(.fo-gd, .fo-gd-toast) .gd-i-2 path { d: path("m5 8 5 5 5-5"); }
+:is(.fo-gd, .fo-gd-toast) .gd-i-3 path { d: path("m5 12 5-5 5 5"); }
+:is(.fo-gd, .fo-gd-toast) .gd-i-4 path { d: path("M5 5l10 10M5 15 15 5"); }
+:is(.fo-gd, .fo-gd-toast) .gd-i-5 path { d: path("M4 10h12M10 4v12"); }
+:is(.fo-gd, .fo-gd-toast) .gd-i-6 path { d: path("m3.5 10 4.5 4.5L17 5.5"); }
+:is(.fo-gd, .fo-gd-toast) .gd-i-7 path { d: path("M3 6V2m0 4h4M3 6a8 8 0 1 1-1 7m8-7.5V10l3 2"); }
+:is(.fo-gd, .fo-gd-toast) .gd-i-8 path { d: path("M7 7h10v11H7zM4 13H2V2h10v2"); }
+:is(.fo-gd, .fo-gd-toast) .gd-i-9 path { d: path("M17 2v5h-5M3 18v-5h5M17 7a7.5 7.5 0 0 0-14-1M3 13a7.5 7.5 0 0 0 14 1"); }
+:is(.fo-gd, .fo-gd-toast) .gd-i-10 path { d: path("M6.5 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6M1 17v-1a5.5 4 0 0 1 11 0v1m1-14a3 3 0 0 1 0 6m1 3a5.5 4 0 0 1 4.5 4v1"); }
+:is(.fo-gd, .fo-gd-toast) .gd-i-11 path { d: path("M10 2 18 6.5 10 11 2 6.5Zm-8 8 8 4.5 8-4.5m-16 3.5L10 18l8-4.5"); }
+:is(.fo-gd, .fo-gd-toast) .gd-i-12 path { d: path("M4 9h12v9H4zm2 0V6a4 4 0 0 1 8 0v3m-4 4v1.5"); }
+:is(.fo-gd, .fo-gd-toast) .gd-i-13 path { d: path("m3 14 11-11 3 3-11 11-4 1zm9-9 3 3"); }
+:is(.fo-gd, .fo-gd-toast) .gd-i-14 path { d: path("M14 8.5a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0m-1.5 4 5 5"); }
+:is(.fo-gd, .fo-gd-toast) .gd-i-15 path { d: path("M6 3h8a4 4 0 0 1 4 4v4a4 4 0 0 1-4 4h-4l-5 3v-3a4 4 0 0 1-3-4V7a4 4 0 0 1 4-4"); }
+:is(.fo-gd, .fo-gd-toast) .gd-i-16 path { d: path("M7 2h6v4H7zM2 14h6v4H2zm10 0h6v4h-6zM5 14v-4h10v4M10 6v4"); }
+:is(.fo-gd, .fo-gd-toast) .gd-i-17 path { d: path("M2.5 5h15M7 5V2h6v3M5 5l.8 13h8.4L15 5M8.5 9v5m3-5v5"); }
+:is(.fo-gd, .fo-gd-toast) .gd-i-18 path { d: path("M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14m-3 7 2 2 4-4"); }
+:is(.fo-gd, .fo-gd-toast) .gd-i-19 path { d: path("M3 5h14v12H3zm0 4h14M7 3v4m6-4v4"); }
 
 @container (max-width: 599px) {
   .fo-gd {
