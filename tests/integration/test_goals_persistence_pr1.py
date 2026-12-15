@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from types import SimpleNamespace
 from uuid import uuid4
 
 import psycopg
@@ -31,6 +33,7 @@ from forkops_core.goals import (
     save_goals_slice,
 )
 from forkops_core.mcp.server import create_server
+from forkops_core.protocols.auth import ActorContext
 from forkops_core.protocols.goals import GoalRow, GoalSliceChange, hierarchy_dimension_key
 from forkops_core.time import quarter_for_month_period, quarter_months
 
@@ -729,6 +732,23 @@ def test_schema_idempotent_replay_and_mcp_set_goals_alias_and_clear(pg_database_
         got = _call_tool(server, "get_goals", {"period": "FY27 Q4", "metric": "bookings"}).structured_content
         assert got["count"] == 2
 
+        # Contradictory is_deleted=True + non-empty amount must fail closed in MCP set_goals
+        with pytest.raises(Exception, match="cannot specify an amount"):
+            _call_tool(
+                server,
+                "set_goals",
+                {
+                    "goals": [
+                        {
+                            "period": "FY27 Q4",
+                            "dimension_type": "team",
+                            "amount": 500000,
+                            "is_deleted": True,
+                        }
+                    ]
+                },
+            )
+
         # Clearing a row through MCP set_goals preserves untouched rows
         clr = _call_tool(
             server,
@@ -747,3 +767,140 @@ def test_schema_idempotent_replay_and_mcp_set_goals_alias_and_clear(pg_database_
         assert got_after["goals"][0]["dimension_type"] == "team"
     finally:
         pool.close()
+
+
+def test_four_digit_fy_monthly_rollup_sql_python_parity(pg_conn):
+    """4-digit FY monthly labels ('FY2027 Nov/Dec/Jan') must roll up to canonical 'FY27 Q4' in SQL & Python."""
+    team_id = uuid4()
+    pg_conn.execute("INSERT INTO public.workspaces (team_id, name) VALUES (%s, 'FY4Digit Co')", (team_id,))
+    pg_conn.execute(
+        "INSERT INTO public.workspace_semantic_profile (team_id, fiscal_year_start_month) VALUES (%s, 2)",
+        (team_id,),
+    )
+    now = datetime(2026, 11, 18, 12, 0, tzinfo=UTC)
+    pg_conn.execute(
+        """
+        INSERT INTO public.hubspot_goal_targets (team_id, hubspot_id, owner_email, period, metric, target_amount, synced_at)
+        VALUES
+          (%s, 'f4_nov', 'maya@fy4d.test', 'FY2027 Nov', 'closed_won', 80000, %s),
+          (%s, 'f4_dec', 'maya@fy4d.test', 'FY2027 Dec', 'closed_won', 90000, %s),
+          (%s, 'f4_jan', 'maya@fy4d.test', 'FY2027 Jan', 'closed_won', 100000, %s)
+        """,
+        (team_id, now, team_id, now, team_id, now),
+    )
+
+    # Both v_goals (SQL) and resolve_effective_goals (Python) must emit canonical 'FY27 Q4' = 270k.
+    vg_q = _query_v_goals(pg_conn, team_id, where="period LIKE '%Q4'")
+    assert [(r["period"], r["dimension_value"], r["amount"], r["source"]) for r in vg_q] == [
+        ("FY27 Q4", "maya@fy4d.test", 270000.0, "hubspot"),
+    ]
+    eff_q = resolve_effective_goals(pg_conn, team_id, period="FY27 Q4")
+    assert len(eff_q) == 1
+    assert eff_q[0]["period"] == "FY27 Q4"
+    assert eff_q[0]["amount"] == Decimal("270000")
+    assert eff_q[0]["is_monthly_rollup"] is True
+
+    # capture_snapshot_goals must also freeze canonical 'FY27 Q4' = 270k!
+    snap_id = pg_conn.execute(
+        "INSERT INTO public.snapshots (team_id, taken_at, snapshot_date, label, fiscal_year_start_month) VALUES (%s, %s, %s, 'f4', 2) RETURNING snapshot_id",
+        (team_id, now, date(2026, 11, 18)),
+    ).fetchone()["snapshot_id"]
+    capture_snapshot_goals(pg_conn, team_id, snap_id)
+    snap_q4 = pg_conn.execute(
+        "SELECT period, amount FROM public.snapshot_goal_rows WHERE team_id = %s AND snapshot_id = %s AND period LIKE '%%Q4'",
+        (team_id, snap_id),
+    ).fetchall()
+    assert [(r["period"], r["amount"]) for r in snap_q4] == [("FY27 Q4", Decimal("270000"))]
+
+    # Canonical 'FY27 Q4' tombstone via save_goals_slice MUST suppress the 4-digit FY rollup in v_goals!
+    tomb = save_goals_slice(
+        pg_conn,
+        team_id,
+        [GoalSliceChange(period="FY27 Q4", dimension_type="rep", dimension_value="maya@fy4d.test", amount=None)],
+        actor_email="owner@fy4d.test",
+    )
+    assert tomb["rows_tombstoned"] == 1
+    assert _query_v_goals(pg_conn, team_id, where="period LIKE '%Q4'") == []
+
+
+def test_contradictory_is_deleted_with_amount_rejected_in_service(pg_conn):
+    team_id = uuid4()
+    pg_conn.execute("INSERT INTO public.workspaces (team_id, name) VALUES (%s, 'Validate Co')", (team_id,))
+
+    with pytest.raises(GoalValidationError, match="cannot specify an amount"):
+        save_goals_slice(
+            pg_conn,
+            team_id,
+            [{"period": "FY27 Q4", "dimension_type": "team", "amount": 500000, "is_deleted": True}],
+            actor_email="owner@co.test",
+        )
+
+    with pytest.raises(GoalValidationError, match="cannot specify an amount"):
+        save_goals_slice(
+            pg_conn,
+            team_id,
+            [
+                GoalRow(
+                    period="FY27 Q4",
+                    dimension_type="team",
+                    dimension_value="team",
+                    amount=Decimal("500000"),
+                    is_deleted=True,
+                )
+            ],
+            actor_email="owner@co.test",
+        )
+
+
+def test_set_goals_rechecks_live_writer_actor_role_fail_closed(pg_database_url: str):
+    """If open_writer refreshes a demoted role onto writer.actor, set_goals MUST fail closed before writing."""
+    pool = ConnectionPool(pg_database_url)
+    try:
+        team_id = uuid4()
+        with pool.transaction(read_only=False) as conn:
+            conn.execute("INSERT INTO public.workspaces (team_id, name) VALUES (%s, 'TOCTOU Co')", (team_id,))
+
+        base_auth = LocalSingleTenantAuthProvider(
+            team_id=team_id,
+            actor_role="owner",
+            actor_email="demoted@co.test",
+            pool=pool,
+        )
+
+        class DemotingAuthProvider(LocalSingleTenantAuthProvider):
+            @contextmanager
+            def open_writer(self, actor: ActorContext):
+                demoted = ActorContext(
+                    team_id=actor.team_id,
+                    actor_role="viewer",
+                    actor_email=actor.actor_email,
+                    scopes=("packages:run",),
+                )
+                with super().open_writer(actor) as writer:
+                    yield SimpleNamespace(conn=writer.conn, actor=demoted)
+
+        provider = DemotingAuthProvider(
+            team_id=team_id,
+            actor_role="owner",
+            actor_email="demoted@co.test",
+            pool=pool,
+        )
+        server = create_server(auth_provider=provider)
+
+        with pytest.raises(Exception, match="publish|viewer|capability|owner"):
+            _call_tool(
+                server,
+                "set_goals",
+                {"goals": [{"period": "FY27 Q4", "dimension_type": "team", "amount": 500000}]},
+            )
+
+        # Confirm zero rows were persisted
+        with base_auth.open_reader(base_auth.resolve_actor()) as rdr:
+            n = rdr.conn.execute(
+                "SELECT COUNT(*) AS n FROM public.goal_versions WHERE team_id = %s",
+                (team_id,),
+            ).fetchone()["n"]
+            assert n == 0
+    finally:
+        pool.close()
+

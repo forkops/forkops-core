@@ -25,6 +25,8 @@ from forkops_core.protocols.goals import (
 )
 from forkops_core.time import (
     DEFAULT_FY_START_MONTH,
+    fiscal_month_for_date,
+    period_bounds,
     quarter_for_month_period,
     quarter_months,
     utcnow,
@@ -376,8 +378,8 @@ def _compute_monthly_rollups(
         q_period = quarter_for_month_period(str(item["period"]), fy_start_month=fy_start_month)
         if q_period is None:
             continue
-        parts = str(item["period"]).strip().split()
-        canonical_month = f"{parts[0].upper()} {parts[1].capitalize()}" if len(parts) == 2 else str(item["period"]).strip()
+        month_start, _ = period_bounds(str(item["period"]), fy_start_month=fy_start_month)
+        canonical_month = fiscal_month_for_date(month_start, fy_start_month=fy_start_month)
         q_key: GoalKey = (
             q_period,
             metric,
@@ -635,6 +637,8 @@ def _parse_slice_change(
         metric = raw.metric
         dim_key = raw.dimension_key
         pipeline_id = raw.pipeline_id
+        if bool(raw.is_deleted) and raw.amount is not None:
+            raise GoalValidationError("Deleted goal tombstone cannot specify an amount")
         is_deleted = bool(raw.is_deleted) or raw.amount is None
         amount = None if is_deleted else raw.amount
         row_source = raw.source or default_source
@@ -648,9 +652,13 @@ def _parse_slice_change(
         dim_key = str(raw.get("dimension_key") or "")
         pipeline_id = str(raw["pipeline_id"]) if raw.get("pipeline_id") else None
         raw_amount = raw.get("amount")
-        is_deleted = bool(raw.get("is_deleted", False)) or raw_amount is None
-        if not is_deleted and isinstance(raw_amount, str) and not raw_amount.strip():
-            is_deleted = True
+        has_non_empty_amount = raw_amount is not None and not (
+            isinstance(raw_amount, str) and not raw_amount.strip()
+        )
+        explicit_deleted = bool(raw.get("is_deleted", False))
+        if explicit_deleted and has_non_empty_amount:
+            raise GoalValidationError("Deleted goal tombstone cannot specify an amount")
+        is_deleted = explicit_deleted or not has_non_empty_amount
         amount = None if is_deleted else raw_amount  # type: ignore[assignment]
         row_source = str(raw.get("source") or default_source)  # type: ignore[assignment]
         citation_note = str(raw["citation_note"]) if raw.get("citation_note") else None

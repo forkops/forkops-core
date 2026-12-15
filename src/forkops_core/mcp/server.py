@@ -904,9 +904,13 @@ def create_server(
                 raw_metric = str(item.get("metric") or "closed_won")
                 canonical_metric, _ = resolve_goal_metric(raw_metric)
                 raw_amount = item.get("amount")
-                is_clear = bool(item.get("is_deleted", False)) or raw_amount is None
-                if not is_clear and isinstance(raw_amount, str) and not raw_amount.strip():
-                    is_clear = True
+                has_non_empty_amount = raw_amount is not None and not (
+                    isinstance(raw_amount, str) and not raw_amount.strip()
+                )
+                explicit_deleted = bool(item.get("is_deleted", False))
+                if explicit_deleted and has_non_empty_amount:
+                    raise GoalValidationError("Deleted goal tombstone cannot specify an amount")
+                is_clear = explicit_deleted or not has_non_empty_amount
                 parsed_changes.append(
                     GoalSliceChange(
                         period=str(item.get("period") or ""),
@@ -922,14 +926,17 @@ def create_server(
                     )
                 )
             with provider.open_writer(actor) as writer:
+                live_actor = getattr(writer, "actor", None) or actor
+                _require_cap(live_actor, "publish")
+                require_writable(live_actor, action="set workspace goals")
                 if getattr(writer, "conn", None) is None:
                     raise QueryError("PostgreSQL connection is required to persist goals.")
                 receipt = save_goals_slice(
                     writer.conn,
-                    actor.team_id,
+                    live_actor.team_id,
                     parsed_changes,
                     source=source,  # type: ignore[arg-type]
-                    actor_email=actor.actor_email,
+                    actor_email=live_actor.actor_email,
                     note=note,
                 )
             return _ok_result(receipt)

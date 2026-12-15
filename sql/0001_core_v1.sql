@@ -2235,7 +2235,11 @@ monthly_candidates AS (
   CROSS JOIN ws_cal
   CROSS JOIN LATERAL (
     SELECT
-      upper(split_part(btrim(dg.period), ' ', 1)) AS fy_prefix,
+      CASE
+        WHEN upper(split_part(btrim(dg.period), ' ', 1)) ~ '^FY20[0-9]{2}$'
+          THEN 'FY' || right(upper(split_part(btrim(dg.period), ' ', 1)), 2)
+        ELSE upper(split_part(btrim(dg.period), ' ', 1))
+      END AS fy_prefix,
       CASE lower(btrim(substring(btrim(dg.period) FROM '\s+([A-Za-z]{3})$')))
         WHEN 'jan' THEN 1
         WHEN 'feb' THEN 2
