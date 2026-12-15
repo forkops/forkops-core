@@ -9,7 +9,7 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from forkops_core.packages.engine_helpers import fiscal_quarter_label
-from forkops_core.time import DEFAULT_FY_START_MONTH, period_bounds
+from forkops_core.time import DEFAULT_FY_START_MONTH, active_workspace_timezone, period_bounds
 
 VALID_CADENCES: frozenset[str] = frozenset({"weekly", "biweekly", "monthly"})
 WEEKDAY_NAMES: tuple[str, ...] = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -20,7 +20,7 @@ class CadenceError(ValueError):
 
 
 def resolve_zone(tz_name: str | None) -> ZoneInfo:
-    raw = str(tz_name or "").strip() or "America/Chicago"
+    raw = str(tz_name or "").strip() or active_workspace_timezone()
     try:
         return ZoneInfo(raw)
     except (ZoneInfoNotFoundError, ValueError):
@@ -201,7 +201,7 @@ def compute_node_due_at(
     layer_depth: int,
     default_layer_offset_hours: int = 24,
     node_due_offset_hours: int | None = None,
-    timezone_name: str | None = "America/Chicago",
+    timezone_name: str | None = None,
     business_days_only: bool = True,
     layer_schedules: Sequence[Mapping[str, Any]] | None = None,
 ) -> datetime:
@@ -388,12 +388,13 @@ _TZ_SHORT_MAP: dict[str, str] = {
 }
 
 
-def format_local_cutoff(dt: datetime, timezone_name: str | None = "America/Chicago") -> str:
-    tz = resolve_zone(timezone_name)
+def format_local_cutoff(dt: datetime, timezone_name: str | None = None) -> str:
+    effective_tz = str(timezone_name or "").strip() or active_workspace_timezone()
+    tz = resolve_zone(effective_tz)
     local = dt.astimezone(tz)
     hour12 = local.hour % 12 or 12
     ampm = "AM" if local.hour < 12 else "PM"
-    tz_label = _TZ_SHORT_MAP.get(str(timezone_name or "").strip()) or (local.tzname() or "CT")
+    tz_label = _TZ_SHORT_MAP.get(effective_tz) or (local.tzname() or "CT")
     time_part = f"{hour12}" if local.minute == 0 else f"{hour12}:{local.minute:02d}"
     return f"{time_part} {ampm} {tz_label}"
 
@@ -408,7 +409,7 @@ def build_schedule_layers(
 
     Cutoff time is shown ONLY on the final (depth 0) lock row per design spec.
     """
-    tz_name = str(program.get("timezone") or "America/Chicago")
+    tz_name = str(program.get("timezone") or active_workspace_timezone())
     tz = resolve_zone(tz_name)
     default_offset = int(program.get("default_layer_offset_hours") if program.get("default_layer_offset_hours") is not None else 24)
     biz_days = bool(program.get("business_days_only", True))

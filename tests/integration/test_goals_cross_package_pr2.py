@@ -302,6 +302,30 @@ def test_pr2_live_read_vs_historical_snapshots_and_tombstones(pg_conn: psycopg.C
     still_hist = rp.run_quota_pacing(reader, quarter="FY27 Q4", as_of="2026-11-17")
     assert still_hist["team"]["quota_total"] == Decimal("1000000")
 
+    # Regression #1a: non-owner with blank actor_email on historical as_of MUST fail closed (zero peer rep quotas leaked!)
+    blank_viewer_reader = Reader(pg_conn, team_id, actor_role="viewer", actor_email=None)
+    blank_hist = rp.run_quota_pacing(blank_viewer_reader, quarter="FY27 Q4", as_of="2026-11-17")
+    assert all(r["quota"] is None for r in blank_hist["rows"] if r["scope"] == "rep")
+    assert blank_hist["team"]["quota_total"] is None
+
+    # Regression #1b: owner_emails multi-rep scope on historical as_of returns ONLY authorized subtree reps
+    scoped_mgr_reader = Reader(
+        pg_conn,
+        team_id,
+        actor_role="member",
+        actor_email="mgr@live.test",
+        row_scope={"owner_emails": ["maya@live.test"]},
+    )
+    scoped_hist = rp.run_quota_pacing(scoped_mgr_reader, quarter="FY27 Q4", as_of="2026-11-17")
+    scoped_reps = {r["rep"]: r["quota"] for r in scoped_hist["rows"] if r["scope"] == "rep"}
+    assert scoped_reps.get("maya@live.test") == Decimal("500000")
+    assert scoped_reps.get("sam@live.test") is None
+
+    # Regression #4a: run_coverage_dashboard_view with zero goals reports goal_basis='missing' (never 'matched_rep_sum')
+    cleared_cov = rp.run_coverage_dashboard_view(reader, quarter="FY27 Q4", as_of="2026-11-18", config={"sample_goals": None})
+    assert cleared_cov["team"]["goal_basis"] == "missing"
+    assert cleared_cov["team"]["quota_total"] is None
+
 
 # =============================================================================
 # 2. Team-Only Pacing (0 Rep Quotas) + Positive / Negative Buffer Math
@@ -779,7 +803,9 @@ def test_pr2_hierarchy_overrides_auto_sum_and_scoped_manager(pg_conn: psycopg.Co
     assert auto_summary["raw_rep_quota_total"] == 4_100_000.0
     assert auto_summary["org_buffer"] is None
 
-    # 5) Multi-root hierarchy (no synthetic CRO root) + explicit org target $5.0M -> manager_rollup_total still $4.6M!
+    # 5) Multi-root hierarchy (no synthetic CRO root):
+    # - With explicit org target $5.0M -> manager_rollup_total = $4.6M, org_buffer = +$400K
+    # - With unset org target -> goal_basis = 'manager_rollup', org_buffer = None, org_buffer_pct = None!
     pg_conn.execute(
         "UPDATE public.forecast_hierarchy_nodes SET parent_node_id = NULL WHERE team_id = %s AND node_key IN ('east_mgr', 'west_mgr')",
         (team_id,),
@@ -788,6 +814,15 @@ def test_pr2_hierarchy_overrides_auto_sum_and_scoped_manager(pg_conn: psycopg.Co
         "DELETE FROM public.forecast_hierarchy_nodes WHERE team_id = %s AND node_key = 'cro'",
         (team_id,),
     )
+    # Regression #2: Multi-root with UNSET org team target MUST report manager_rollup & org_buffer=None (never explicit_node / 0.0!)
+    hf_multi_unset = compute_human_forecast(owner_reader, params={"period": "FY27 Q4"}, as_of="2026-11-18")
+    multi_unset = _output_rows(hf_multi_unset, "rollup_summary")[0]
+    assert multi_unset["quota"] == 4_600_000.0
+    assert multi_unset["goal_basis"] == "manager_rollup"
+    assert multi_unset["manager_rollup_total"] == 4_600_000.0
+    assert multi_unset["org_buffer"] is None
+    assert multi_unset["org_buffer_pct"] is None
+
     save_goals_slice(
         pg_conn,
         team_id,
@@ -799,6 +834,26 @@ def test_pr2_hierarchy_overrides_auto_sum_and_scoped_manager(pg_conn: psycopg.Co
     assert multi_summary["quota"] == 5_000_000.0
     assert multi_summary["manager_rollup_total"] == 4_600_000.0
     assert multi_summary["org_buffer"] == 400_000.0
+
+    # Regression #3: Mixed-case node_key (e.g. 'VP_East' in hierarchy matched against lowercase stored override 'vp_east')
+    pg_conn.execute(
+        "UPDATE public.forecast_hierarchy_nodes SET node_key = 'VP_East' WHERE team_id = %s AND node_key = 'east_mgr'",
+        (team_id,),
+    )
+    save_goals_slice(
+        pg_conn,
+        team_id,
+        [
+            GoalSliceChange(period="FY27 Q4", dimension_type="custom", dimension_key=hkey, dimension_value="east_mgr", amount=None),
+            GoalSliceChange(period="FY27 Q4", dimension_type="custom", dimension_key=hkey, dimension_value="vp_east", amount=Decimal("2600000")),
+        ],
+        actor_email="owner@hier.test",
+    )
+    hf_mixed = compute_human_forecast(owner_reader, params={"period": "FY27 Q4"}, as_of="2026-11-18")
+    mixed_nodes = {r["node_key"]: r for r in _output_rows(hf_mixed, "hierarchy_rollup")}
+    assert mixed_nodes["VP_East"]["quota"] == 2_600_000.0
+    assert mixed_nodes["VP_East"]["quota_basis"] == "explicit_node"
+    assert mixed_nodes["VP_East"]["quota_buffer"] == 400_000.0
 
 
 # =============================================================================
@@ -882,6 +937,20 @@ def test_pr2_canonical_workspace_timezone_across_all_four_engines(pg_conn: psyco
     # 4) forecast_call
     fc_res = compute_forecast_call(reader, params={"period": "FY27 Q4"}, as_of="2026-11-18")
     assert _output_rows(fc_res, "call_brief")[0]["closed_won_qtd"] == 250_000.0
+
+    # Regression #4b: cadence.build_schedule_layers honors active workspace timezone when program.timezone is unset
+    from packages.human_forecast.engine.cadence import build_schedule_layers
+
+    from forkops_core.time import use_workspace_timezone
+
+    with use_workspace_timezone("Asia/Tokyo"):
+        layers = build_schedule_layers(
+            program={"default_layer_offset_hours": 24, "business_days_only": True},
+            hierarchy_rows=[{"layer_depth": 0, "layer_label": "CRO"}],
+            final_due_at=datetime(2026, 11, 18, 8, 0, tzinfo=UTC),  # 17:00 JST
+        )
+    assert layers[0]["time_label"] == "5 PM JST"
+    assert layers[0]["due_time_local"] == "17:00"
 
 
 # =============================================================================

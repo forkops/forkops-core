@@ -111,7 +111,9 @@ def compute_node_bottom_up_totals(
     children_map = index_children(nodes)
     node_by_key = {str(n["node_key"]): n for n in nodes}
     node_goal_overrides = {
-        str(k): _dec(v) for k, v in (hierarchy_goals or {}).items() if _dec(v) > ZERO
+        str(k).strip().lower(): _dec(v)
+        for k, v in (hierarchy_goals or {}).items()
+        if str(k).strip() and _dec(v) > ZERO
     }
 
     # Index deals by owner_email once
@@ -171,7 +173,7 @@ def compute_node_bottom_up_totals(
                     open_best_case += amt
 
         raw_rep_q = quotas_by_email.get(em or "", ZERO)
-        explicit_leaf_q = node_goal_overrides.get(nk)
+        explicit_leaf_q = node_goal_overrides.get(nk.strip().lower())
         eff_leaf_q = explicit_leaf_q if explicit_leaf_q is not None else raw_rep_q
         leaf_metrics[nk] = {
             "closed_won_qtd": closed_won,
@@ -222,7 +224,7 @@ def compute_node_bottom_up_totals(
             children_q += cm["quota"]
             raw_rep_q += cm["raw_rep_quota"]
             dids.extend(cm["deal_ids"])
-        explicit_override = node_goal_overrides.get(nk)
+        explicit_override = node_goal_overrides.get(nk.strip().lower())
         eff_q = explicit_override if explicit_override is not None else children_q
         q_basis = (
             "explicit_node"
@@ -654,7 +656,7 @@ def compute_hierarchy_rollup(
         top_goal_basis = "explicit_team"
     elif sum_root_effective_quota > ZERO:
         tot_quota = sum_root_effective_quota
-        if any(bottom_up[str(r["node_key"])].get("explicit_node_quota") is not None for r in roots):
+        if len(roots) == 1 and bottom_up[str(roots[0]["node_key"])].get("explicit_node_quota") is not None:
             top_goal_basis = "explicit_node"
         elif has_any_node_override:
             top_goal_basis = "manager_rollup"

@@ -221,6 +221,19 @@ def _is_latest_as_of_day(
     return target_day >= latest_day
 
 
+def _extract_scope_owners(reader: Reader) -> set[str] | None:
+    raw_scope = getattr(reader, "row_scope", None)
+    if not isinstance(raw_scope, Mapping):
+        return None
+    raw_multi = raw_scope.get("owner_emails")
+    if raw_multi is not None:
+        return {str(e).strip().lower() for e in raw_multi if str(e).strip()}
+    single = str(raw_scope.get("owner_email") or "").strip().lower()
+    if single:
+        return {single}
+    return None
+
+
 def _snapshot_goals_for_period(
     reader: Reader,
     snapshot_id: Any,
@@ -235,8 +248,8 @@ def _snapshot_goals_for_period(
     raw_rows = reader.rows("snapshot_goal_rows", snapshot_id)
     actor_role = str(getattr(reader, "actor_role", "owner") or "owner").lower()
     actor_email = (getattr(reader, "actor_email", None) or "").strip().lower()
-    scope_owner = (getattr(reader, "row_scope", {}) or {}).get("owner_email", "").strip().lower()
-    demo_full = bool(allow_demo_full and _is_demo_reader(reader) and not scope_owner)
+    scope_owners = _extract_scope_owners(reader)
+    demo_full = bool(allow_demo_full and _is_demo_reader(reader) and scope_owners is None)
     is_default_selected = pipeline_id == default_pipeline_id
 
     rep_best: dict[str, tuple[int, dict[str, Any]]] = {}
@@ -259,10 +272,12 @@ def _snapshot_goals_for_period(
             rep_email = str(row.get("dimension_value") or "").strip().lower()
             if not rep_email:
                 continue
-            if scope_owner and rep_email != scope_owner:
-                continue
-            if not demo_full and actor_role != "owner" and not scope_owner and actor_email and rep_email != actor_email:
-                continue
+            if scope_owners is not None:
+                if rep_email not in scope_owners:
+                    continue
+            elif not demo_full and actor_role != "owner":
+                if not actor_email or rep_email != actor_email:
+                    continue
             prev = rep_best.get(rep_email)
             if prev is None or prio > prev[0]:
                 rep_best[rep_email] = (
@@ -275,7 +290,7 @@ def _snapshot_goals_for_period(
                     },
                 )
         elif dim_type == "team":
-            if scope_owner:
+            if scope_owners is not None:
                 continue
             if team_best is None or prio > team_best[0]:
                 team_best = (
@@ -356,8 +371,8 @@ def _snapshot_rep_quotas(
     raw_rows = reader.rows("snapshot_goal_rows", snapshot_id)
     actor_role = str(getattr(reader, "actor_role", "owner") or "owner").lower()
     actor_email = (getattr(reader, "actor_email", None) or "").strip().lower()
-    scope_owner = (getattr(reader, "row_scope", {}) or {}).get("owner_email", "").strip().lower()
-    demo_full = bool(allow_demo_full and _is_demo_reader(reader) and not scope_owner)
+    scope_owners = _extract_scope_owners(reader)
+    demo_full = bool(allow_demo_full and _is_demo_reader(reader) and scope_owners is None)
 
     out: list[dict[str, Any]] = []
     for row in raw_rows:
@@ -367,10 +382,12 @@ def _snapshot_rep_quotas(
         if not rep_email:
             continue
         # Enforce Member Quota Visibility identically to forkops_query.v_goals
-        if scope_owner and rep_email != scope_owner:
-            continue
-        if not demo_full and actor_role != "owner" and not scope_owner and actor_email and rep_email != actor_email:
-            continue
+        if scope_owners is not None:
+            if rep_email not in scope_owners:
+                continue
+        elif not demo_full and actor_role != "owner":
+            if not actor_email or rep_email != actor_email:
+                continue
         out.append({
             "rep_email": rep_email,
             "quarter": row["period"],
@@ -427,8 +444,8 @@ def _active_rep_quotas(
     active_ids = {(g["version_id"], g["row_id"]) for g in active}
     actor_role = str(getattr(reader, "actor_role", "owner") or "owner").lower()
     actor_email = (getattr(reader, "actor_email", None) or "").strip().lower()
-    scope_owner = (getattr(reader, "row_scope", {}) or {}).get("owner_email", "").strip().lower()
-    demo_full = bool(allow_demo_full and _is_demo_reader(reader) and not scope_owner)
+    scope_owners = _extract_scope_owners(reader)
+    demo_full = bool(allow_demo_full and _is_demo_reader(reader) and scope_owners is None)
 
     out: list[dict[str, Any]] = []
     for row in reader.rows("goal_version_rows"):
@@ -439,10 +456,12 @@ def _active_rep_quotas(
         rep_email = str(row.get("dimension_value") or "").strip().lower()
         if not rep_email:
             continue
-        if scope_owner and rep_email != scope_owner:
-            continue
-        if not demo_full and actor_role != "owner" and not scope_owner and actor_email and rep_email != actor_email:
-            continue
+        if scope_owners is not None:
+            if rep_email not in scope_owners:
+                continue
+        elif not demo_full and actor_role != "owner":
+            if not actor_email or rep_email != actor_email:
+                continue
         out.append({
             "rep_email": rep_email,
             "quarter": row["period"],
@@ -1803,9 +1822,33 @@ def run_coverage_dashboard_view(
                 "open_pipeline": total["open_pipeline"],
                 "remaining_quota": total["remaining_quota"],
                 "coverage": total["coverage"],
-                "goal_basis": "sample" if sample else ("explicit_team" if current_team_goal else "matched_rep_sum"),
-                "comparison_goal_basis": "sample" if prior_uses_sample else ("explicit_team" if prior_team_goal else "matched_rep_sum"),
-                "reason": "Explicit team target" if current_team_goal else "Portfolio sums of matched goal members; never average rep ratios.",
+                "goal_basis": (
+                    "sample"
+                    if sample
+                    else (
+                        "explicit_team"
+                        if current_team_goal
+                        else ("matched_rep_sum" if members else "missing")
+                    )
+                ),
+                "comparison_goal_basis": (
+                    "sample"
+                    if prior_uses_sample
+                    else (
+                        "explicit_team"
+                        if prior_team_goal
+                        else ("matched_rep_sum" if total.get("comparison_quota") is not None else "missing")
+                    )
+                ),
+                "reason": (
+                    "Explicit team target"
+                    if current_team_goal
+                    else (
+                        "Portfolio sums of matched goal members; never average rep ratios."
+                        if (members or sample)
+                        else "No matched goals for this period."
+                    )
+                ),
             },
             "non_team_reps": non_team,
             "lineage": enriched_team_lineage,

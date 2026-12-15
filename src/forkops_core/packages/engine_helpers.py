@@ -753,6 +753,11 @@ def load_effective_goals_bundle(
     team_best: tuple[int, Decimal, str] | None = None
     hier_key_target = hierarchy_dimension_key(program_slug) if program_slug else None
     hier_best: dict[str, tuple[int, Decimal, str]] = {}
+    visible_by_lower: dict[str, str] | None = (
+        {str(k).strip().lower(): str(k).strip() for k in visible_node_keys if str(k).strip()}
+        if visible_node_keys is not None
+        else None
+    )
 
     for row in effective_rows:
         if _canonical_period_key(row["period"], fy_start_month=fy_m) != target_period_key:
@@ -792,19 +797,21 @@ def load_effective_goals_bundle(
             if team_best is None or prio > team_best[0]:
                 team_best = (prio, amt, src)
         elif dim_type == "custom" and hier_key_target is not None and dim_key.lower() == hier_key_target:
-            node_key = str(row.get("dimension_value") or "").strip()
-            if not node_key:
+            node_key_raw = str(row.get("dimension_value") or "").strip()
+            node_key_norm = dim_val_norm
+            if not node_key_norm:
                 continue
             if actor_role != "owner" and not demo_full:
                 # Non-owners only see hierarchy node targets explicitly inside an authorized subtree
                 # (unscoped members/viewers never see peer/manager custom targets).
-                if scope_owners is None or visible_node_keys is None or node_key not in visible_node_keys:
+                if scope_owners is None or visible_by_lower is None or node_key_norm not in visible_by_lower:
                     continue
-            elif visible_node_keys is not None and node_key not in visible_node_keys:
+            elif visible_by_lower is not None and node_key_norm not in visible_by_lower:
                 continue
-            prev_h = hier_best.get(node_key)
+            canonical_nk = visible_by_lower[node_key_norm] if visible_by_lower is not None else node_key_raw
+            prev_h = hier_best.get(canonical_nk)
             if prev_h is None or prio > prev_h[0]:
-                hier_best[node_key] = (prio, amt, src)
+                hier_best[canonical_nk] = (prio, amt, src)
 
     has_goal_versions = False
     if not (has_active_table_rows or has_hs_rows):
