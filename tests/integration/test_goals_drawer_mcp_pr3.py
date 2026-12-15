@@ -1005,3 +1005,24 @@ def test_pr3_dashboard_builder_entry_point_metadata_and_sample_drawer(pg_conn: p
     assert bundle_team["dash_result"]["overview"]["team_only_no_rep_quotas"] is True
     assert ep_team["missing_q1_goal"] is True
     assert bundle_team["dash_result"]["forward_coverage"]["missing_q1_goal"] is True
+
+
+def test_pr3_zero_cold_start_circular_imports():
+    """Verify every cold-start entrypoint imports cleanly without circular-import crashes."""
+    import subprocess
+    import sys
+
+    for stmt in (
+        "import forkops_core.packages.engine_helpers",
+        "import forkops_core.mcp.executor",
+        "import forkops_core.cli.main",
+        "from forkops_core.goals import build_goals_drawer; assert callable(build_goals_drawer)",
+        "from forkops_core.goals.drawer import build_goals_drawer; assert callable(build_goals_drawer)",
+    ):
+        proc = subprocess.run(
+            [sys.executable, "-c", stmt],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0, f"Cold-start import failed for {stmt!r}:\n{proc.stderr}"
