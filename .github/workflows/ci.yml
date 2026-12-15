@@ -92,7 +92,8 @@ jobs:
                       lp = await s.call_tool('list_packages', {})
                       rp = await s.call_tool('run_package', {'package': 'revenue_pulse', 'include_ui': False})
                       assert len(tools.tools) == 28
-                      assert lp.structured_content['count'] == 7
+                      assert lp.structured_content['count'] == 4
+                      assert {p['name'] for p in lp.structured_content['packages']} == {'revenue_pulse', 'ml_forecast', 'human_forecast', 'forecast_call'}
                       assert rp.structured_content['package']['citation'] == 'revenue_pulse@v1'
 
           anyio.run(smoke)
