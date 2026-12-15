@@ -55,6 +55,7 @@ def compute_ml_forecast(
     sym = fmt.currency_symbol(currency_code)
 
     state = {r["key"]: r["value"] for r in reader.rows("sync_state")}
+    portal_id = str(state.get("hubspot.portal_id") or "").strip()
     history_syncing = is_history_syncing(reader, state)
     selected_pipeline = cfg.get("pipeline") or profile.get("default_pipeline_id") or state.get("hubspot.pipeline_id")
     effective_as_of = as_of or ((params or {}).get("as_of") if isinstance(params, Mapping) else None)
@@ -224,6 +225,7 @@ def compute_ml_forecast(
             "hubspot_id": hid,
             "dealname": str(d.get("dealname") or hid),
             "owner_name": owner_name,
+            "owner_email": owner_email,
             "dealstage": stage_name,
             "close_date": cdate.isoformat() if cdate else None,
             "amount": round(amt, 2),
@@ -235,6 +237,11 @@ def compute_ml_forecast(
             "is_stalled": is_stalled,
             "stage_med": stage_med,
             "calibration_basis": basis,
+            "hubspot_url": (
+                f"https://app.hubspot.com/contacts/{portal_id}/record/0-3/{hid}"
+                if portal_id and hid.isdigit()
+                else None
+            ),
         })
 
     # Second pass: assign risk flags (needs weighted_open total for concentration_risk)
@@ -259,6 +266,7 @@ def compute_ml_forecast(
             "hubspot_id": item["hubspot_id"],
             "dealname": item["dealname"],
             "owner_name": item["owner_name"],
+            "owner_email": item["owner_email"],
             "dealstage": item["dealstage"],
             "close_date": item["close_date"],
             "amount": item["amount"],
@@ -269,6 +277,7 @@ def compute_ml_forecast(
             "days_in_stage": item["days_in_stage"],
             "primary_risk_reason": risk_reason,
             "calibration_basis": item["calibration_basis"],
+            "hubspot_url": item["hubspot_url"],
         })
 
     deal_rows.sort(key=lambda r: (-r["expected_value"], -r["amount"], r["dealname"]))
@@ -493,6 +502,7 @@ def compute_ml_forecast(
                     "hubspot_id",
                     "dealname",
                     "owner_name",
+                    "owner_email",
                     "dealstage",
                     "close_date",
                     "amount",
@@ -502,6 +512,7 @@ def compute_ml_forecast(
                     "slip_count",
                     "days_in_stage",
                     "primary_risk_reason",
+                    "hubspot_url",
                 ],
                 "rows": deal_rows,
                 "row_count": len(deal_rows),

@@ -21,7 +21,7 @@ from forkops_core.time import DEFAULT_FY_START_MONTH, period_bounds
 from forkops_core.time import DEFAULT_TZ as TZ
 
 from ...human_forecast.engine import compute_human_forecast
-from ...human_forecast.engine.compute import _load_forecast_store_data
+from ...human_forecast.engine.compute import _load_forecast_store_data, _resolve_actor_role
 from ...human_forecast.engine.hierarchy import expand_row_scope_for_hierarchy
 from ...mbr_qbr.engine import compute_mbr_qbr
 from ...mbr_qbr.engine.analytics import _index_history_by_deal
@@ -82,6 +82,8 @@ def compute_forecast_call(
     sym = fmt.currency_symbol(currency_code)
 
     state = {r["key"]: r["value"] for r in reader.rows("sync_state")}
+    portal_id = str(state.get("hubspot.portal_id") or "").strip()
+    actor_role, is_owner = _resolve_actor_role(reader)
     history_syncing = is_history_syncing(reader, state)
     selected_pipeline = cfg.get("pipeline") or profile.get("default_pipeline_id") or state.get("hubspot.pipeline_id")
     effective_as_of = as_of or ((params or {}).get("as_of") if isinstance(params, Mapping) else None)
@@ -411,6 +413,7 @@ def compute_forecast_call(
         owner_labels=owner_labels,
         min_docket_deal_amount=min_docket_amt,
         max_docket_deals=max_docket,
+        portal_id=portal_id,
     )
 
     # 7. Trailing Accuracy & Weekly Call Stability Panel
@@ -552,7 +555,7 @@ def compute_forecast_call(
                 "human_verdict_note", "win_probability_pct", "expected_value", "risk_flag",
                 "what_moved_bucket", "what_moved_delta", "what_moved_note",
                 "play_type", "signal_detail", "inspection_question", "recommended_action",
-                "slip_count", "days_in_stage", "concentration_pct",
+                "slip_count", "days_in_stage", "concentration_pct", "hubspot_url",
             ],
             "rows": docket,
             "row_count": len(docket),
@@ -607,6 +610,8 @@ def compute_forecast_call(
             "total_days_in_quarter": call_brief["total_days_in_quarter"],
             "actor_scope_tier": call_brief["actor_scope_tier"],
             "actor_node_key": call_brief["actor_node_key"],
+            "actor_role": actor_role,
+            "can_write": is_owner,
             "actor_claude_thread_url": hf_diag.get("actor_claude_thread_url"),
             "actor_checkin_url": hf_diag.get("actor_checkin_url"),
             "actor_thread_linked": bool(hf_diag.get("actor_thread_linked")),
@@ -618,7 +623,7 @@ def compute_forecast_call(
                     "roster_drift": hf_diag.get("roster_drift"),
                     "program_setup": hf_diag.get("program_setup"),
                 }
-                if call_brief["actor_scope_tier"] == "org" and hf_diag.get("program_setup") is not None
+                if is_owner and call_brief["actor_scope_tier"] == "org" and hf_diag.get("program_setup") is not None
                 else {}
             ),
             "ml_model_comparison": ml_outs.get("model_comparison") or [],

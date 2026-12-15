@@ -13,45 +13,20 @@ import { inferFormat, isUnavailable, toFinite } from './format.js';
 function renderSparkline(doc, values) {
   const nums = values.map(toFinite).filter((n) => n !== null);
   if (nums.length < 2) return null;
-  const min = Math.min(...nums);
-  const max = Math.max(...nums);
-  const span = max - min || 1;
-  const pts = nums.map((v, i) => {
-    const x = Math.round((i / (nums.length - 1)) * 76) + 2;
-    const y = Math.round(18 - ((v - min) / span) * 14);
-    return `${x},${y}`;
-  }).join(' ');
-  const svg = svgEl(doc, 'svg', {
-    class: 'fv-spark',
-    viewBox: '0 0 80 20',
-    width: 80,
-    height: 20,
-    'aria-hidden': 'true',
-  });
-  svg.appendChild(svgEl(doc, 'polyline', {
-    fill: 'none',
-    stroke: C.ink,
-    'stroke-width': 1.5,
-    points: pts,
-  }));
+  const min = Math.min(...nums), span = Math.max(...nums) - min || 1;
+  const pts = nums.map((v, i) => `${Math.round((i / (nums.length - 1)) * 76) + 2},${Math.round(18 - ((v - min) / span) * 14)}`).join(' ');
+  const svg = svgEl(doc, 'svg', { class: 'fv-spark', viewBox: '0 0 80 20', width: 80, height: 20, 'aria-hidden': 'true' });
+  svg.appendChild(svgEl(doc, 'polyline', { fill: 'none', stroke: C.ink, 'stroke-width': 1.5, points: pts }));
   return svg;
 }
 
 function formatKpiLabel(raw) {
   let s = String(raw ?? '').trim().replace(/\s+/g, ' ');
   if (!s) return '';
-  // Keep numeric/currency ranges (e.g. "$50–100K", "$10-25k") together on one line.
-  s = s.replace(/([$€£¥]?\d[\d.,]*[KMBkmb%]?)\s*([\u2013\u2014-])\s*([$€£¥]?\d[\d.,]*[KMBkmb%]?)/g, (_, a, dash, b) => (
-    dash === '-' ? `${a}\u2011${b}` : `${a}\u2060${dash}\u2060${b}`
-  ));
-  // Prevent a lone short token (e.g. "$", "4Q)", "overall") from dangling on its own line in multi-word labels.
-  const parts = s.split(' ');
-  if (parts.length >= 3 && parts[parts.length - 1].length <= 7) {
-    const tail = parts.pop();
-    parts[parts.length - 1] = `${parts[parts.length - 1]}\u00A0${tail}`;
-    s = parts.join(' ');
-  }
-  return s;
+  s = s.replace(/([$€£¥]?\d[\d.,]*[KMBkmb%]?)\s*([\u2013\u2014-])\s*([$€£¥]?\d[\d.,]*[KMBkmb%]?)/g, (_, a, d, b) => (d === '-' ? `${a}\u2011${b}` : `${a}\u2060${d}\u2060${b}`));
+  const p = s.split(' '), n = p.length;
+  if (n > 2 && p[n - 1].length < 8) p.splice(n - 2, 2, `${p[n - 2]}\u00A0${p[n - 1]}`);
+  return p.join(' ');
 }
 
 export function kpiStrip(containerEl, specOrBlock, ctxOrRows) {
@@ -77,7 +52,8 @@ export function kpiStrip(containerEl, specOrBlock, ctxOrRows) {
     if (!it || it.hidden) continue;
     visible.push({ it, i });
   }
-  const hasAnyDelta = visible.some(({ it }) => (it.delta != null && it.delta !== '') || (it.tone && it.tone !== 'neutral'));
+  const badgeTone = (t) => t && t !== 'neutral' && t !== 'info';
+  const hasAnyDelta = visible.some(({ it }) => (it.delta != null && it.delta !== '') || badgeTone(it.tone));
   const strip = el(doc, 'div', { className: 'fv-kpi-strip' });
   for (const { it, i } of visible) {
     const f = it.field;
@@ -92,8 +68,8 @@ export function kpiStrip(containerEl, specOrBlock, ctxOrRows) {
     tile.appendChild(el(doc, 'span', { className: 'fv-kpi-lbl', text: formatKpiLabel(it.label || f || '') }));
     const foot = el(doc, 'div', { className: 'fv-kpi-foot' });
     foot.appendChild(el(doc, 'span', { className: 'fv-kpi-val', text: val }));
-    if (it.delta != null && it.delta !== '') foot.appendChild(el(doc, 'span', { className: `fv-kpi-delta${it.tone ? ' fv-tone-' + it.tone : ''}`, text: String(it.delta) }));
-    else if (it.tone && it.tone !== 'neutral') foot.appendChild(el(doc, 'span', { className: `fv-kpi-delta fv-tone-${it.tone}`, text: it.tone === 'good' ? 'On track' : it.tone === 'bad' ? 'At risk' : 'Watch' }));
+    const hasD = it.delta != null && it.delta !== '';
+    if (hasD || badgeTone(it.tone)) foot.appendChild(el(doc, 'span', { className: `fv-kpi-delta${it.tone ? ' fv-tone-' + it.tone : ''}`, text: hasD ? String(it.delta) : it.tone === 'good' ? 'On track' : it.tone === 'bad' ? 'At risk' : 'Watch' }));
     else if (hasAnyDelta) foot.appendChild(el(doc, 'span', { className: 'fv-kpi-spacer', attrs: { 'aria-hidden': 'true' }, text: '\u00A0' }));
     const spark = Array.isArray(it.sparkline) ? renderSparkline(doc, it.sparkline) : null;
     if (spark) foot.appendChild(spark);

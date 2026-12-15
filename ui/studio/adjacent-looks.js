@@ -27,7 +27,7 @@ const UNIVERSAL_KEYS = new Set([
   'deal_ids_col', 'min_sample', 'collapsible', 'default_collapsed', 'hidden', 'density',
 ]);
 
-export const BASE_DATASET_SCHEMAS = Object.freeze({
+export const BASE_DATASET_SCHEMAS = /* @__PURE__ */ (() => Object.freeze({
   'base:pacing': Object.freeze({
     id: 'base:pacing',
     metric: 'pacing',
@@ -216,7 +216,7 @@ export const BASE_DATASET_SCHEMAS = Object.freeze({
       Object.freeze({ field: 'average_deal_size', label: 'Avg Deal Size', format: 'compactMoney', align: 'right' }),
     ]),
   }),
-});
+}))();
 
 export const STARTER_RECIPES = /* @__PURE__ */ (() => Object.freeze([
   // Zero-SQL canonical Revenue Pulse base:* blocks
@@ -666,11 +666,22 @@ function resolveNativeMetric(block) {
   return raw.startsWith('revenue_pulse:') ? raw.slice('revenue_pulse:'.length) : raw;
 }
 
+const _BT = { i: 'integer', d: 'date', n: 'numeric', t: 'text', b: 'boolean', a: 'text[]' };
+const _BASE_META = {
+  'base:pacing': ['area', 'day:i,date:d,days_remaining:i,bookings:n,won_count:i,prior_quarter_bookings:n,prior_year_bookings:n,plan_target:n,deal_ids:a'],
+  'base:pipeline_movement': ['waterfall', 'key:t,label:t,kind:t,waterfall_type:t,amount:n,signed_amount:n,count:i,running_start:n,running_end:n,deal_ids:a'],
+  'base:coverage': ['bar', 'rep:t,name:t,scope:t,quota:n,closed_won_to_date:n,remaining_quota:n,open_pipeline:n,coverage:n,comparison_coverage:n,coverage_delta:n,implied_attainment_pct:n,status:t,deal_ids:a'],
+  'base:sales_trends': ['combo', 'quarter:t,start:d,end:d,quarter_to_date:b,won_count:i,won_amount:n,average_deal_size:n,median_deal_size:n,median_cycle_days:n,deal_ids:a'],
+  'base:where_we_win': ['bar', 'dimension:t,value:t,closed_count:i,won_count:i,won_amount:n,win_rate_pct:n,dollar_win_rate_pct:n,share_of_won_pct:n,average_deal_size:n,median_cycle_days:n,open_amount:n,open_count:i,win_rate_delta_pts:n,deal_ids:a'],
+};
+const _baseSchemaLite = (id) => ({
+  dataset: id,
+  columns: _BASE_META[id][1].split(',').map((s) => { const [name, tc] = s.split(':'); return { name, type: _BT[tc], label: cleanLabel(name) }; }),
+  lineage_col: 'deal_ids',
+});
+
 function normalizeSchema(datasetSchema, block) {
-  if (typeof datasetSchema === 'string' && BASE_DATASET_SCHEMAS[datasetSchema]) {
-    const s = BASE_DATASET_SCHEMAS[datasetSchema];
-    return { dataset: s.id, columns: s.columns.map((c) => ({ ...c })), lineage_col: s.lineage_col };
-  }
+  if (typeof datasetSchema === 'string' && _BASE_META[datasetSchema]) return _baseSchemaLite(datasetSchema);
   if (datasetSchema && typeof datasetSchema === 'object') {
     let cols = [];
     if (Array.isArray(datasetSchema.columns) && datasetSchema.columns.length > 0) {
@@ -698,12 +709,8 @@ function normalizeSchema(datasetSchema, block) {
       lineage_col: datasetSchema.lineage_col || (cols.some((c) => c.name === 'deal_ids') ? 'deal_ids' : null),
     };
   }
-  // Fallback: check BASE_DATASET_SCHEMAS via block.dataset or native_card metric
   const dsKey = typeof block?.dataset === 'string' ? block.dataset : (block?.kind === 'native_card' ? 'base:' + resolveNativeMetric(block) : null);
-  if (dsKey && BASE_DATASET_SCHEMAS[dsKey]) {
-    const s = BASE_DATASET_SCHEMAS[dsKey];
-    return { dataset: s.id, columns: s.columns.map((c) => ({ ...c })), lineage_col: s.lineage_col };
-  }
+  if (dsKey && _BASE_META[dsKey]) return _baseSchemaLite(dsKey);
   // Infer minimal columns from block fields if no schema supplied
   const inferred = [];
   const seen = new Set();
@@ -1029,44 +1036,15 @@ function mapBlockToKind(block, targetKind, targetVariant, schema, cols) {
   return stripUndefined(out);
 }
 
+const _pairs = (s) => s.split('|').map((x) => { const i = x.indexOf(':'); return { value: x.slice(0, i), label: x.slice(i + 1) }; });
 const KIND_VARIANTS = {
-  bar: [
-    { value: 'horizontal', label: 'Horizontal' },
-    { value: 'vertical', label: 'Vertical' },
-    { value: 'ranked', label: 'Ranked' },
-    { value: 'grouped', label: 'Grouped' },
-    { value: 'stacked', label: 'Stacked' },
-    { value: 'stacked_100', label: '100% Stacked' },
-    { value: 'bullet', label: 'Bullet' },
-  ],
-  line: [
-    { value: 'default', label: 'Straight' },
-    { value: 'smooth', label: 'Smooth' },
-    { value: 'stepped', label: 'Stepped' },
-  ],
-  area: [
-    { value: 'default', label: 'Straight' },
-    { value: 'smooth', label: 'Smooth' },
-    { value: 'stepped', label: 'Stepped' },
-    { value: 'stacked', label: 'Stacked' },
-    { value: 'stacked_100', label: '100% Stacked' },
-  ],
-  funnel: [
-    { value: 'default', label: 'Centered Funnel' },
-    { value: 'ranked', label: 'Conversion Ladder' },
-  ],
-  geo_map: [
-    { value: 'albers', label: 'Albers Map' },
-    { value: 'hex', label: 'Hex Tiles' },
-  ],
-  distribution: [
-    { value: 'default', label: 'Histogram' },
-    { value: 'dot', label: 'Strip / Dot' },
-  ],
-  dumbbell: [
-    { value: 'default', label: 'Dumbbell' },
-    { value: 'slope', label: 'Slope' },
-  ],
+  bar: _pairs('horizontal:Horizontal|vertical:Vertical|ranked:Ranked|grouped:Grouped|stacked:Stacked|stacked_100:100% Stacked|bullet:Bullet'),
+  line: _pairs('default:Straight|smooth:Smooth|stepped:Stepped'),
+  area: _pairs('default:Straight|smooth:Smooth|stepped:Stepped|stacked:Stacked|stacked_100:100% Stacked'),
+  funnel: _pairs('default:Centered Funnel|ranked:Conversion Ladder'),
+  geo_map: _pairs('albers:Albers Map|hex:Hex Tiles'),
+  distribution: _pairs('default:Histogram|dot:Strip / Dot'),
+  dumbbell: _pairs('default:Dumbbell|slope:Slope'),
 };
 
 function currentBarVariant(block) {
@@ -1088,7 +1066,7 @@ export function getAdjacentLooks(block, datasetSchema = null) {
   const schema = normalizeSchema(datasetSchema, b);
   const cols = classifyColumns(schema);
   const isNativeCard = kind === 'native_card';
-  const isNonDataNative = kind === 'native_story' || kind === 'native_kpi_strip' || kind === 'callout' || kind === 'custom_sandbox' || kind === 'editorial_html';
+  const isNonDataNative = /^(?:native_story|native_kpi_strip|callout|custom_sandbox|editorial_html)$/.test(kind);
 
   const visual = [];
   const addVis = (opt) => {
@@ -1100,66 +1078,39 @@ export function getAdjacentLooks(block, datasetSchema = null) {
     );
     visual.push({ ...opt, isCurrent });
   };
+  const av = (id, k, v, label, description, category) => addVis({ id, kind: k, variant: v, label, description, category });
 
   if (isNativeCard) {
     const metric = resolveNativeMetric(b);
-    const baseSchema = BASE_DATASET_SCHEMAS[`base:${metric}`];
-    addVis({
-      id: 'native_both',
-      kind: 'native_card',
-      label: 'Editorial Card (Chart + Table)',
-      description: 'Default Revenue Pulse bespoke SVG chart and table.',
-      category: 'Native Editorial',
-      isNative: true,
-      patch: { display: 'both' },
-    });
-    addVis({
-      id: 'native_chart',
-      kind: 'native_card',
-      label: 'Editorial Card (Chart Only)',
-      description: 'Bespoke Revenue Pulse chart without detail table.',
-      category: 'Native Editorial',
-      isNative: true,
-      patch: { display: 'chart' },
-    });
-    addVis({
-      id: 'native_table',
-      kind: 'native_card',
-      label: 'Editorial Card (Table Only)',
-      description: 'Bespoke Revenue Pulse detail table only.',
-      category: 'Native Editorial',
-      isNative: true,
-      patch: { display: 'table' },
-    });
-    if (baseSchema) {
-      const defKind = baseSchema.default_promotion.kind;
+    const dsId = `base:${metric}`;
+    const baseMeta = _BASE_META[dsId];
+    for (const [dp, lbl, desc] of [
+      ['both', 'Editorial Card (Chart + Table)', 'Default Revenue Pulse bespoke SVG chart and table.'],
+      ['chart', 'Editorial Card (Chart Only)', 'Bespoke Revenue Pulse chart without detail table.'],
+      ['table', 'Editorial Card (Table Only)', 'Bespoke Revenue Pulse detail table only.'],
+    ]) {
+      addVis({ id: `native_${dp}`, kind: 'native_card', label: lbl, description: desc, category: 'Native Editorial', isNative: true, patch: { display: dp } });
+    }
+    if (baseMeta) {
+      const defKind = baseMeta[0];
       const promoteCandidates = [
-        { kind: defKind, label: `Promote to ${cleanLabel(defKind)}`, description: `Reshape using governed base:${metric} dataset (zero SQL).` },
-        { kind: 'bar', variant: 'ranked', label: 'Ranked Horizontal Bar', description: `Promote base:${metric} to a ranked bar chart.` },
-        { kind: 'bar', variant: 'vertical', label: 'Column Chart', description: `Promote base:${metric} to vertical columns.` },
-        { kind: 'line', variant: 'smooth', label: 'Smooth Line', description: `Promote base:${metric} to a smooth trend line.` },
-        { kind: 'area', variant: 'default', label: 'Area Chart', description: `Promote base:${metric} to a filled area chart.` },
-        ...(metric === 'pipeline_movement' ? [{ kind: 'waterfall', label: 'Waterfall Bridge', description: 'Floating bridge from starting to ending pipeline.' }] : []),
-        ...(cols.numeric.length >= 2 ? [{ kind: 'combo', label: 'Combo (Bar + Line)', description: `Dual-axis bar and line over base:${metric}.` }] : []),
-        ...(metric === 'coverage' || metric === 'pacing' ? [{ kind: 'dumbbell', label: 'Before vs. After Dumbbell', description: 'Direct comparison vs. prior period.' }] : []),
-        ...(metric === 'where_we_win' || metric === 'coverage' ? [{ kind: 'scatter', label: 'Scatter / Bubble', description: 'Compare two metrics simultaneously.' }] : []),
-        { kind: 'table', label: 'Interactive Table', description: `Promote base:${metric} to a sortable, searchable table.` },
+        [defKind, '', `Promote to ${cleanLabel(defKind)}`, `Reshape using governed ${dsId} dataset (zero SQL).`],
+        ['bar', 'ranked', 'Ranked Horizontal Bar', `Promote ${dsId} to a ranked bar chart.`],
+        ['bar', 'vertical', 'Column Chart', `Promote ${dsId} to vertical columns.`],
+        ['line', 'smooth', 'Smooth Line', `Promote ${dsId} to a smooth trend line.`],
+        ['area', 'default', 'Area Chart', `Promote ${dsId} to a filled area chart.`],
+        ...(metric === 'pipeline_movement' ? [['waterfall', '', 'Waterfall Bridge', 'Floating bridge from starting to ending pipeline.']] : []),
+        ...(cols.numeric.length >= 2 ? [['combo', '', 'Combo (Bar + Line)', `Dual-axis bar and line over ${dsId}.`]] : []),
+        ...(metric === 'coverage' || metric === 'pacing' ? [['dumbbell', '', 'Before vs. After Dumbbell', 'Direct comparison vs. prior period.']] : []),
+        ...(metric === 'where_we_win' || metric === 'coverage' ? [['scatter', '', 'Scatter / Bubble', 'Compare two metrics simultaneously.']] : []),
+        ['table', '', 'Interactive Table', `Promote ${dsId} to a sortable, searchable table.`],
       ];
       const seenPromo = new Set();
-      for (const pc of promoteCandidates) {
-        const key = `${pc.kind}:${pc.variant || 'default'}`;
+      for (const [pk, pv0, lbl, desc] of promoteCandidates) {
+        const pv = pv0 || 'default', key = `${pk}:${pv}`;
         if (seenPromo.has(key)) continue;
         seenPromo.add(key);
-        addVis({
-          id: `promote_${pc.kind}_${pc.variant || 'default'}`,
-          kind: pc.kind,
-          variant: pc.variant || 'default',
-          label: pc.label,
-          description: pc.description,
-          category: 'Reshape (Base Dataset)',
-          promoteFromNative: true,
-          dataset: baseSchema.id,
-        });
+        addVis({ id: `promote_${pk}_${pv}`, kind: pk, variant: pv, label: lbl, description: desc, category: 'Reshape (Base Dataset)', promoteFromNative: true, dataset: dsId });
       }
     }
   } else if (!isNonDataNative) {
@@ -1168,103 +1119,69 @@ export function getAdjacentLooks(block, datasetSchema = null) {
     const hasMultiDim = cols.categorical.length >= 2 || (cols.date.length >= 1 && cols.categorical.length >= 1);
     const hasMultiNum = cols.numeric.length >= 2;
     const isTimeLike = cols.date.length > 0;
+    const T = 'Trend', C = 'Comparison', P = 'Composition', F = 'Flow';
 
     if (hasDim && hasNum) {
       if (isTimeLike) {
-        addVis({ id: 'line_default', kind: 'line', variant: 'default', label: 'Line Chart', description: 'Track trend progression across periods.', category: 'Trend' });
-        addVis({ id: 'line_smooth', kind: 'line', variant: 'smooth', label: 'Smooth Line', description: 'Curved trend line across periods.', category: 'Trend' });
-        addVis({ id: 'area_default', kind: 'area', variant: 'default', label: 'Area Chart', description: 'Filled cumulative trend area.', category: 'Trend' });
-        addVis({ id: 'line_stepped', kind: 'line', variant: 'stepped', label: 'Stepped Line', description: 'Step-change progression across intervals.', category: 'Trend' });
+        av('line_default', 'line', 'default', 'Line Chart', 'Track trend progression across periods.', T);
+        av('line_smooth', 'line', 'smooth', 'Smooth Line', 'Curved trend line across periods.', T);
+        av('area_default', 'area', 'default', 'Area Chart', 'Filled cumulative trend area.', T);
+        av('line_stepped', 'line', 'stepped', 'Stepped Line', 'Step-change progression across intervals.', T);
       }
-      addVis({ id: 'bar_horizontal', kind: 'bar', variant: 'horizontal', label: 'Horizontal Bar', description: 'Compare categories with clear label room.', category: 'Comparison' });
-      addVis({ id: 'bar_ranked', kind: 'bar', variant: 'ranked', label: 'Ranked Bar', description: 'Horizontal bars auto-sorted highest to lowest.', category: 'Comparison' });
-      addVis({ id: 'bar_vertical', kind: 'bar', variant: 'vertical', label: 'Column Chart', description: 'Vertical bars ideal for ordered intervals.', category: 'Comparison' });
-      if (hasMultiNum || b.target !== undefined || b.target_col) {
-        addVis({ id: 'bar_bullet', kind: 'bar', variant: 'bullet', label: 'Bullet Chart', description: 'Horizontal bars against target tracks.', category: 'Comparison' });
-      }
+      av('bar_horizontal', 'bar', 'horizontal', 'Horizontal Bar', 'Compare categories with clear label room.', C);
+      av('bar_ranked', 'bar', 'ranked', 'Ranked Bar', 'Horizontal bars auto-sorted highest to lowest.', C);
+      av('bar_vertical', 'bar', 'vertical', 'Column Chart', 'Vertical bars ideal for ordered intervals.', C);
+      if (hasMultiNum || b.target !== undefined || b.target_col) av('bar_bullet', 'bar', 'bullet', 'Bullet Chart', 'Horizontal bars against target tracks.', C);
       if (hasMultiDim || b.series) {
-        addVis({ id: 'bar_grouped', kind: 'bar', variant: 'grouped', label: 'Grouped Bar', description: 'Side-by-side series comparison.', category: 'Composition' });
-        addVis({ id: 'bar_stacked', kind: 'bar', variant: 'stacked', label: 'Stacked Bar', description: 'Total and part-to-whole composition.', category: 'Composition' });
-        addVis({ id: 'bar_stacked_100', kind: 'bar', variant: 'stacked_100', label: '100% Stacked Bar', description: 'Relative share across categories.', category: 'Composition' });
-        addVis({ id: 'area_stacked', kind: 'area', variant: 'stacked', label: 'Stacked Area', description: 'Cumulative series volume over time.', category: 'Composition' });
+        av('bar_grouped', 'bar', 'grouped', 'Grouped Bar', 'Side-by-side series comparison.', P);
+        av('bar_stacked', 'bar', 'stacked', 'Stacked Bar', 'Total and part-to-whole composition.', P);
+        av('bar_stacked_100', 'bar', 'stacked_100', '100% Stacked Bar', 'Relative share across categories.', P);
+        av('area_stacked', 'area', 'stacked', 'Stacked Area', 'Cumulative series volume over time.', P);
       }
       if (!isTimeLike) {
-        addVis({ id: 'line_default', kind: 'line', variant: 'default', label: 'Line Chart', description: 'Connect category values sequentially.', category: 'Trend' });
-        addVis({ id: 'area_default', kind: 'area', variant: 'default', label: 'Area Chart', description: 'Filled line profile.', category: 'Trend' });
+        av('line_default', 'line', 'default', 'Line Chart', 'Connect category values sequentially.', T);
+        av('area_default', 'area', 'default', 'Area Chart', 'Filled line profile.', T);
       }
-      addVis({ id: 'funnel_default', kind: 'funnel', variant: 'default', label: 'Funnel', description: 'Stage-to-stage conversion and drop-off.', category: 'Flow' });
-      addVis({ id: 'funnel_ranked', kind: 'funnel', variant: 'ranked', label: 'Conversion Ladder', description: 'Left-aligned stage conversion bars.', category: 'Flow' });
+      av('funnel_default', 'funnel', 'default', 'Funnel', 'Stage-to-stage conversion and drop-off.', F);
+      av('funnel_ranked', 'funnel', 'ranked', 'Conversion Ladder', 'Left-aligned stage conversion bars.', F);
     }
-
-    if (cols.hasWaterfallType || kind === 'waterfall') {
-      addVis({ id: 'waterfall_default', kind: 'waterfall', variant: 'default', label: 'Waterfall Bridge', description: 'Floating positive/negative bridge steps.', category: 'Flow' });
-    }
+    if (cols.hasWaterfallType || kind === 'waterfall') av('waterfall_default', 'waterfall', 'default', 'Waterfall Bridge', 'Floating positive/negative bridge steps.', F);
     if (hasDim && hasMultiNum) {
-      addVis({ id: 'combo_default', kind: 'combo', variant: 'default', label: 'Combo (Bar + Line)', description: 'Compare two measures on dual axes.', category: 'Comparison' });
-      addVis({ id: 'dumbbell_default', kind: 'dumbbell', variant: 'default', label: 'Dumbbell Delta', description: 'Compare start vs. end values per category.', category: 'Comparison' });
+      av('combo_default', 'combo', 'default', 'Combo (Bar + Line)', 'Compare two measures on dual axes.', C);
+      av('dumbbell_default', 'dumbbell', 'default', 'Dumbbell Delta', 'Compare start vs. end values per category.', C);
     }
-    if (hasMultiNum) {
-      addVis({ id: 'scatter_default', kind: 'scatter', variant: 'default', label: 'Scatter / Bubble', description: 'Plot correlation between two numeric columns.', category: 'Correlation' });
-    }
-    if (hasMultiDim && hasNum) {
-      addVis({ id: 'heatmap_default', kind: 'heatmap', variant: 'default', label: 'Cohort Heatmap', description: '2D color-intensity matrix across two dimensions.', category: 'Matrix' });
-    }
+    if (hasMultiNum) av('scatter_default', 'scatter', 'default', 'Scatter / Bubble', 'Plot correlation between two numeric columns.', 'Correlation');
+    if (hasMultiDim && hasNum) av('heatmap_default', 'heatmap', 'default', 'Cohort Heatmap', '2D color-intensity matrix across two dimensions.', 'Matrix');
     if (cols.geo.length > 0 && hasNum) {
-      addVis({ id: 'geo_albers', kind: 'geo_map', variant: 'albers', label: 'US Albers Map', description: 'Geographic choropleth map.', category: 'Geo' });
-      addVis({ id: 'geo_hex', kind: 'geo_map', variant: 'hex', label: 'US Hex Tile Map', description: 'Equal-area hex tile map.', category: 'Geo' });
+      av('geo_albers', 'geo_map', 'albers', 'US Albers Map', 'Geographic choropleth map.', 'Geo');
+      av('geo_hex', 'geo_map', 'hex', 'US Hex Tile Map', 'Equal-area hex tile map.', 'Geo');
     }
     if (hasNum) {
-      addVis({ id: 'dist_default', kind: 'distribution', variant: 'default', label: 'Distribution Histogram', description: 'Value frequency bins with median & IQR.', category: 'Distribution' });
-      addVis({ id: 'dist_dot', kind: 'distribution', variant: 'dot', label: 'Strip / Dot Plot', description: 'Individual record spread across lanes.', category: 'Distribution' });
-      addVis({ id: 'kpi_strip_default', kind: 'kpi_strip', variant: 'default', label: 'KPI Strip', description: 'Headline metric summary tiles.', category: 'Summary' });
+      av('dist_default', 'distribution', 'default', 'Distribution Histogram', 'Value frequency bins with median & IQR.', 'Distribution');
+      av('dist_dot', 'distribution', 'dot', 'Strip / Dot Plot', 'Individual record spread across lanes.', 'Distribution');
+      av('kpi_strip_default', 'kpi_strip', 'default', 'KPI Strip', 'Headline metric summary tiles.', 'Summary');
     }
-    // Table is always compatible with any dataset
-    addVis({ id: 'table_default', kind: 'table', variant: 'default', label: 'Data Table', description: 'Sortable, searchable table with CSV export.', category: 'Table' });
+    av('table_default', 'table', 'default', 'Data Table', 'Sortable, searchable table with CSV export.', 'Table');
   }
-
-  const sortOptions = kind === 'dumbbell'
-    ? [
-        { value: 'none', label: 'Original order' },
-        { value: 'delta_desc', label: 'Largest change' },
-        { value: 'end_desc', label: 'Highest end value' },
-      ]
-    : [
-        { value: 'none', label: 'Original order' },
-        { value: 'value_desc', label: 'Value (high → low)' },
-        { value: 'value_asc', label: 'Value (low → high)' },
-        { value: 'label_asc', label: 'Label (A → Z)' },
-        { value: 'label_desc', label: 'Label (Z → A)' },
-      ];
 
   return {
     schema,
     visual,
     organization: {
-      fields: {
-        all: cols.all,
-        numeric: cols.numeric,
-        categorical: cols.categorical,
-        date: cols.date,
-        geo: cols.geo,
-      },
+      fields: { all: cols.all, numeric: cols.numeric, categorical: cols.categorical, date: cols.date, geo: cols.geo },
       display: {
         supported: CHART_KINDS.has(kind) || isNativeCard,
         current: b.display || (isNativeCard ? 'both' : 'chart'),
-        options: [
-          { value: 'chart', label: 'Chart' },
-          { value: 'both', label: 'Chart + Table' },
-          { value: 'table', label: 'Table' },
-        ],
+        options: _pairs('chart:Chart|both:Chart + Table|table:Table'),
       },
       sort: {
         supported: STANDARD_SORT_KINDS.has(kind) || kind === 'dumbbell',
         current: typeof b.sort === 'string' ? b.sort : (b.sort && typeof b.sort === 'object' ? `${b.sort.field}:${b.sort.dir || 'asc'}` : 'none'),
-        options: sortOptions,
+        options: _pairs(kind === 'dumbbell'
+          ? 'none:Original order|delta_desc:Largest change|end_desc:Highest end value'
+          : 'none:Original order|value_desc:Value (high → low)|value_asc:Value (low → high)|label_asc:Label (A → Z)|label_desc:Label (Z → A)'),
       },
-      span: {
-        current: Number.isInteger(b.span) ? b.span : 12,
-        options: [4, 6, 8, 12],
-      },
+      span: { current: Number.isInteger(b.span) ? b.span : 12, options: [4, 6, 8, 12] },
       supportsLimit: kind === 'bar',
       supportsSeries: kind === 'bar' || kind === 'line' || kind === 'area',
     },
@@ -1272,31 +1189,15 @@ export function getAdjacentLooks(block, datasetSchema = null) {
       number_format: {
         supported: NUMBER_FORMAT_KINDS.has(kind),
         current: b.number_format || 'auto',
-        options: [
-          { value: 'auto', label: 'Auto' },
-          { value: 'compact', label: 'Compact ($1.2M)' },
-          { value: 'exact', label: 'Exact ($1,200,000)' },
-          { value: 'percent', label: 'Percent (42.5%)' },
-          { value: 'integer', label: 'Integer (1,200)' },
-        ],
+        options: _pairs('auto:Auto|compact:Compact ($1.2M)|exact:Exact ($1,200,000)|percent:Percent (42.5%)|integer:Integer (1,200)'),
       },
       density: {
         current: b.density || 'comfortable',
-        options: [
-          { value: 'compact', label: 'Compact' },
-          { value: 'comfortable', label: 'Comfortable' },
-          { value: 'spacious', label: 'Spacious' },
-        ],
+        options: _pairs('compact:Compact|comfortable:Comfortable|spacious:Spacious'),
       },
-      show_values: {
-        supported: SHOW_VALUES_KINDS.has(kind),
-        current: b.show_values === true,
-      },
+      show_values: { supported: SHOW_VALUES_KINDS.has(kind), current: b.show_values === true },
       variants: KIND_VARIANTS[kind] || [],
-      collapsible: {
-        supported: true,
-        current: Boolean(b.collapsible),
-      },
+      collapsible: { supported: true, current: Boolean(b.collapsible) },
     },
   };
 }

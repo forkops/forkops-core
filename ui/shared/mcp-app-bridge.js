@@ -235,6 +235,10 @@ export class App {
         let height;
         if (body && typeof body.getBoundingClientRect === 'function') {
           height = Math.ceil(body.getBoundingClientRect().height);
+          const rootEl = typeof doc.getElementById === 'function' ? doc.getElementById('package-root') : null;
+          if (rootEl && !rootEl.hidden && typeof rootEl.scrollHeight === 'number' && rootEl.scrollHeight > height) {
+            height = Math.ceil(rootEl.scrollHeight);
+          }
         } else {
           const prev = el.style.height;
           el.style.height = 'max-content';

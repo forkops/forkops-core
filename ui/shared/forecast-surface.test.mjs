@@ -1891,3 +1891,313 @@ test('P1-1: stock_views_modified disables forecast-surface hijack; view_id & out
   diagTab.click();
   assert(dom2.host.textContent.includes('Stage calibration'), 'Clicking outer tab must switch forecast-surface to stages screen');
 });
+
+test('Tracks 1-4 Visual Polish: meter monotonic labels, dots<=12, Org Viewer RBAC, focus guard, call_ledger, agenda priority, deal inspection & openLink', () => {
+  const { window, doc, host } = makeDom();
+  const openedUrls = [];
+  let focusCalls = 0;
+  // Simulate Chrome iframe where userActivation.isActive is false (synthetic click / async render)
+  Object.defineProperty(doc, 'defaultView', { value: { navigator: { userActivation: { isActive: false } } }, configurable: true });
+  const origFocus = window.HTMLElement.prototype.focus;
+  window.HTMLElement.prototype.focus = function () { focusCalls++; return origFocus?.apply(this, arguments); };
+
+  const fc = makeForecastCallPayload('org');
+  // Set FairHarbor-style numbers where Model P50 ($975.7K) > Quota ($750K) and 9 of 9 submitted
+  fc.datasets.call_brief.rows[0] = {
+    ...fc.datasets.call_brief.rows[0],
+    quota: 750000, closed_won_qtd: 269000, human_call: 758000, human_commit: 650000, human_best_case: 925000,
+    model_p50: 975654.93, model_p10: 687000, model_p90: 1249000, wow_call_delta: 48000,
+    submitted_nodes: 9, total_nodes: 9, overdue_nodes: 0, stale_nodes: 0,
+    dollars_at_risk: 1460000, active_play_count: 9, movement_window_label: 'Since locked cycle 2026-W46 (2026-11-11 -> 2026-11-18)',
+  };
+  fc.datasets.agenda_queue.rows[0] = {
+    ...fc.datasets.agenda_queue.rows[0],
+    quota: 750000, closed_won_qtd: 269000, commit_amount: 650000, most_likely_amount: 758000, best_case_amount: 925000,
+    human_call: 758000, model_p50: 975654.93, dollars_at_risk: 1460000, active_play_count: 9, wow_delta: 48000,
+    top_inspection_focus: '$217.7K below Model P50 · $1.46M at risk (9 plays)', submission_status: 'submitted_on_time', has_submission: true,
+  };
+  fc.datasets.agenda_queue.rows[3] = {
+    ...fc.datasets.agenda_queue.rows[3],
+    priority_rank: 1, dollars_at_risk: 789000, active_play_count: 3, wow_delta: 29000,
+    top_inspection_focus: '$159.7K below Model P50', submission_status: 'submitted_late', has_submission: true,
+  };
+  fc.datasets.deal_inspection_docket.rows[0] = {
+    ...fc.datasets.deal_inspection_docket.rows[0],
+    play_type: 'commit_vs_model_audit', what_moved_bucket: 'pulled_in', concentration_pct: 32.0,
+    inspection_question: 'What backup path covers this deal if legal slips?',
+    recommended_action: 'Assign exec sponsor by Friday.',
+    hubspot_url: 'https://app.hubspot.com/contacts/12345/record/0-3/990006',
+  };
+  fc.datasets.call_movement_summary.rows = [
+    { step_id: 'start_open', step: 'Started', amount: 1260000, gross_amount: 1260000, step_type: 'start' },
+    { step_id: 'new', step: 'New', amount: 358000, gross_amount: 358000, step_type: 'delta' },
+    { step_id: 'pulled_in', step: 'Pulled in', amount: 94000, gross_amount: 94000, step_type: 'delta' },
+    { step_id: 'closed_won', step: 'Won', amount: -156000, gross_amount: 156000, step_type: 'delta' },
+    { step_id: 'end_open', step: 'Still open', amount: 1554000, gross_amount: 1554000, step_type: 'total' },
+  ];
+  fc.datasets.call_decisions_ledger = {
+    rows: [
+      { entry_type: 'call_override', node_key: 'east', display_name: 'East Region', owner_email: 'east@acme.com', amount: -8000, category: 'call_override', status: 'recorded', detail: 'Haircut East -$8K on legal timing.' },
+      { entry_type: 'deal_verdict', node_key: 'east', display_name: 'East Region', owner_email: 'east@acme.com', hubspot_id: 'd_apex', amount: null, category: 'commit', status: 'confirmed', detail: 'Hold in commit with exec sponsor call.' },
+      { entry_type: 'call_action', node_key: 'west', display_name: 'West Region', owner_email: 'marcus@acme.com', due_date: '2026-11-25', category: 'action', status: 'open', detail: 'Lock executive sponsor ROI review.' },
+    ],
+  };
+  fc.datasets.trailing_accuracy_panel = {
+    rows: [
+      { panel_section: 'weekly_stability', fiscal_period: 'FY27 Q4', cycle_label: 'Wk 2 · Nov 11', cycle_status: 'locked', human_call: 710000, commit_amount: 595000, wow_delta: null },
+      { panel_section: 'weekly_stability', fiscal_period: 'FY27 Q4', cycle_label: 'Wk 3 · Nov 18', cycle_status: 'open', human_call: 758000, commit_amount: 650000, wow_delta: 48000 },
+      { panel_section: 'overall_benchmark', fiscal_period: 'All Completed', cycle_label: 'Benchmark', cycle_status: 'ok', human_mape_pct: 7.1, human_bias_pct: 2.9, model_mape_pct: 79.5, commit_hit_rate_pct: 100 },
+    ],
+  };
+
+  const ctrl = renderForecastSurface(doc, host, fc, { openLink: u => openedUrls.push(u) });
+
+  // 1. Meter monotonic left-to-right order: $750K quota sits in .center (left) and $975.7K model sits in .t-r (right)
+  const centerLbl = host.querySelector('.gauge .tick-label.center');
+  const rightLbl = host.querySelector('.gauge .tick-label.t-r');
+  assert(centerLbl?.textContent.includes('$750K') && centerLbl.textContent.includes('quota'), 'Quota ($750K) must sit left of higher Model P50 ($975.7K)');
+  assert(rightLbl?.textContent.includes('$975.7K') && rightLbl.textContent.includes('model'), 'Model P50 ($975.7K) must own right anchor when > Quota');
+
+  // 2. Exact 9 dots for 9 of 9 submitted (no 7-dot mismatch <= 12)
+  assert.equal(host.querySelectorAll('.progress svg circle').length, 9);
+
+  // 3. Command Center strip on forecast_call Home shows risk, WoW, docket, decisions
+  const stripTxt = host.querySelector('.cmd-strip')?.textContent || '';
+  assert(stripTxt.includes('$1.46M') && stripTxt.includes('at risk') && stripTxt.includes('+$48K') && stripTxt.includes('on docket') && stripTxt.includes('3decisions') || stripTxt.includes('decisions'));
+
+  // 4. Options exposes Deal inspection docket & Call decisions & ledger directly
+  host.querySelector('[data-go="options"]').click();
+  assert(host.querySelector('[data-go="odds"]')?.textContent.includes('Deal inspection docket'));
+  assert(host.querySelector('[data-go="call_ledger"]')?.textContent.includes('Call decisions'));
+
+  // 5. Bridge shows movement window subtitle & New + Pulled in + Won summary
+  host.querySelector('[data-go="bridge"]').click();
+  assert(host.textContent.includes('Since locked cycle 2026-W46'));
+  assert(host.textContent.includes('New $358K') && host.textContent.includes('Pulled in $94K') && host.textContent.includes('Won $156K'));
+
+  // 6. Agenda Queue supports Priority toggle with #1 rank badge & focus text
+  host.querySelector('[data-go="home"]').click();
+  host.querySelector('[data-go="roll"]').click();
+  assert(host.textContent.includes('$217.7K below Model P50'));
+  host.querySelector('[data-go="rsort1"]').click();
+  assert.equal(host.querySelector('.pri-badge')?.textContent, '#1');
+
+  // 7. Deal detail shows inspection_question, recommended_action, and live Open in HubSpot link
+  host.querySelector('[data-go="home"]').click();
+  host.querySelector('[data-go="odds"]').click();
+  host.querySelector('[data-go="deal_detail:d_apex"]').click();
+  assert(host.textContent.includes('What backup path covers this deal if legal slips?'));
+  assert(host.textContent.includes('Assign exec sponsor by Friday.'));
+  const hsBtn = host.querySelector('[data-go^="open_url:"]');
+  assert(hsBtn && hsBtn.textContent.includes('Open in HubSpot'));
+  hsBtn.click();
+  assert.deepEqual(openedUrls, ['https://app.hubspot.com/contacts/12345/record/0-3/990006']);
+
+  // 8. call_ledger_and_accuracy view renders all 3 decisions + weekly stability + Human vs Model MAPE benchmark
+  ctrl.setView('call_ledger_and_accuracy');
+  assert.equal(host.querySelector('h2').textContent, 'Call ledger & accuracy');
+  assert(host.textContent.includes('Haircut East -$8K on legal timing.'));
+  assert(host.textContent.includes('Lock executive sponsor ROI review.'));
+  assert(host.textContent.includes('Due Nov 25'));
+  assert(host.textContent.includes('Wk 2 · Nov 11') && host.textContent.includes('+$48K WoW'));
+  assert(host.textContent.includes('Human MAPE 7.1%') && host.textContent.includes('Model MAPE 79.5%'));
+
+  // 9. Empty notes hides "Synthesize in Claude"
+  host.querySelector('[data-go="home"]').click();
+  host.querySelector('[data-go="options"]').click();
+  host.querySelector('[data-go="notes"]').click();
+  assert(!host.querySelector('[data-go="ask_notes"]'), 'Empty Field notes must not show enabled Synthesize in Claude');
+
+  // 10. Focus guard: zero programmatic .focus() calls occurred while userActivation.isActive === false
+  assert.equal(focusCalls, 0, 'Synthetic navigation must not call .focus() when userActivation.isActive is false');
+  ctrl.destroy();
+
+  // 11. Org-scoped Viewer RBAC gate: ZERO Lock / Edit / Nudge / Setup controls
+  const vPayload = structuredClone(fc);
+  vPayload.package.role = 'viewer';
+  vPayload.diagnostics.can_write = false;
+  const vCtrl = renderForecastSurface(doc, host, vPayload);
+  assert(!host.querySelector('[data-go="lock"]'), 'Org Viewer must never see Lock button');
+  assert(!host.querySelector('[data-go^="edit:"]'), 'Org Viewer must never see Edit CTA');
+  assert(!host.querySelector('[data-go="nudge"]'), 'Org Viewer must never see Nudge button');
+  assert(host.querySelector('[data-go="roll"]'), 'Org Viewer gets read-only roll-up CTA');
+  host.querySelector('[data-go="options"]').click();
+  assert(!host.querySelector('[data-go="lock"]') && !host.querySelector('[data-go="setup_team"]') && !host.querySelector('[data-go="thread"]'));
+  vCtrl.destroy();
+  window.HTMLElement.prototype.focus = origFocus;
+});
+
+test('Tracks 2 & 3 Visual Polish: ML cannot_compute, diagnostics, quota_below, no duplicate Stage calibration, Human Forecast breadcrumb, WoW bridge & open_deals', () => {
+  const { doc, host } = makeDom();
+
+  // 1. ML Forecast cannot_compute honesty (never fabricates $0 Forecast)
+  const ccMl = makeMlPayload();
+  ccMl.status = 'cannot_compute';
+  ccMl.headline = 'Cannot compute ML forecast: 2 closed deals found (5 required).';
+  ccMl.datasets.forecast_summary.rows = [{ period: 'FY27 Q4', status: 'cannot_compute', closed_won_qtd: 0, open_pipeline: 120000, p10_landing: null, p50_landing: null, p90_landing: null }];
+  ccMl.datasets.deal_predictions.rows = [];
+  ccMl.diagnostics = { ...(ccMl.diagnostics || {}), historical_closed_deals: 2 };
+  const ccCtrl = renderForecastSurface(doc, host, ccMl);
+  assert.equal(host.querySelector('h2').textContent, 'Insufficient closed-deal history');
+  assert(host.textContent.includes('2 of 5'));
+  assert(!host.querySelector('.hero .read'), 'cannot_compute must not render bogus $0 hero');
+  ccCtrl.destroy();
+
+  // 2. ML Forecast: no duplicate Stage calibration in Options, full Model Diagnostics, quota_below clean purple curve, anchored interior quota, calibration_note & history_syncing
+  const ml = makeMlPayload();
+  ml.datasets.forecast_summary.rows[0] = {
+    ...ml.datasets.forecast_summary.rows[0],
+    quota_plan: 750000, closed_won_qtd: 269000, open_pipeline: 1460000,
+    p10_landing: 687000, p50_landing: 975654.93, p90_landing: 1249000,
+    composite_p10: 1230739, composite_p50: 1519394, composite_p90: 1792739, create_and_close_est: 543739,
+    model_tier: 'full_stage_slip', brier_score: 0.2387, overall_win_rate_pct: 49.3, backtest_mape_pct: 79.5,
+  };
+  ml.datasets.model_comparison = {
+    rows: [
+      { model_id: 'stage_slip_eb', model_name: 'Empirical Stage + Slip-Age', landing_estimate: 975654.93, vs_primary_delta: 0, calibration_note: 'EB priors (5/5)' },
+      { model_id: 'composite_landing', model_name: 'Open Pipe + Create-and-Close', landing_estimate: 1519394.06, vs_primary_delta: 543739.13, calibration_note: 'Avg 1 prior Q × 74/92d remaining.' },
+    ],
+  };
+  ml.datasets.stage_calibration = {
+    rows: [{ stage: 'Negotiation', open_deals: 3, open_amount: 455000, avg_win_probability_pct: 61.6, expected_amount: 280369.72, avg_slip_count: 0, median_dwell_days: 12 }],
+  };
+  ml.datasets.model_backtest = {
+    rows: [{ quarter: 'FY27 Q3', checkpoint_day: 18, actual_bookings: 1180000, predicted_p50: 2117750, error_pct: 79.5, in_band: 'no' }],
+  };
+  ml.scenarios = [
+    { id: 'base', title: 'Base Case', description: 'Baseline.' },
+    { id: 'conservative', title: 'Conservative (-15% slip)', description: 'Extra slippage.' },
+    { id: 'upside', title: 'Upside (+10% win rate)', description: 'Higher conversion.' },
+  ];
+  ml.diagnostics = {
+    ...(ml.diagnostics || {}),
+    history_syncing: true,
+    range_distribution: {
+    range_shape: 'diversified',
+    visual: {
+      baseline: {
+        kind: 'continuous', scenario: 'Forecast', deals: '11 deals', wins: '10 deals',
+        short: { won: '$269K', expected: '$1.52M', open: '$707K', new: '$544K', left: '$1.25M', p10: '$1.23M', p90: '$1.79M', pipe: '$1.46M' },
+        display: { won: '$269,000', expected: '$1,519,394', open: '$706,655', new: '$543,739', left: '$1,250,394', p10: '$1,230,739', p90: '$1,792,739', pipe: '$1,460,000' },
+        gauge: { positions: { won: 0.147, mean: 0.832, p10: 0.674, p90: 0.982, quota: 0.411 }, quota: '$750K', quota_long: '$750,000', gap: '$769K', gap_above: false, hit: '100%' },
+        chart: { p10: 0.18, mean: 0.49, p90: 0.78, quota: null, quota_below: true, quota_above: false },
+        slices: Array.from({ length: 8 }, (_, i) => ({ x: (i + 0.5) / 8, a: i / 8, b: (i + 1) / 8, h: 0.5, label: 'slice', threshold: '$1.2M', compact: '$1.2M', chance: '12%', odds: '80%', outcome: '' })),
+      },
+    },
+    },
+  };
+  const mlCtrl = renderForecastSurface(doc, host, ml, { refreshPackage: async () => ml });
+  assert(host.querySelector('.ms .plan.is-anchored'), 'Interior quota ($750K @ 41%) must be anchored to quota tick, not stranded at right: 0');
+  assert(host.textContent.includes('Deal history is backfilling'));
+
+  // Range with quota_below: true preserves purple curve (no green wash clipPath) and accurate copy
+  host.querySelector('.ms [data-go="range"]').click();
+  assert(host.textContent.includes('Every simulated outcome exceeds the $750K quota.'));
+  assert(host.textContent.includes('← $750K quota below range'));
+  assert(!host.querySelector('clipPath[id$="qt"]'), 'quota_below must not paint green wash over 100% of curve');
+
+  // New deals surfaces calibration_note
+  host.querySelector('.mlbr [data-go="new_deals"]').click();
+  assert(host.textContent.includes('Avg 1 prior Q × 74/92d remaining.'));
+
+  // Options has exactly ONE Stage calibration item (no duplicate!)
+  host.querySelector('[data-go="home"]').click();
+  host.querySelector('[data-go="options"]').click();
+  assert.equal(host.querySelectorAll('.option[data-go="stages"]').length, 1, 'ML Forecast Options must never duplicate Stage calibration');
+
+  // Model diagnostics shows Tier, Brier, Model comparison, Open -> Expected, and Trailing backtest
+  host.querySelector('[data-go="stages"]').click();
+  assert.equal(host.querySelector('h2').textContent, 'Model diagnostics');
+  assert(host.textContent.includes('Full stage + slip') && host.textContent.includes('0.239') && host.textContent.includes('Empirical Stage + Slip-Age'));
+  assert(host.textContent.includes('$455K → $280.4K') && host.textContent.includes('12d dwell') && host.textContent.includes('Trailing backtest'));
+
+  // Scenario screen exposes Conservative & Upside server scenarios
+  host.querySelector('[data-go="home"]').click();
+  host.querySelector('[data-go="options"]').click();
+  host.querySelector('[data-go="scenario"]').click();
+  assert(host.textContent.includes('Conservative (-15% slip)') && host.textContent.includes('Upside (+10% win rate)'));
+  mlCtrl.destroy();
+
+  // 3. Human Forecast: dynamic "← Human forecast" breadcrumb, inline Commit/Most Likely/Best Case strip, open_deals/open_pipeline, WoW bridge, Compare hvm variance, Accuracy columns
+  const hf = {
+    schema_version: 2,
+    package: { name: 'human_forecast', title: 'Human Forecast', version: 'v1', citation: 'human_forecast@v1', role: 'owner', preview: false },
+    extends: 'human_forecast@v1',
+    views: [{ id: 'rollup_overview', title: 'Rollup', mode: 'blocks', blocks: [] }, { id: 'accuracy_ledger', title: 'Accuracy', mode: 'blocks', blocks: [] }],
+    datasets: {
+      rollup_summary: {
+        rows: [{
+          fiscal_period: 'FY27 Q4', cycle_key: '2026-W47', cycle_week_index: 3, cycle_status: 'open',
+          actor_scope_tier: 'org', actor_node_key: 'all_sales', closed_won_qtd: 269000, quota: 750000,
+          headline_call: 758000, commit_amount: 650000, best_case_amount: 925000, model_p50: 975654.93,
+          model_p10: 687000, model_p90: 1249000, open_pipeline: 1460000, open_deal_count: 11, wow_delta: 48000,
+          submitted_nodes: 2, total_nodes: 2, overdue_nodes: 0, stale_nodes: 0,
+        }],
+      },
+      hierarchy_rollup: {
+        rows: [
+          { node_key: 'all_sales', parent_node_key: null, node_type: 'rollup', layer_depth: 0, dfs_order: 0, display_name: 'CRO Rollup', layer_label: 'Executive', quota: 750000, closed_won_qtd: 269000, commit_amount: 650000, most_likely_amount: 758000, best_case_amount: 925000, submitted_call: 758000, model_p50: 975654.93, wow_delta: 48000, manager_override_delta: -8000, children_rollup_most_likely: 766000, children_rollup_commit: 658000, children_rollup_best_case: 933000, submission_status: 'submitted_on_time', has_submission: true },
+          { node_key: 'east', parent_node_key: 'all_sales', node_type: 'rollup', layer_depth: 1, dfs_order: 1, display_name: 'East Region', layer_label: 'Manager', owner_email: 'east@acme.com', quota: 380000, closed_won_qtd: 149000, commit_amount: 326000, most_likely_amount: 384000, best_case_amount: 470000, submitted_call: 384000, model_p50: 543735, wow_delta: 29000, manager_override_delta: -8000, children_rollup_most_likely: 392000, submission_status: 'submitted_late', has_submission: true },
+        ],
+      },
+      open_deals: {
+        rows: [{ hubspot_id: '990006', dealname: 'Beacon Financial — Platform', owner_name: 'East Region', owner_email: 'east@acme.com', stage: 'Negotiation', amount: 175000, close_date: '2026-12-28', win_probability_pct: 61.6, expected_value: 107834, risk_flag: 'on_track' }],
+      },
+      human_vs_model: {
+        rows: [
+          { node_key: 'east', display_name: 'East Region', layer_label: 'Manager', human_call: 384000, model_p50: 543735, variance_dollars: -159735, variance_pct: -29.4, flag: 'sandbag_gap' },
+          { node_key: 'west', display_name: 'West Region', layer_label: 'Manager', human_call: 420000, model_p50: 320000, variance_dollars: 100000, variance_pct: 13, flag: 'optimistic_gap' },
+        ],
+      },
+      wow_waterfall: {
+        rows: [
+          { step: 'Prior Cycle Call', amount: 710000, step_type: 'start' },
+          { step: 'Closed Won Additions', amount: 84000, step_type: 'delta' },
+          { step: 'Manager Override Shift', amount: -36000, step_type: 'delta' },
+          { step: 'Current Call', amount: 758000, step_type: 'total' },
+        ],
+      },
+      forecast_accuracy: {
+        rows: [{ fiscal_period: 'FY27 Q3', cycle_week_index: 11, node_key: 'all_sales', display_name: 'CRO Rollup', submitted_call: 1185000, actual_closed_won: 1180000, abs_error_pct: 1.0, signed_bias_pct: 1.0, commit_hit: 'yes', override_value_add_pct: 0.4 }],
+      },
+    },
+    diagnostics: { overall_mape_pct: 1.0, overall_bias_pct: 1.0, commit_hit_rate_pct: 100, completed_checkpoints: 1 },
+  };
+  const hfCtrl = renderForecastSurface(doc, host, hf);
+  // Inline Commit pill switches Home immediately to $650K
+  host.querySelector('.cmd-strip [data-go="case:1"]').click();
+  assert.equal(host.querySelector('.hero .read').textContent, '$650K');
+
+  // Roll-up has dynamic "← Human forecast" breadcrumb (NEVER "← Weekly call"), shows Commit column, Quota/Gap/WoW Δ & preserves "Submitted late"
+  host.querySelector('[data-go="roll"]').click();
+  assert.equal(host.querySelector('.mast .back').textContent, 'Human forecast');
+  assert(host.textContent.includes('Submitted late · \u2212$8K judgment'));
+  assert(host.querySelector('.roll.cols.roll--hf')?.textContent.includes('Gap') && host.textContent.includes('\u2212$100K') && host.textContent.includes('+$48K'));
+
+  // Bridge renders Week-over-week call bridge with wow_waterfall summary
+  host.querySelector('[data-go="home"]').click();
+  host.querySelector('[data-go="options"]').click();
+  assert(host.querySelector('[data-go="bridge"]').textContent.includes('Week-over-week bridge'));
+  host.querySelector('[data-go="bridge"]').click();
+  assert.equal(host.querySelector('h2').textContent, 'Week-over-week call bridge');
+  assert(host.textContent.includes('Prior cycle $710K → Current $758K (+$48K)'));
+
+  // Compare shows human_vs_model sandbag_gap (.watch) & optimistic_gap (.bad) in aligned diag-grid with 1dp %, and all bars share .has-delta for plumb quota alignment
+  host.querySelector('[data-go="compare"]').click();
+  assert(host.textContent.includes('Human vs Model variance') && host.textContent.includes('sandbag gap') && host.textContent.includes('optimistic gap'));
+  assert(host.querySelector('.list .row.diag-grid .value.bad')?.textContent.includes('+$100K'));
+  assert(host.textContent.includes('+13.0%') && host.textContent.includes('\u221229.4%'));
+  assert.equal(host.querySelectorAll('.water .bridge.has-delta').length, host.querySelectorAll('.water .bridge').length);
+
+  // Embedded ML uses open_pipeline ($1.46M) & open_deals (never $0 open pipeline)
+  host.querySelector('[data-go="home"]').click();
+  host.querySelector('[data-go="options"]').click();
+  host.querySelector('[data-go="model"]').click();
+  assert(host.textContent.includes('$1.46M') && !host.textContent.includes('$0 open pipeline'));
+
+  // Accuracy ledger renders column headers, 1.0% err, Hit badge & View roll-up CTA
+  hfCtrl.setView('accuracy_ledger');
+  assert(host.textContent.includes('Call / Actual') && host.textContent.includes('1.0% err') && host.textContent.includes('Hit'));
+  assert(host.querySelector('.actions [data-go="roll"]')?.textContent.includes('View roll-up'));
+  hfCtrl.destroy();
+});

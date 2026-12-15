@@ -21,7 +21,7 @@ button { background: none; border: 0; }
 .fo-status-card__btn.is-primary { background: var(--ink); border-color: var(--ink); color: var(--surface); }
 .fo-status-card__btn.is-primary:hover:not(:disabled) { opacity: 0.9; background: var(--ink); }
 .fo-status-card__btn:disabled { opacity: 0.55; cursor: wait; }
-.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
+.sr-only, #status.sr-only { position: absolute; top: 0; left: 0; width: 1px; height: 1px; margin: 0; padding: 0; border: 0; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
 #dashboard, #package-root, .native-dashboard-host { position: relative; container-type: inline-size; }
 
 .updated-stamp,.badge.is-sample,.fo-sample-flag,.fo-assumptions-flag,.fo-calibration-bar__eyebrow,.fo-legend-btn,.tooltip,.fo-rep-deals__row .n,.fo-rep-deals__total .n,.card-callout,.alignment-toggle button,.fo-brow__count,.fo-brow__val,.fo-drow .n,.fo-panel__total .n,.fo-detail dd,.fo-seg button { font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
@@ -894,3 +894,26 @@ th[aria-sort="descending"] button::after { content: " ↓"; }
 .edit-qb-btn.is-active { background: var(--ink); color: var(--surface); }
 .edit-qb-btn:disabled { opacity: .4; cursor: not-allowed; }
 .edit-qb-hide { font-family: var(--font-sans); }
+
+/* Dark-theme outer shell tokens when Forecast Surface is dark (Manage/Customize drawers, Edit inspector, Library, status card).
+   Scoped to body.is-forecast-surface so light-only analytics packages (revenue_pulse@v1) remain untouched. */
+@media (prefers-color-scheme: dark) {
+  html:not([data-host-theme="light"]) body.is-forecast-surface {
+    --surface: #191A1C; --bg: #191A1C; --ink: #F6F5F1; --muted: #B8B9C0; --ghost: #989BA2;
+    --grid: #242528; --line: #505359; --good: #63DB9B; --moderate: #EDBC51; --bad: #FF927B;
+    --good-tint: rgba(99,219,155,.16); --moderate-tint: rgba(237,188,81,.18); --bad-tint: rgba(255,146,123,.18);
+    --accent: #F6F5F1; --adverse: #FF927B; color-scheme: dark;
+  }
+  html:not([data-host-theme="light"]) body.is-forecast-surface :is(.manage-backdrop,.drawer-backdrop,.edit-backdrop) { background: rgba(0,0,0,.56); }
+  html:not([data-host-theme="light"]) body.is-forecast-surface :is(.manage-drawer,.side-drawer,.customize-drawer,.edit-inspector.is-drawer) { border-color: var(--line); box-shadow: -8px 4px 28px rgba(0,0,0,.48); }
+  html:not([data-host-theme="light"]) body.is-forecast-surface :is(.edit-prompt-composer,.edit-input,.edit-select,.edit-inline-input,.ctx-tweak-input,.recent-edit-form,.manage-drawer .filter-input,.manage-drawer .drawer-input,.manage-drawer .manage-copy-input) { background: #242528; }
+}
+html[data-host-theme="dark"] body.is-forecast-surface {
+  --surface: #191A1C; --bg: #191A1C; --ink: #F6F5F1; --muted: #B8B9C0; --ghost: #989BA2;
+  --grid: #242528; --line: #505359; --good: #63DB9B; --moderate: #EDBC51; --bad: #FF927B;
+  --good-tint: rgba(99,219,155,.16); --moderate-tint: rgba(237,188,81,.18); --bad-tint: rgba(255,146,123,.18);
+  --accent: #F6F5F1; --adverse: #FF927B; color-scheme: dark;
+}
+html[data-host-theme="dark"] body.is-forecast-surface :is(.manage-backdrop,.drawer-backdrop,.edit-backdrop) { background: rgba(0,0,0,.56); }
+html[data-host-theme="dark"] body.is-forecast-surface :is(.manage-drawer,.side-drawer,.customize-drawer,.edit-inspector.is-drawer) { border-color: var(--line); box-shadow: -8px 4px 28px rgba(0,0,0,.48); }
+html[data-host-theme="dark"] body.is-forecast-surface :is(.edit-prompt-composer,.edit-input,.edit-select,.edit-inline-input,.ctx-tweak-input,.recent-edit-form,.manage-drawer .filter-input,.manage-drawer .drawer-input,.manage-drawer .manage-copy-input) { background: #242528; }

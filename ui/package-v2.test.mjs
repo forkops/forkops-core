@@ -6931,3 +6931,10 @@ test('Issue 2: Pipeline Movement "syncing" state validates and renders calm .fo-
   assert.match(builtDsCss, /prefers-reduced-motion:\s*reduce/);
 });
 
+test('Wave 1A shell CSS zeroes .sr-only / #status.sr-only geometry and scopes dark drawer tokens to Forecast Surface', () => {
+  const builtCss = readFileSync(new URL('./dist/forkops.css', import.meta.url), 'utf8');
+  assert.match(builtCss, /\.sr-only,#status\.sr-only\{position:absolute;top:0;left:0;width:1px;height:1px;margin:0;padding:0;border:0;/);
+  assert.match(builtCss, /html\[data-host-theme=dark\] body\.is-forecast-surface\{[^}]*--surface:\s*#191a1c/i);
+  assert.match(builtCss, /prefers-color-scheme:\s*dark\)\{[^}]*body\.is-forecast-surface\{[^}]*--surface:\s*#191a1c/i);
+});
+

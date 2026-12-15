@@ -456,7 +456,9 @@ def build_deal_inspection_docket(
     owner_labels: Mapping[str, str],
     min_docket_deal_amount: Decimal,
     max_docket_deals: int,
+    portal_id: str | None = None,
 ) -> list[dict[str, Any]]:
+    pid = str(portal_id or "").strip()
     ml_by_id = {str(r.get("hubspot_id") or ""): r for r in ml_deal_predictions}
     total_weighted_open = sum((float(r.get("expected_value") or 0.0) for r in ml_deal_predictions), 0.0)
     play_by_id = {str(p.get("play_id") or ""): p for p in ranked_plays}
@@ -539,6 +541,11 @@ def build_deal_inspection_docket(
             "concentration_pct": (
                 round((float(ml.get("expected_value") or 0.0) / total_weighted_open) * 100.0, 1)
                 if total_weighted_open > 0 and ml.get("expected_value") is not None
+                else None
+            ),
+            "hubspot_url": (
+                f"https://app.hubspot.com/contacts/{pid}/record/0-3/{hid}"
+                if pid and hid.isdigit()
                 else None
             ),
         }
