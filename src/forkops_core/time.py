@@ -169,6 +169,40 @@ def fiscal_month_for_date(day: date, *, fy_start_month: int = DEFAULT_FY_START_M
     return f"{fiscal_year_label(fy)} {_MONTH_NAMES[day.month - 1]}"
 
 
+def quarter_months(
+    period: str,
+    *,
+    fy_start_month: int = DEFAULT_FY_START_MONTH,
+) -> tuple[str, str, str]:
+    """Return the 3 canonical fiscal-month labels belonging to a fiscal quarter (oldest-first)."""
+    m = validate_fy_start_month(fy_start_month)
+    clean = str(period or "").strip()
+    if not _QUARTER_RE.fullmatch(clean):
+        raise ValueError(f"quarter_months requires a fiscal quarter such as 'FY27 Q4', got {period!r}")
+    start, _ = period_bounds(clean, fy_start_month=m)
+    base_total = start.year * 12 + (start.month - 1)
+    months: list[str] = []
+    for offset in range(3):
+        year, month0 = divmod(base_total + offset, 12)
+        months.append(fiscal_month_for_date(date(year, month0 + 1, 1), fy_start_month=m))
+    return (months[0], months[1], months[2])
+
+
+def quarter_for_month_period(
+    period: str,
+    *,
+    fy_start_month: int = DEFAULT_FY_START_MONTH,
+) -> str | None:
+    """Map a fiscal-month label (e.g. 'FY27 Nov') to its enclosing fiscal quarter, or None if not monthly."""
+    m = validate_fy_start_month(fy_start_month)
+    clean = str(period or "").strip()
+    mm = _MONTH_RE.fullmatch(clean)
+    if not mm or mm.group(2).lower() not in _MONTH_TO_NUM:
+        return None
+    start, _ = period_bounds(clean, fy_start_month=m)
+    return fiscal_quarter_for_date(start, fy_start_month=m)
+
+
 def period_bounds(
     period: str,
     *,

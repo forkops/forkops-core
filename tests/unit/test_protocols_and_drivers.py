@@ -89,8 +89,12 @@ def test_local_auth_role_simulation_and_demo_readonly():
 def test_goal_amount_normalization_and_file_provider(tmp_path: Path):
     assert str(normalize_goal_amount("250000.0000")) == "250000"
     assert str(normalize_goal_amount(Decimal("650000.2500"))) == "650000.25"
-    assert str(normalize_goal_amount("0.0000")) == "0"
-    with pytest.raises(GoalValidationError):
+    assert str(normalize_goal_amount("0.0000", allow_zero=True)) == "0"
+    with pytest.raises(GoalValidationError, match="positive value under 100 trillion"):
+        normalize_goal_amount("0.0000")
+    with pytest.raises(GoalValidationError, match="positive value under 100 trillion"):
+        normalize_goal_amount("-50")
+    with pytest.raises(GoalValidationError, match="four decimal places"):
         normalize_goal_amount("100.12345")
     with pytest.raises(GoalValidationError):
         normalize_goal_amount(True)

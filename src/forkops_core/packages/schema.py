@@ -6753,7 +6753,7 @@ class PackageV2:
             "scope_note": "Governed starter metrics and read-only forkops_query SQL views rendered inside a sandboxed MCP App.",
             "team_note": "Authorized workspace only; tenant isolation enforced by forkops_package_reader views.",
             "snapshot_note": snapshot_note,
-            "freshness_note": "Disclose returned source freshness; running a package never triggers a HubSpot or Sheets sync.",
+            "freshness_note": "Disclose returned source freshness; running a package never triggers a CRM sync.",
             "guidance": list(self.context["reading_guidance"]),
         }
 

@@ -415,10 +415,32 @@ CREATE TABLE IF NOT EXISTS public.goal_versions (
   note text,
   confirmed_by text,
   confirmed_at timestamptz NOT NULL DEFAULT now(),
+  plan_snapshot jsonb,
   PRIMARY KEY (team_id, version_id),
   UNIQUE (team_id, version),
-  FOREIGN KEY (team_id) REFERENCES public.workspaces(team_id) ON DELETE CASCADE
+  FOREIGN KEY (team_id) REFERENCES public.workspaces(team_id) ON DELETE CASCADE,
+  CONSTRAINT goal_versions_plan_snapshot_array_chk CHECK (
+    plan_snapshot IS NULL OR jsonb_typeof(plan_snapshot) = 'array'
+  )
 );
+
+ALTER TABLE public.goal_versions
+  ADD COLUMN IF NOT EXISTS plan_snapshot jsonb;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conrelid = 'public.goal_versions'::regclass
+      AND conname = 'goal_versions_plan_snapshot_array_chk'
+  ) THEN
+    ALTER TABLE public.goal_versions
+      ADD CONSTRAINT goal_versions_plan_snapshot_array_chk CHECK (
+        plan_snapshot IS NULL OR jsonb_typeof(plan_snapshot) = 'array'
+      );
+  END IF;
+END $$;
 
 DROP TRIGGER IF EXISTS immutable_goal_versions ON public.goal_versions;
 CREATE TRIGGER immutable_goal_versions
@@ -439,8 +461,9 @@ CREATE TABLE IF NOT EXISTS public.goal_version_rows (
   dimension_value text NOT NULL CHECK (btrim(dimension_value) <> ''),
   pipeline_id text,
   -- Plain NUMERIC bounded to precision 18, scale 4 (trimmed on insert via trim_scale()).
-  amount numeric NOT NULL
-    CHECK (amount = round(amount, 4) AND abs(amount) < 100000000000000::numeric),
+  -- Nullable ONLY when is_deleted = true (tombstone / clear audit row).
+  amount numeric,
+  is_deleted boolean NOT NULL DEFAULT false,
   source text NOT NULL
     CHECK (source IN ('runtime', 'file', 'hubspot', 'document', 'demo')),
   applied boolean NOT NULL DEFAULT true,
@@ -448,11 +471,47 @@ CREATE TABLE IF NOT EXISTS public.goal_version_rows (
   PRIMARY KEY (team_id, version_id, row_id),
   FOREIGN KEY (team_id, version_id)
     REFERENCES public.goal_versions(team_id, version_id) ON DELETE CASCADE,
+  CONSTRAINT goal_version_rows_amount_state_chk CHECK (
+    (is_deleted AND amount IS NULL)
+    OR (
+      NOT is_deleted
+      AND amount IS NOT NULL
+      AND amount = round(amount, 4)
+      AND abs(amount) < 100000000000000::numeric
+    )
+  ),
   CONSTRAINT goal_version_rows_rep_email_chk CHECK (
     dimension_type <> 'rep'
     OR (dimension_value = lower(dimension_value) AND position('@' IN dimension_value) > 1)
   )
 );
+
+ALTER TABLE public.goal_version_rows
+  ADD COLUMN IF NOT EXISTS is_deleted boolean NOT NULL DEFAULT false;
+
+ALTER TABLE public.goal_version_rows
+  ALTER COLUMN amount DROP NOT NULL;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conrelid = 'public.goal_version_rows'::regclass
+      AND conname = 'goal_version_rows_amount_state_chk'
+  ) THEN
+    ALTER TABLE public.goal_version_rows
+      ADD CONSTRAINT goal_version_rows_amount_state_chk CHECK (
+        (is_deleted AND amount IS NULL)
+        OR (
+          NOT is_deleted
+          AND amount IS NOT NULL
+          AND amount = round(amount, 4)
+          AND abs(amount) < 100000000000000::numeric
+        )
+      );
+  END IF;
+END $$;
 
 CREATE UNIQUE INDEX IF NOT EXISTS goal_version_rows_dimensional_unique_idx
   ON public.goal_version_rows (
@@ -477,7 +536,12 @@ BEGIN
   NEW.dimension_type := pg_catalog.lower(pg_catalog.btrim(COALESCE(NEW.dimension_type, 'rep')));
   NEW.dimension_key := pg_catalog.btrim(COALESCE(NEW.dimension_key, ''));
   NEW.dimension_value := pg_catalog.btrim(COALESCE(NEW.dimension_value, ''));
-  NEW.amount := pg_catalog.trim_scale(NEW.amount);
+  NEW.is_deleted := COALESCE(NEW.is_deleted, false);
+  IF NEW.is_deleted THEN
+    NEW.amount := NULL;
+  ELSIF NEW.amount IS NOT NULL THEN
+    NEW.amount := pg_catalog.trim_scale(NEW.amount);
+  END IF;
 
   IF NEW.dimension_type = 'rep' AND NEW.dimension_value <> '' THEN
     NEW.dimension_value := pg_catalog.lower(NEW.dimension_value);
@@ -524,6 +588,7 @@ CREATE TABLE IF NOT EXISTS public.goal_active (
   version_id uuid NOT NULL,
   row_id uuid NOT NULL,
   subject text NOT NULL,
+  is_deleted boolean NOT NULL DEFAULT false,
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (
     team_id,
@@ -537,6 +602,9 @@ CREATE TABLE IF NOT EXISTS public.goal_active (
   FOREIGN KEY (team_id, version_id, row_id)
     REFERENCES public.goal_version_rows(team_id, version_id, row_id) ON DELETE RESTRICT
 );
+
+ALTER TABLE public.goal_active
+  ADD COLUMN IF NOT EXISTS is_deleted boolean NOT NULL DEFAULT false;
 
 CREATE TABLE IF NOT EXISTS public.hubspot_goal_targets (
   team_id uuid NOT NULL,
@@ -666,11 +734,14 @@ BEGIN
 
   IF TG_TABLE_NAME = 'goal_active' THEN
     IF NEW.dimension_value_norm IS DISTINCT FROM pg_catalog.lower(pg_catalog.btrim(ref_row.dimension_value))
-       OR NEW.pipeline_id_norm IS DISTINCT FROM COALESCE(NULLIF(pg_catalog.btrim(ref_row.pipeline_id), ''), '') THEN
+       OR NEW.pipeline_id_norm IS DISTINCT FROM COALESCE(NULLIF(pg_catalog.btrim(ref_row.pipeline_id), ''), '')
+       OR NEW.is_deleted IS DISTINCT FROM ref_row.is_deleted THEN
       RAISE EXCEPTION 'Active goal key does not match goal_version_rows' USING ERRCODE = '23514';
     END IF;
   ELSIF TG_TABLE_NAME = 'snapshot_goal_rows' THEN
-    IF NEW.amount <> ref_row.amount
+    IF ref_row.is_deleted
+       OR ref_row.amount IS NULL
+       OR NEW.amount <> ref_row.amount
        OR NEW.dimension_value IS DISTINCT FROM ref_row.dimension_value
        OR NEW.pipeline_id IS DISTINCT FROM ref_row.pipeline_id THEN
       RAISE EXCEPTION 'Snapshot goal row does not match goal_version_rows' USING ERRCODE = '23514';
@@ -2035,7 +2106,7 @@ WHERE sd.team_id = (
        = btrim(pg_catalog.current_setting('forkops.scope_pipeline_id', true))
   );
 
--- 7.12 forkops_query.v_goals (10 columns — Unified Goals + Native Member Quota Visibility)
+-- 7.12 forkops_query.v_goals (10 columns — Unified Goals + Tombstones + Monthly Rollups + Member Quota Visibility)
 CREATE OR REPLACE VIEW forkops_query.v_goals
   WITH (security_barrier = true, security_invoker = false) AS
 WITH ctx AS (
@@ -2052,8 +2123,16 @@ WITH ctx AS (
     lower(btrim(COALESCE(pg_catalog.current_setting('forkops.scope_segment', true), ''))) AS scope_segment,
     btrim(COALESCE(pg_catalog.current_setting('forkops.scope_pipeline_id', true), '')) AS scope_pipeline
 ),
-unified_goals AS (
-  -- Tier 1: Active versioned goals (runtime / file / document / demo / promoted hubspot).
+ws_cal AS (
+  SELECT
+    ctx.tid,
+    LEAST(12, GREATEST(1, COALESCE(wsp.fiscal_year_start_month, 2)::int)) AS fy_start
+  FROM ctx
+  LEFT JOIN public.workspace_semantic_profile wsp
+    ON wsp.team_id = ctx.tid
+),
+tier1_goals AS (
+  -- Tier 1: Active non-deleted versioned goals (runtime / file / document / demo / promoted hubspot).
   SELECT
     ga.team_id,
     gvr.dimension_type,
@@ -2074,42 +2153,178 @@ unified_goals AS (
   JOIN public.goal_versions gv
     ON gv.team_id = gvr.team_id
    AND gv.version_id = gvr.version_id
-
-  UNION ALL
-
-  -- Tier 2: Read-only HubSpot native goals baseline (lowest precedence, never overrides Tier 1).
+  WHERE NOT ga.is_deleted
+    AND NOT gvr.is_deleted
+    AND gvr.amount IS NOT NULL
+),
+tier2_hubspot_agg AS (
+  -- Aggregate multi-row HubSpot native goals per dimensional key (fixes monthly/multi-goal collisions).
   SELECT
     ht.team_id,
-    CASE WHEN NULLIF(lower(btrim(COALESCE(ht.owner_email, ''))), '') IS NOT NULL THEN 'rep' ELSE 'team' END AS dimension_type,
+    CASE WHEN NULLIF(lower(btrim(COALESCE(ht.owner_email, ''))), '') IS NOT NULL THEN 'rep'::text ELSE 'team'::text END AS dimension_type,
     ''::text AS dimension_key,
-    CASE WHEN NULLIF(lower(btrim(COALESCE(ht.owner_email, ''))), '') IS NOT NULL THEN lower(btrim(ht.owner_email)) ELSE 'team' END AS dimension_value,
-    ht.period,
+    CASE WHEN NULLIF(lower(btrim(COALESCE(ht.owner_email, ''))), '') IS NOT NULL THEN lower(btrim(ht.owner_email)) ELSE 'team'::text END AS dimension_value,
+    btrim(ht.period) AS period,
     lower(btrim(COALESCE(ht.metric, 'closed_won'))) AS metric,
     NULLIF(btrim(COALESCE(ht.pipeline_id, '')), '') AS pipeline_id,
-    pg_catalog.trim_scale(ht.target_amount) AS amount,
+    pg_catalog.trim_scale(SUM(ht.target_amount)) AS amount,
     'hubspot'::text AS source,
-    ht.synced_at AS observed_at
+    MAX(ht.synced_at) AS observed_at
   FROM public.hubspot_goal_targets ht
   JOIN ctx ON ctx.tid = ht.team_id
-  WHERE ht.period IS NOT NULL
+  WHERE NULLIF(btrim(COALESCE(ht.period, '')), '') IS NOT NULL
     AND ht.target_amount IS NOT NULL
+    AND ht.target_amount > 0
+  GROUP BY
+    ht.team_id,
+    CASE WHEN NULLIF(lower(btrim(COALESCE(ht.owner_email, ''))), '') IS NOT NULL THEN 'rep'::text ELSE 'team'::text END,
+    CASE WHEN NULLIF(lower(btrim(COALESCE(ht.owner_email, ''))), '') IS NOT NULL THEN lower(btrim(ht.owner_email)) ELSE 'team'::text END,
+    btrim(ht.period),
+    lower(btrim(COALESCE(ht.metric, 'closed_won'))),
+    NULLIF(btrim(COALESCE(ht.pipeline_id, '')), '')
+),
+tier2_goals AS (
+  -- Tier 2: Read-only HubSpot baseline (suppressed by ANY Tier 1 active row OR tombstone in goal_active).
+  SELECT
+    hs.team_id,
+    hs.dimension_type,
+    hs.dimension_key,
+    hs.dimension_value,
+    hs.period,
+    hs.metric,
+    hs.pipeline_id,
+    hs.amount,
+    hs.source,
+    hs.observed_at
+  FROM tier2_hubspot_agg hs
+  WHERE NOT EXISTS (
+    SELECT 1
+    FROM public.goal_active ga2
+    WHERE ga2.team_id = hs.team_id
+      AND ga2.period = hs.period
+      AND ga2.metric = hs.metric
+      AND ga2.dimension_type = hs.dimension_type
+      AND ga2.dimension_key = hs.dimension_key
+      AND ga2.dimension_value_norm = lower(btrim(hs.dimension_value))
+      AND ga2.pipeline_id_norm = COALESCE(hs.pipeline_id, '')
+  )
+),
+direct_goals AS (
+  SELECT * FROM tier1_goals
+  UNION ALL
+  SELECT * FROM tier2_goals
+),
+monthly_candidates AS (
+  -- Resolved monthly goals eligible for 3-month -> quarterly rollup (additive metrics only).
+  SELECT
+    dg.team_id,
+    dg.dimension_type,
+    dg.dimension_key,
+    dg.dimension_value,
+    lower(btrim(dg.dimension_value)) AS dimension_value_norm,
+    dg.metric,
+    COALESCE(dg.pipeline_id, '') AS pipeline_id_norm,
+    dg.amount,
+    dg.source,
+    dg.observed_at,
+    parsed.mon_num,
+    parsed.fy_prefix
+      || ' Q'
+      || ((((parsed.mon_num - ws_cal.fy_start + 12) % 12) / 3) + 1)::text AS q_period
+  FROM direct_goals dg
+  CROSS JOIN ws_cal
+  CROSS JOIN LATERAL (
+    SELECT
+      upper(split_part(btrim(dg.period), ' ', 1)) AS fy_prefix,
+      CASE lower(btrim(substring(btrim(dg.period) FROM '\s+([A-Za-z]{3})$')))
+        WHEN 'jan' THEN 1
+        WHEN 'feb' THEN 2
+        WHEN 'mar' THEN 3
+        WHEN 'apr' THEN 4
+        WHEN 'may' THEN 5
+        WHEN 'jun' THEN 6
+        WHEN 'jul' THEN 7
+        WHEN 'aug' THEN 8
+        WHEN 'sep' THEN 9
+        WHEN 'oct' THEN 10
+        WHEN 'nov' THEN 11
+        WHEN 'dec' THEN 12
+        ELSE NULL::int
+      END AS mon_num
+  ) parsed
+  WHERE btrim(dg.period) ~* '^FY([0-9]{2}|[0-9]{4})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)$'
+    AND parsed.mon_num IS NOT NULL
+    AND dg.metric NOT IN ('win_rate', 'nrr', 'acv')
+),
+monthly_quarter_groups AS (
+  SELECT
+    mc.team_id,
+    mc.dimension_type,
+    mc.dimension_key,
+    MIN(mc.dimension_value) AS dimension_value,
+    mc.dimension_value_norm,
+    mc.q_period AS period,
+    mc.metric,
+    NULLIF(mc.pipeline_id_norm, '') AS pipeline_id,
+    mc.pipeline_id_norm,
+    pg_catalog.trim_scale(SUM(mc.amount)) AS amount,
+    CASE
+      WHEN COUNT(DISTINCT mc.source) = 1 THEN MIN(mc.source)
+      ELSE 'runtime'::text
+    END AS source,
+    MAX(mc.observed_at) AS observed_at
+  FROM monthly_candidates mc
+  GROUP BY
+    mc.team_id,
+    mc.dimension_type,
+    mc.dimension_key,
+    mc.dimension_value_norm,
+    mc.q_period,
+    mc.metric,
+    mc.pipeline_id_norm
+  HAVING COUNT(DISTINCT mc.mon_num) = 3
+),
+monthly_quarter_rollups AS (
+  -- Emit 3-month quarterly rollup ONLY when no direct quarterly goal/tombstone or HubSpot quarterly target exists.
+  SELECT
+    mq.team_id,
+    mq.dimension_type,
+    mq.dimension_key,
+    mq.dimension_value,
+    mq.period,
+    mq.metric,
+    mq.pipeline_id,
+    mq.amount,
+    mq.source,
+    mq.observed_at
+  FROM monthly_quarter_groups mq
+  WHERE NOT EXISTS (
+    SELECT 1
+    FROM public.goal_active ga_q
+    WHERE ga_q.team_id = mq.team_id
+      AND ga_q.period = mq.period
+      AND ga_q.metric = mq.metric
+      AND ga_q.dimension_type = mq.dimension_type
+      AND ga_q.dimension_key = mq.dimension_key
+      AND ga_q.dimension_value_norm = mq.dimension_value_norm
+      AND ga_q.pipeline_id_norm = mq.pipeline_id_norm
+  )
     AND NOT EXISTS (
       SELECT 1
-      FROM public.goal_active ga2
-      WHERE ga2.team_id = ht.team_id
-        AND ga2.period = ht.period
-        AND ga2.metric = lower(btrim(COALESCE(ht.metric, 'closed_won')))
-        AND ga2.dimension_type = CASE
-              WHEN NULLIF(lower(btrim(COALESCE(ht.owner_email, ''))), '') IS NOT NULL THEN 'rep'
-              ELSE 'team'
-            END
-        AND ga2.dimension_key = ''
-        AND ga2.dimension_value_norm = CASE
-              WHEN NULLIF(lower(btrim(COALESCE(ht.owner_email, ''))), '') IS NOT NULL THEN lower(btrim(ht.owner_email))
-              ELSE 'team'
-            END
-        AND ga2.pipeline_id_norm = COALESCE(NULLIF(btrim(COALESCE(ht.pipeline_id, '')), ''), '')
+      FROM tier2_hubspot_agg hs_q
+      WHERE hs_q.team_id = mq.team_id
+        AND hs_q.period = mq.period
+        AND hs_q.metric = mq.metric
+        AND hs_q.dimension_type = mq.dimension_type
+        AND hs_q.dimension_key = mq.dimension_key
+        AND lower(btrim(hs_q.dimension_value)) = mq.dimension_value_norm
+        AND COALESCE(hs_q.pipeline_id, '') = mq.pipeline_id_norm
     )
+),
+unified_goals AS (
+  SELECT * FROM direct_goals
+  UNION ALL
+  SELECT * FROM monthly_quarter_rollups
 )
 SELECT
   ug.dimension_type,

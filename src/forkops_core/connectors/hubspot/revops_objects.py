@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from forkops_core.connectors.hubspot.client import parse_hubspot_timestamp, validate_currency_code
 from forkops_core.connectors.hubspot.custom_fields import CustomPropertySpec, extract_custom_fields
-from forkops_core.time import DEFAULT_FY_START_MONTH, fiscal_quarter_for_date, local_date
+from forkops_core.time import (
+    DEFAULT_FY_START_MONTH,
+    fiscal_month_for_date,
+    fiscal_quarter_for_date,
+    resolve_zone,
+)
+
+_MAX_GOAL_TARGET_AMOUNT = Decimal("100000000000000")
 
 _DEAL_GOAL_OBJECTS = frozenset({"0-3", "deals", "deal"})
 _DEFAULT_GOAL_REVENUE_PROPS = frozenset({
@@ -228,6 +235,46 @@ def normalize_company(
     }
 
 
+def _resolve_goal_target_period(
+    start_at: datetime,
+    end_at: datetime,
+    *,
+    timezone_name: str,
+    fy_start_month: int,
+) -> str:
+    """Resolve HubSpot goal start/end timestamps to a fiscal month (single-month) or quarter."""
+    start_utc = start_at.astimezone(UTC)
+    end_utc = end_at.astimezone(UTC)
+    start_is_utc_midnight = start_utc.time() == time(0, 0)
+    end_is_utc_boundary = (
+        end_utc.time() == time(0, 0)
+        or (end_utc.hour == 23 and end_utc.minute == 59 and end_utc.second == 59)
+    )
+
+    if start_is_utc_midnight and end_is_utc_boundary:
+        # Date-only UTC calendar boundaries (e.g. 2026-11-01T00:00:00Z..2026-11-30T23:59:59Z
+        # or half-open 2026-11-01T00:00:00Z..2026-12-01T00:00:00Z) must not shift backward
+        # across month/quarter lines in western workspace timezones.
+        eff_start = start_utc.date()
+        if end_utc > start_utc and end_utc.time() == time(0, 0):
+            eff_end = (end_utc - timedelta(seconds=1)).date()
+        else:
+            eff_end = end_utc.date()
+    else:
+        tz = resolve_zone(timezone_name)
+        start_local = start_utc.astimezone(tz)
+        end_local = end_utc.astimezone(tz)
+        eff_start = start_local.date()
+        if end_local > start_local and end_local.time() == time(0, 0):
+            eff_end = (end_local - timedelta(seconds=1)).date()
+        else:
+            eff_end = end_local.date()
+
+    if (eff_start.year, eff_start.month) == (eff_end.year, eff_end.month):
+        return fiscal_month_for_date(eff_start, fy_start_month=fy_start_month)
+    return fiscal_quarter_for_date(eff_start, fy_start_month=fy_start_month)
+
+
 def normalize_goal_target(
     raw: Mapping[str, Any],
     *,
@@ -250,7 +297,14 @@ def normalize_goal_target(
     start_at = parse_hubspot_timestamp(props.get("hs_start_datetime"))
     end_at = parse_hubspot_timestamp(props.get("hs_end_datetime"))
 
-    if target_amount is None or target_amount < 0 or start_at is None or end_at is None or end_at < start_at:
+    if (
+        target_amount is None
+        or target_amount <= 0
+        or target_amount >= _MAX_GOAL_TARGET_AMOUNT
+        or start_at is None
+        or end_at is None
+        or end_at < start_at
+    ):
         return None
     if obj and obj not in _DEAL_GOAL_OBJECTS:
         return None
@@ -261,8 +315,12 @@ def normalize_goal_target(
 
     owner_id = _clean_text(props.get("hubspot_owner_id"), max_len=128)
     owner_email = owners_by_id.get(owner_id) if owner_id else None
-    start_local = local_date(start_at.astimezone(UTC), timezone_name=timezone_name)
-    period = fiscal_quarter_for_date(start_local, fy_start_month=fy_start_month)
+    period = _resolve_goal_target_period(
+        start_at,
+        end_at,
+        timezone_name=timezone_name,
+        fy_start_month=fy_start_month,
+    )
 
     return {
         "hubspot_id": hid,
