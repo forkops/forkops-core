@@ -11,7 +11,7 @@ from uuid import UUID
 
 import yaml
 
-from forkops_core.goals.service import GoalValidationError, normalize_goal_amount
+from forkops_core.goals.service import GoalValidationError, normalize_goal_amount, resolve_goal_metric
 from forkops_core.protocols.goals import GoalBatch, GoalRow, GoalSourceTag
 from forkops_core.time import utcnow
 
@@ -32,10 +32,10 @@ def _row_from_mapping(item: Mapping[str, Any]) -> GoalRow:
         or ("team" if dim_type_raw == "team" else "")
     ).strip()
     period = str(item.get("period") or item.get("quarter") or "").strip()
-    metric = str(item.get("metric") or "closed_won").strip().lower()
+    metric, _ = resolve_goal_metric(item.get("metric"))
     dim_key = str(item.get("dimension_key") or "").strip()
     pipeline_id = str(item.get("pipeline_id") or "").strip() or None
-    amount = normalize_goal_amount(item.get("amount"))
+    amount = normalize_goal_amount(item.get("amount"), metric=metric)
     return GoalRow(
         period=period,
         dimension_type=dim_type_raw,  # type: ignore[arg-type]

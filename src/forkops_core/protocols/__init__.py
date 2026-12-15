@@ -10,7 +10,22 @@ from .connector import (
     SourceConnector,
     SyncBatch,
 )
-from .goals import GoalBatch, GoalDimensionType, GoalRow, GoalSourceTag, GoalsProvider
+from .goals import (
+    GOAL_METRIC_ALIASES,
+    GOAL_METRIC_CATALOG,
+    HIERARCHY_DIMENSION_KEY_PREFIX,
+    NON_ADDITIVE_GOAL_METRICS,
+    ClearMode,
+    GoalBatch,
+    GoalDimensionType,
+    GoalMetricSpec,
+    GoalMetricUnit,
+    GoalRow,
+    GoalSliceChange,
+    GoalSourceTag,
+    GoalsProvider,
+    hierarchy_dimension_key,
+)
 from .notifications import (
     DeliveryResult,
     NotificationChannel,
@@ -19,17 +34,25 @@ from .notifications import (
 )
 
 __all__ = [
+    "GOAL_METRIC_ALIASES",
+    "GOAL_METRIC_CATALOG",
+    "HIERARCHY_DIMENSION_KEY_PREFIX",
+    "NON_ADDITIVE_GOAL_METRICS",
     "AccessDecision",
     "ActorContext",
     "ActorRole",
     "AuthAdapter",
     "AuthScopeProvider",
     "CapabilityLevel",
+    "ClearMode",
     "ConnectorCapabilities",
     "DeliveryResult",
     "GoalBatch",
     "GoalDimensionType",
+    "GoalMetricSpec",
+    "GoalMetricUnit",
     "GoalRow",
+    "GoalSliceChange",
     "GoalSourceTag",
     "GoalsProvider",
     "NotificationChannel",
@@ -40,4 +63,5 @@ __all__ = [
     "SnapshotSink",
     "SourceConnector",
     "SyncBatch",
+    "hierarchy_dimension_key",
 ]

@@ -91,4 +91,4 @@ def describe(settings, basis_period):
     sym = currency_symbol()
     rounding = f"{sym}{step // 1000}k" if step >= 1000 and step % 1000 == 0 else f"{sym}{step:,}"
     return (f"Sample goals: each rep's {basis_period} closed won +{pct}%, rounded to {rounding} "
-            "(reps without wins get the median). Not real goals — replace them in chat (set_goals), HubSpot Goals, or the Goals Worksheet.")
+            "(reps without wins get the median). Not real goals — replace them in Goals, chat (set_goals), or HubSpot Goals.")

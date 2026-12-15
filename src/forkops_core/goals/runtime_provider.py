@@ -34,7 +34,11 @@ class RuntimeGoalsProvider:
                   ON gvr.team_id = ga.team_id AND gvr.version_id = ga.version_id AND gvr.row_id = ga.row_id
                 JOIN public.goal_versions gv
                   ON gv.team_id = gvr.team_id AND gv.version_id = gvr.version_id
-                WHERE ga.team_id = %s AND ga.period = %s
+                WHERE ga.team_id = %s
+                  AND ga.period = %s
+                  AND NOT ga.is_deleted
+                  AND NOT gvr.is_deleted
+                  AND gvr.amount IS NOT NULL
                 ORDER BY gvr.period, gvr.dimension_type, gvr.dimension_value
                 """,
                 (team_id, period),
@@ -50,6 +54,9 @@ class RuntimeGoalsProvider:
                 JOIN public.goal_versions gv
                   ON gv.team_id = gvr.team_id AND gv.version_id = gvr.version_id
                 WHERE ga.team_id = %s
+                  AND NOT ga.is_deleted
+                  AND NOT gvr.is_deleted
+                  AND gvr.amount IS NOT NULL
                 ORDER BY gvr.period, gvr.dimension_type, gvr.dimension_value
                 """,
                 (team_id,),
@@ -63,7 +70,7 @@ class RuntimeGoalsProvider:
                 dimension_value=r["dimension_value"],
                 metric=r["metric"],
                 pipeline_id=r["pipeline_id"],
-                amount=normalize_goal_amount(r["amount"]),
+                amount=normalize_goal_amount(r["amount"], metric=r["metric"], allow_zero=True),
                 source=r["source"],
                 citation_note=r["citation_note"],
             )
@@ -105,19 +112,47 @@ class HubSpotNativeGoalsProvider:
         if period:
             rows = self._conn.execute(
                 """
-                SELECT period, owner_email, pipeline_id, metric, target_amount, synced_at
+                SELECT
+                  btrim(period) AS period,
+                  NULLIF(lower(btrim(COALESCE(owner_email, ''))), '') AS owner_email,
+                  NULLIF(btrim(COALESCE(pipeline_id, '')), '') AS pipeline_id,
+                  lower(btrim(COALESCE(metric, 'closed_won'))) AS metric,
+                  pg_catalog.trim_scale(SUM(target_amount)) AS target_amount,
+                  MAX(synced_at) AS synced_at
                 FROM public.hubspot_goal_targets
-                WHERE team_id = %s AND period = %s AND target_amount IS NOT NULL
+                WHERE team_id = %s
+                  AND btrim(period) = %s
+                  AND target_amount IS NOT NULL
+                  AND target_amount > 0
+                GROUP BY
+                  btrim(period),
+                  NULLIF(lower(btrim(COALESCE(owner_email, ''))), ''),
+                  NULLIF(btrim(COALESCE(pipeline_id, '')), ''),
+                  lower(btrim(COALESCE(metric, 'closed_won')))
                 ORDER BY period, owner_email NULLS FIRST
                 """,
-                (team_id, period),
+                (team_id, period.strip()),
             ).fetchall()
         else:
             rows = self._conn.execute(
                 """
-                SELECT period, owner_email, pipeline_id, metric, target_amount, synced_at
+                SELECT
+                  btrim(period) AS period,
+                  NULLIF(lower(btrim(COALESCE(owner_email, ''))), '') AS owner_email,
+                  NULLIF(btrim(COALESCE(pipeline_id, '')), '') AS pipeline_id,
+                  lower(btrim(COALESCE(metric, 'closed_won'))) AS metric,
+                  pg_catalog.trim_scale(SUM(target_amount)) AS target_amount,
+                  MAX(synced_at) AS synced_at
                 FROM public.hubspot_goal_targets
-                WHERE team_id = %s AND period IS NOT NULL AND target_amount IS NOT NULL
+                WHERE team_id = %s
+                  AND NULLIF(btrim(COALESCE(period, '')), '') IS NOT NULL
+                  AND target_amount IS NOT NULL
+                  AND target_amount > 0
+                GROUP BY
+                  btrim(period),
+                  NULLIF(lower(btrim(COALESCE(owner_email, ''))), ''),
+                  NULLIF(btrim(COALESCE(pipeline_id, '')), ''),
+                  lower(btrim(COALESCE(metric, 'closed_won')))
                 ORDER BY period, owner_email NULLS FIRST
                 """,
                 (team_id,),
@@ -131,7 +166,7 @@ class HubSpotNativeGoalsProvider:
                 dimension_value=(r["owner_email"].strip().lower() if (r.get("owner_email") or "").strip() else "team"),
                 metric=(r.get("metric") or "closed_won").strip().lower(),
                 pipeline_id=(r.get("pipeline_id") or "").strip() or None,
-                amount=normalize_goal_amount(r["target_amount"]),
+                amount=normalize_goal_amount(r["target_amount"], metric=(r.get("metric") or "closed_won")),
                 source="hubspot",
             )
             for r in rows

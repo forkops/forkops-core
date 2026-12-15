@@ -83,7 +83,7 @@ _NON_SALES_OWNER_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Unified dimension intuition regexes (superset of apps/web/lib/google-drive/intuition.mjs).
+# Unified dimension intuition regexes for CRM field discovery.
 _DIMENSION_PATTERNS: dict[str, re.Pattern[str]] = {
     "segment": re.compile(r"(?:^|_)(?:segment|tier|market|icp|account_size|company_tier)(?:$|_)", re.IGNORECASE),
     "geo": re.compile(r"(?:^|_)(?:geo|region|territory|theater|theatre|area|country|state)(?:$|_)", re.IGNORECASE),

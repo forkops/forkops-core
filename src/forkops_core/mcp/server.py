@@ -21,7 +21,12 @@ from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from forkops_core.auth.local import LocalSingleTenantAuthProvider
 from forkops_core.db.reader import QueryError
 from forkops_core.db.sql_query import execute_query
-from forkops_core.goals.service import GoalValidationError, normalize_goal_amount, record_goal_version
+from forkops_core.goals.service import (
+    GoalValidationError,
+    normalize_goal_amount,
+    resolve_goal_metric,
+    save_goals_slice,
+)
 from forkops_core.mcp import (
     app_shell,
     demo_memory,
@@ -35,7 +40,7 @@ from forkops_core.mcp import (
 from forkops_core.packages.access import AccessDeniedError, PackageAccessStore, require_writable
 from forkops_core.packages.errors import PackageError, VersionConflict
 from forkops_core.protocols.auth import ActorContext, AuthScopeProvider
-from forkops_core.protocols.goals import GoalRow, GoalsProvider
+from forkops_core.protocols.goals import GoalSliceChange, GoalsProvider
 from forkops_core.protocols.notifications import NotificationChannelAdapter
 
 # Per-request ActorContext bound by HTTP middleware (or resolved on demand for stdio).
@@ -823,8 +828,9 @@ def create_server(
                         clauses.append("dimension_type = %(dimension_type)s")
                         qparams["dimension_type"] = dimension_type.strip().lower()
                     if metric:
+                        canonical_metric, _ = resolve_goal_metric(metric)
                         clauses.append("metric = %(metric)s")
-                        qparams["metric"] = metric.strip().lower()
+                        qparams["metric"] = canonical_metric
                     sql_text = (
                         "SELECT dimension_type, dimension_key, dimension_value, period, metric, "
                         "pipeline_id, amount, source, observed_at, owner_name "
@@ -837,14 +843,17 @@ def create_server(
                     # In-memory demo mode: apply identical Member Quota Visibility + row_scope rules!
                     active_ids = {(g["version_id"], g["row_id"]) for g in reader.rows("goal_active")}
                     rows = []
+                    metric_filter = resolve_goal_metric(metric)[0] if metric else None
                     for r in reader.rows("goal_version_rows"):
                         if (r["version_id"], r["row_id"]) not in active_ids:
+                            continue
+                        if r.get("is_deleted") or r.get("amount") is None:
                             continue
                         if period and r.get("period") != period.strip():
                             continue
                         if dimension_type and r.get("dimension_type") != dimension_type.strip().lower():
                             continue
-                        if metric and r.get("metric") != metric.strip().lower():
+                        if metric_filter and r.get("metric") != metric_filter:
                             continue
                         if not workspace_inspect._goal_matches_visibility(
                             r,
@@ -887,43 +896,50 @@ def create_server(
             require_writable(actor, action="set workspace goals")
             if not isinstance(goals, list) or not goals:
                 raise GoalValidationError("Provide at least one goal entry in 'goals'.")
-            parsed_rows: list[GoalRow] = []
+            parsed_changes: list[GoalSliceChange] = []
             for idx, item in enumerate(goals):
                 if not isinstance(item, Mapping):
                     raise GoalValidationError(f"goals[{idx}] must be an object.")
                 dim_type = str(item.get("dimension_type") or "team")
-                parsed_rows.append(
-                    GoalRow(
+                raw_metric = str(item.get("metric") or "closed_won")
+                canonical_metric, _ = resolve_goal_metric(raw_metric)
+                raw_amount = item.get("amount")
+                has_non_empty_amount = raw_amount is not None and not (
+                    isinstance(raw_amount, str) and not raw_amount.strip()
+                )
+                explicit_deleted = bool(item.get("is_deleted", False))
+                if explicit_deleted and has_non_empty_amount:
+                    raise GoalValidationError("Deleted goal tombstone cannot specify an amount")
+                is_clear = explicit_deleted or not has_non_empty_amount
+                parsed_changes.append(
+                    GoalSliceChange(
                         period=str(item.get("period") or ""),
                         dimension_type=dim_type,  # type: ignore[arg-type]
                         dimension_value=str(item.get("dimension_value") or ("team" if dim_type == "team" else "")),
-                        amount=normalize_goal_amount(item.get("amount")),
-                        metric=str(item.get("metric") or "closed_won"),
+                        amount=None if is_clear else normalize_goal_amount(raw_amount, metric=canonical_metric),
+                        metric=raw_metric,
                         dimension_key=str(item.get("dimension_key") or ""),
                         pipeline_id=str(item["pipeline_id"]) if item.get("pipeline_id") else None,
                         source=str(item.get("source") or source),  # type: ignore[arg-type]
                         citation_note=str(item["citation_note"]) if item.get("citation_note") else None,
+                        clear_mode=str(item.get("clear_mode") or "auto"),  # type: ignore[arg-type]
                     )
                 )
             with provider.open_writer(actor) as writer:
+                live_actor = getattr(writer, "actor", None) or actor
+                _require_cap(live_actor, "publish")
+                require_writable(live_actor, action="set workspace goals")
                 if getattr(writer, "conn", None) is None:
                     raise QueryError("PostgreSQL connection is required to persist goals.")
-                new_ver = record_goal_version(
+                receipt = save_goals_slice(
                     writer.conn,
-                    actor.team_id,
-                    parsed_rows,
+                    live_actor.team_id,
+                    parsed_changes,
                     source=source,  # type: ignore[arg-type]
-                    actor_email=actor.actor_email,
+                    actor_email=live_actor.actor_email,
                     note=note,
                 )
-            return _ok_result(
-                {
-                    "ok": True,
-                    "version": new_ver,
-                    "rows_written": len(parsed_rows),
-                    "source": source,
-                }
-            )
+            return _ok_result(receipt)
         except Exception as exc:
             _raise_tool_error(exc)
 

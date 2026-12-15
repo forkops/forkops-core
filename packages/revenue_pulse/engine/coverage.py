@@ -321,7 +321,7 @@ def compute_coverage(
 ) -> tuple[list[CoverageRow], dict[str, Lineage], Lineage, list[dict[str, Any]], list[dict[str, Any]]]:
     """Compute per-rep and team rows plus lineage.
 
-    `emails`, if given, is the display order of quota-sheet emails for this
+    `emails`, if given, is the display order of active-goal rep emails for this
     comparison. Otherwise every email present on either quota list or with
     credited deals is included.
 
