@@ -4,6 +4,27 @@ All notable changes to **ForkOps Core** (`forkops-core`) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.2] - 2026-12-14
+
+### Security
+
+- **SQL AST Guard & Per-Query GUC Pinning (`db/sql_query.py`)**
+  - Replaced blocklist-only function checks with a strict explicit pure-function allowlist (`ALLOWED_FUNCTIONS`), blocking PostgreSQL SPI executors (`ts_stat`, `ts_rewrite`), catalog/info-leak helpers, and arbitrary unvetted/extension functions.
+  - Hardened 3-part identifier validation strictly to canonical `forkops_query.<view>.<column>` references (`CANONICAL_VIEW_COLUMNS`) and re-pinned all `forkops.*` session GUCs via `SET LOCAL` before every query in `execute_queries`.
+- **ABI v1.0 View & MCP Scope Isolation (`sql/0001_core_v1.sql`, `mcp/`, `auth/local.py`, `packages/access.py`)**
+  - Closed segment/pipeline/blank-scope leaks in `v_forecast_hierarchy`, `v_forecast_submissions`, `v_forecast_notifications`, `v_forecasts`, `v_goals`, and `v_forecast_cycles` (preserving exact 17-view ABI v1.0 column signatures).
+  - Routed `inspect_workspace` and `get_goals` through `forkops_query.v_*` with fail-closed `resolve_workspace_scope` (`user_id` or normalized `member_email`, failing closed on missing/revoked/conflicting Viewer grants), gated `query_workspace` behind `"draft"` capability, enforced `rls_scope` + active non-empty `package_members` checks in `get_recorded_run`, and ensured persisted DB `grant_scope` always dominates caller-supplied `row_scope`.
+
+### Fixed
+
+- **Semantic Profile & 7-Package Harness Hardening (`packages/`, `mcp/executor.py`, `ui/`)**
+  - Fixed `load_engine_semantic_profile` to query exact `0001_core_v1.sql` columns inside `rls_scope()`, wired `workspace_semantic_profile` exclusions/calibrated `revenue_field`/`default_pipeline_id` and Tier-2 `hubspot_goal_targets` fallback across `revenue_pulse` and all base engines, and enabled SQL `config_hooks` (`deal_filter_query`, `custom_play_queries`, `stage_weights_query`, `pacing.curve.type="sql_query"`) with declared-placeholder parameter binding.
+  - Eliminated ML↔Human↔Forecast Call rounding drift to exact `$0.00` parity, preserved honest `cannot_compute` on empty workspaces, rendered intentional `null` table cells as `—`, preserved waterfall end-caps inside `<= 16 KB` narratives, and wired `forecast-surface.js` YAML view routing + L2 stock-view edit override detection.
+  - Fixed `capture_snapshot_goals` Tier-2 HubSpot goal capture, dynamic `fiscal_year_start_month` goal normalization, `line_items`/`quotes` sync cursor advancement, unified `NotificationChannelAdapter` (`ResendAdapter` + `SmtpAdapter`), and non-owner `member` rep check-in permissions in `manage_forecast`.
+- **Developer CLI, Pool, Telemetry & HubSpot 401 Resilience**
+  - Added `forkops pull <pkg> --fork <slug>`, graceful optional-pytest skipping in `forkops test` (unless `--pytest`), `--api-url`-scoped L3 push checks, and surgical `spec_to_dir` updates preserving `.git/`/`tests/`/`engine/`.
+  - Added PostgreSQL pool `statement_timeout`/`idle_in_transaction_session_timeout` + TCP keepalives, level-tagged stdout/stderr structured logging, and reactive `force=True` token refresh on HubSpot HTTP 401.
+
 ## [1.0.1] - 2026-12-14
 
 ### Fixed
