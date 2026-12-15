@@ -1271,8 +1271,8 @@ CROSS JOIN LATERAL (
         END
       WHEN wsp.revenue_field LIKE 'custom_fields.%' THEN
         CASE
-          WHEN btrim(COALESCE(d.custom_fields->>substring(wsp.revenue_field FROM 15), '')) ~ '^-?[0-9]+(\.[0-9]+)?$'
-          THEN btrim(d.custom_fields->>substring(wsp.revenue_field FROM 15))::numeric
+          WHEN btrim(COALESCE(d.custom_fields->>substring(wsp.revenue_field FROM 15), d.revenue_fields->>substring(wsp.revenue_field FROM 15), '')) ~ '^-?[0-9]+(\.[0-9]+)?$'
+          THEN btrim(COALESCE(d.custom_fields->>substring(wsp.revenue_field FROM 15), d.revenue_fields->>substring(wsp.revenue_field FROM 15)))::numeric
           ELSE NULL::numeric
         END
       ELSE d.amount
@@ -1579,8 +1579,8 @@ WITH scoped_deals AS (
         END
       WHEN wsp.revenue_field LIKE 'custom_fields.%' THEN
         CASE
-          WHEN btrim(COALESCE(d.custom_fields->>substring(wsp.revenue_field FROM 15), '')) ~ '^-?[0-9]+(\.[0-9]+)?$'
-          THEN btrim(d.custom_fields->>substring(wsp.revenue_field FROM 15))::numeric
+          WHEN btrim(COALESCE(d.custom_fields->>substring(wsp.revenue_field FROM 15), d.revenue_fields->>substring(wsp.revenue_field FROM 15), '')) ~ '^-?[0-9]+(\.[0-9]+)?$'
+          THEN btrim(COALESCE(d.custom_fields->>substring(wsp.revenue_field FROM 15), d.revenue_fields->>substring(wsp.revenue_field FROM 15)))::numeric
           ELSE NULL::numeric
         END
       ELSE d.amount
@@ -1803,9 +1803,23 @@ WHERE q.team_id = (
        = btrim(pg_catalog.current_setting('forkops.scope_pipeline_id', true))
   );
 
--- 7.8 forkops_query.v_forecasts (10 columns)
+-- 7.8 forkops_query.v_forecasts (10 columns — Member Forecast Privacy + Row-Scope Enforced)
 CREATE OR REPLACE VIEW forkops_query.v_forecasts
   WITH (security_barrier = true, security_invoker = false) AS
+WITH ctx AS (
+  SELECT
+    CASE
+      WHEN pg_catalog.current_setting('forkops.team_id', true)
+           ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+      THEN pg_catalog.current_setting('forkops.team_id', true)::uuid
+      ELSE NULL::uuid
+    END AS tid,
+    COALESCE(NULLIF(lower(btrim(pg_catalog.current_setting('forkops.actor_role', true))), ''), 'viewer') AS actor_role,
+    lower(btrim(COALESCE(pg_catalog.current_setting('forkops.actor_email', true), ''))) AS actor_email,
+    lower(btrim(COALESCE(pg_catalog.current_setting('forkops.scope_owner_email', true), ''))) AS scope_owner,
+    lower(btrim(COALESCE(pg_catalog.current_setting('forkops.scope_segment', true), ''))) AS scope_segment,
+    btrim(COALESCE(pg_catalog.current_setting('forkops.scope_pipeline_id', true), '')) AS scope_pipeline
+)
 SELECT
   f.hubspot_id,
   f.owner_email,
@@ -1818,26 +1832,25 @@ SELECT
   f.custom_fields,
   f.synced_at
 FROM public.forecasts f
+JOIN ctx ON ctx.tid = f.team_id
 LEFT JOIN public.reps r
   ON r.team_id = f.team_id
  AND r.email = lower(f.owner_email)
-WHERE f.team_id = (
-  CASE
-    WHEN pg_catalog.current_setting('forkops.team_id', true)
-         ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-    THEN pg_catalog.current_setting('forkops.team_id', true)::uuid
-    ELSE NULL::uuid
-  END
-)
+WHERE ctx.scope_segment = ''
   AND (
-    NULLIF(btrim(pg_catalog.current_setting('forkops.scope_owner_email', true)), '') IS NULL
-    OR lower(btrim(COALESCE(f.owner_email, '')))
-       = lower(btrim(pg_catalog.current_setting('forkops.scope_owner_email', true)))
+    ctx.scope_pipeline = ''
+    OR COALESCE(NULLIF(btrim(f.pipeline_id), ''), 'default') = ctx.scope_pipeline
   )
   AND (
-    NULLIF(btrim(pg_catalog.current_setting('forkops.scope_pipeline_id', true)), '') IS NULL
-    OR COALESCE(NULLIF(btrim(f.pipeline_id), ''), 'default')
-       = btrim(pg_catalog.current_setting('forkops.scope_pipeline_id', true))
+    CASE
+      WHEN ctx.scope_owner <> '' THEN
+        lower(btrim(COALESCE(f.owner_email, ''))) = ctx.scope_owner
+      WHEN ctx.actor_role = 'owner' THEN true
+      ELSE (
+        ctx.actor_email <> ''
+        AND lower(btrim(COALESCE(f.owner_email, ''))) = ctx.actor_email
+      )
+    END
   );
 
 -- 7.9 forkops_query.v_deal_history (7 columns)
@@ -2118,7 +2131,7 @@ LEFT JOIN public.reps r
 WHERE
   (
     ctx.scope_pipeline = ''
-    OR COALESCE(NULLIF(btrim(ug.pipeline_id), ''), '') = ctx.scope_pipeline
+    OR COALESCE(NULLIF(btrim(ug.pipeline_id), ''), 'default') = ctx.scope_pipeline
   )
   AND (
     ctx.scope_segment = ''
@@ -2206,6 +2219,8 @@ WITH RECURSIVE team_ctx AS (
       THEN pg_catalog.current_setting('forkops.team_id', true)::uuid
       ELSE NULL::uuid
     END AS tid,
+    COALESCE(NULLIF(lower(btrim(pg_catalog.current_setting('forkops.actor_role', true))), ''), 'viewer') AS actor_role,
+    lower(btrim(COALESCE(pg_catalog.current_setting('forkops.actor_email', true), ''))) AS actor_email,
     lower(btrim(COALESCE(pg_catalog.current_setting('forkops.scope_owner_email', true), ''))) AS scope_owner,
     lower(btrim(COALESCE(pg_catalog.current_setting('forkops.scope_segment', true), ''))) AS scope_segment,
     btrim(COALESCE(pg_catalog.current_setting('forkops.scope_pipeline_id', true), '')) AS scope_pipeline
@@ -2215,8 +2230,16 @@ visible_nodes AS (
   FROM public.forecast_hierarchy_nodes n
   JOIN team_ctx ctx ON n.team_id = ctx.tid
   WHERE (
-    ctx.scope_owner = ''
-    OR lower(btrim(COALESCE(n.owner_email, ''))) = ctx.scope_owner
+    CASE
+      WHEN ctx.scope_owner <> '' THEN
+        lower(btrim(COALESCE(n.owner_email, ''))) = ctx.scope_owner
+      WHEN ctx.scope_segment <> '' THEN true
+      WHEN ctx.actor_role = 'owner' THEN true
+      ELSE (
+        ctx.actor_email <> ''
+        AND lower(btrim(COALESCE(n.owner_email, ''))) = ctx.actor_email
+      )
+    END
   )
   UNION
   SELECT child.node_id, child.team_id, child.program_id
@@ -2282,6 +2305,8 @@ WITH team_ctx AS (
       THEN pg_catalog.current_setting('forkops.team_id', true)::uuid
       ELSE NULL::uuid
     END AS tid,
+    lower(btrim(COALESCE(pg_catalog.current_setting('forkops.scope_owner_email', true), ''))) AS scope_owner,
+    lower(btrim(COALESCE(pg_catalog.current_setting('forkops.scope_segment', true), ''))) AS scope_segment,
     btrim(COALESCE(pg_catalog.current_setting('forkops.scope_pipeline_id', true), '')) AS scope_pipeline
 )
 SELECT
@@ -2294,7 +2319,10 @@ SELECT
   c.final_due_at,
   c.status,
   c.locked_at,
-  c.closed_won_at_lock,
+  CASE
+    WHEN ctx.scope_owner <> '' OR ctx.scope_segment <> '' THEN NULL::numeric
+    ELSE c.closed_won_at_lock
+  END AS closed_won_at_lock,
   c.created_at
 FROM public.forecast_cycles c
 JOIN public.forecast_programs p
@@ -2315,6 +2343,8 @@ WITH RECURSIVE team_ctx AS (
       THEN pg_catalog.current_setting('forkops.team_id', true)::uuid
       ELSE NULL::uuid
     END AS tid,
+    COALESCE(NULLIF(lower(btrim(pg_catalog.current_setting('forkops.actor_role', true))), ''), 'viewer') AS actor_role,
+    lower(btrim(COALESCE(pg_catalog.current_setting('forkops.actor_email', true), ''))) AS actor_email,
     lower(btrim(COALESCE(pg_catalog.current_setting('forkops.scope_owner_email', true), ''))) AS scope_owner,
     lower(btrim(COALESCE(pg_catalog.current_setting('forkops.scope_segment', true), ''))) AS scope_segment,
     btrim(COALESCE(pg_catalog.current_setting('forkops.scope_pipeline_id', true), '')) AS scope_pipeline
@@ -2324,8 +2354,16 @@ visible_nodes AS (
   FROM public.forecast_hierarchy_nodes n
   JOIN team_ctx ctx ON n.team_id = ctx.tid
   WHERE (
-    ctx.scope_owner = ''
-    OR lower(btrim(COALESCE(n.owner_email, ''))) = ctx.scope_owner
+    CASE
+      WHEN ctx.scope_owner <> '' THEN
+        lower(btrim(COALESCE(n.owner_email, ''))) = ctx.scope_owner
+      WHEN ctx.scope_segment <> '' THEN true
+      WHEN ctx.actor_role = 'owner' THEN true
+      ELSE (
+        ctx.actor_email <> ''
+        AND lower(btrim(COALESCE(n.owner_email, ''))) = ctx.actor_email
+      )
+    END
   )
   UNION
   SELECT child.node_id, child.team_id, child.program_id
@@ -2389,8 +2427,7 @@ JOIN public.forecast_cycles c
 CROSS JOIN team_ctx ctx
 WHERE (
   ctx.scope_segment = ''
-  OR n.segment_filter IS NULL
-  OR lower(btrim(n.segment_filter)) = ctx.scope_segment
+  OR lower(btrim(COALESCE(n.segment_filter, ''))) = ctx.scope_segment
 )
   AND (
     ctx.scope_pipeline = ''
@@ -2408,6 +2445,8 @@ WITH RECURSIVE team_ctx AS (
       THEN pg_catalog.current_setting('forkops.team_id', true)::uuid
       ELSE NULL::uuid
     END AS tid,
+    COALESCE(NULLIF(lower(btrim(pg_catalog.current_setting('forkops.actor_role', true))), ''), 'viewer') AS actor_role,
+    lower(btrim(COALESCE(pg_catalog.current_setting('forkops.actor_email', true), ''))) AS actor_email,
     lower(btrim(COALESCE(pg_catalog.current_setting('forkops.scope_owner_email', true), ''))) AS scope_owner,
     lower(btrim(COALESCE(pg_catalog.current_setting('forkops.scope_segment', true), ''))) AS scope_segment,
     btrim(COALESCE(pg_catalog.current_setting('forkops.scope_pipeline_id', true), '')) AS scope_pipeline
@@ -2417,8 +2456,16 @@ visible_nodes AS (
   FROM public.forecast_hierarchy_nodes n
   JOIN team_ctx ctx ON n.team_id = ctx.tid
   WHERE (
-    ctx.scope_owner = ''
-    OR lower(btrim(COALESCE(n.owner_email, ''))) = ctx.scope_owner
+    CASE
+      WHEN ctx.scope_owner <> '' THEN
+        lower(btrim(COALESCE(n.owner_email, ''))) = ctx.scope_owner
+      WHEN ctx.scope_segment <> '' THEN true
+      WHEN ctx.actor_role = 'owner' THEN true
+      ELSE (
+        ctx.actor_email <> ''
+        AND lower(btrim(COALESCE(n.owner_email, ''))) = ctx.actor_email
+      )
+    END
   )
   UNION
   SELECT child.node_id, child.team_id, child.program_id
@@ -2461,13 +2508,11 @@ JOIN public.forecast_cycles c
 CROSS JOIN team_ctx ctx
 WHERE (
   ctx.scope_segment = ''
-  OR n.segment_filter IS NULL
-  OR lower(btrim(n.segment_filter)) = ctx.scope_segment
+  OR lower(btrim(COALESCE(n.segment_filter, ''))) = ctx.scope_segment
 )
   AND (
     ctx.scope_pipeline = ''
-    OR COALESCE(n.pipeline_id, p.pipeline_id, '') = ''
-    OR COALESCE(n.pipeline_id, p.pipeline_id) = ctx.scope_pipeline
+    OR COALESCE(NULLIF(btrim(COALESCE(n.pipeline_id, p.pipeline_id)), ''), 'default') = ctx.scope_pipeline
   );
 
 -- ============================================================================

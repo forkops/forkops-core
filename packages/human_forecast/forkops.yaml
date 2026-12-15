@@ -18,14 +18,8 @@ params:
   default: null
   options_query: null
   scope: global
-- name: fiscal_period
-  label: Fiscal Period (e.g. FY27 Q4)
-  type: period
-  default: null
-  options_query: null
-  scope: global
 - name: period
-  label: Period Alias (e.g. FY27 Q4)
+  label: Fiscal Period (e.g. FY27 Q4)
   type: period
   default: null
   options_query: null

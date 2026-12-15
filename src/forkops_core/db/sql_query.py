@@ -26,25 +26,114 @@ from .reader import QueryError, Reader
 
 ALLOWED_SCHEMA = "forkops_query"
 READER_ROLE = "forkops_package_reader"
-CANONICAL_VIEWS: frozenset[str] = frozenset({
-    "v_deals",
-    "v_companies",
-    "v_pipeline_stages",
-    "v_deal_stage_history",
-    "v_deal_line_items",
-    "v_products",
-    "v_quotes",
-    "v_forecasts",
-    "v_deal_history",
-    "v_snapshots",
-    "v_snapshot_deals",
-    "v_goals",
-    "v_package_outputs",
-    "v_forecast_hierarchy",
-    "v_forecast_cycles",
-    "v_forecast_submissions",
-    "v_forecast_notifications",
-})
+CANONICAL_VIEW_COLUMNS: dict[str, tuple[str, ...]] = {
+    "v_deals": (
+        "hubspot_id", "dealname", "amount", "closedate", "createdate",
+        "dealstage_id", "dealstage", "pipeline_id", "owner_id", "owner_email",
+        "owner_name", "dealtype", "forecast_category", "segment",
+        "primary_company_id", "company_name", "company_industry", "company_size",
+        "revenue_fields", "custom_fields", "synced_at",
+        "company_city", "company_state", "company_country", "company_postal_code",
+        "stage_class", "is_closed_won", "is_open", "fiscal_quarter", "fiscal_month",
+        "cycle_days", "canonical_amount", "effective_amount", "is_default_pipeline",
+        "is_excluded_deal_type", "is_closed_lost", "stage_order", "fiscal_year",
+        "created_fiscal_quarter", "age_days", "deal_size_band",
+        "company_state_code", "company_country_code",
+    ),
+    "v_companies": (
+        "hubspot_id", "name", "domain", "industry", "numberofemployees",
+        "annualrevenue", "custom_fields", "synced_at",
+        "city", "state", "country", "postal_code", "state_code", "country_code",
+    ),
+    "v_pipeline_stages": (
+        "pipeline_id", "stage_id", "stage_label", "display_order",
+        "stage_class", "probability", "is_default_pipeline",
+    ),
+    "v_deal_stage_history": (
+        "hubspot_id", "dealname", "pipeline_id", "effective_amount",
+        "owner_email", "owner_name", "segment", "stage_id", "stage_label",
+        "display_order", "stage_class", "entered_at", "exited_at",
+        "days_in_stage", "is_current_stage", "reached_closed_won",
+    ),
+    "v_deal_line_items": (
+        "hubspot_id", "deal_hubspot_id", "dealname", "dealstage", "closedate",
+        "owner_email", "product_hubspot_id", "product_name", "product_sku",
+        "name", "quantity", "price", "amount", "discount",
+        "hs_discount_percentage", "hs_billing_period", "custom_fields", "synced_at",
+    ),
+    "v_products": (
+        "hubspot_id", "name", "hs_sku", "price", "hs_billing_period",
+        "description", "custom_fields", "synced_at",
+    ),
+    "v_quotes": (
+        "hubspot_id", "deal_hubspot_id", "dealname", "dealstage", "owner_email",
+        "title", "status", "amount", "currency", "expiration_date",
+        "created_at_hs", "custom_fields", "synced_at",
+    ),
+    "v_forecasts": (
+        "hubspot_id", "owner_email", "owner_name", "pipeline_id",
+        "period_start", "period_end", "forecast_type", "amount",
+        "custom_fields", "synced_at",
+    ),
+    "v_deal_history": (
+        "hubspot_id", "property_name", "value", "observed_at",
+        "dealname", "owner_email", "pipeline_id",
+    ),
+    "v_snapshots": (
+        "snapshot_id", "taken_at", "snapshot_date", "is_demo",
+        "label", "definition_version",
+    ),
+    "v_snapshot_deals": (
+        "snapshot_id", "taken_at", "is_demo", "label", "hubspot_id",
+        "dealname", "amount", "closedate", "dealstage_id", "dealstage",
+        "owner_email", "forecast_category", "segment",
+        "forecast_category_captured", "segment_captured",
+        "pipeline_id", "dealtype", "createdate", "primary_company_id",
+        "revenue_fields", "calibrated_amount", "effective_amount",
+        "is_excluded_deal_type",
+    ),
+    "v_goals": (
+        "dimension_type", "dimension_key", "dimension_value", "period",
+        "metric", "pipeline_id", "amount", "source", "observed_at", "owner_name",
+    ),
+    "v_package_outputs": (
+        "run_id", "package_name", "package_version", "scenario_name",
+        "output_id", "output_title", "row_index", "row_data", "completed_at",
+    ),
+    "v_forecast_hierarchy": (
+        "program_slug", "program_title", "cadence", "final_due_weekday",
+        "final_due_time_local", "timezone", "default_layer_offset_hours",
+        "business_days_only", "primary_call_category", "node_key",
+        "parent_node_key", "layer_depth", "layer_label", "node_type",
+        "display_name", "owner_email", "segment_filter", "pipeline_id",
+        "due_offset_hours", "is_active", "effective_from", "effective_to",
+        "layer_schedules", "claude_thread_url",
+    ),
+    "v_forecast_cycles": (
+        "program_slug", "program_title", "fiscal_period", "cycle_key",
+        "cycle_label", "cycle_week_index", "final_due_at", "status",
+        "locked_at", "closed_won_at_lock", "created_at",
+    ),
+    "v_forecast_submissions": (
+        "program_slug", "fiscal_period", "cycle_key", "cycle_label",
+        "cycle_week_index", "cycle_status", "node_key", "layer_depth",
+        "layer_label", "node_type", "display_name", "owner_email",
+        "version", "is_current", "submitted_by_email", "submitted_at",
+        "due_at", "is_late", "closed_won_qtd", "commit_amount",
+        "most_likely_amount", "best_case_amount", "children_rollup_commit",
+        "children_rollup_most_likely", "children_rollup_best_case",
+        "manager_override_delta", "source", "rationale", "deal_verdicts",
+        "call_actions", "submission_kind", "field_insights",
+    ),
+    "v_forecast_notifications": (
+        "program_slug", "fiscal_period", "cycle_key", "node_key",
+        "display_name", "layer_depth", "layer_label", "recipient_email",
+        "channel", "notification_kind", "trigger_source", "checkin_url",
+        "status", "created_at", "dispatched_at",
+    ),
+}
+
+CANONICAL_VIEWS: frozenset[str] = frozenset(CANONICAL_VIEW_COLUMNS.keys())
 
 ROW_SCOPE_KEYS: frozenset[str] = frozenset({"owner_email", "segment", "pipeline_id"})
 
@@ -91,12 +180,13 @@ SAFE_NILADIC_KEYWORDS: frozenset[str] = frozenset({
     "localtime", "localtimestamp",
 })
 
-# Prefix-based blocks for Postgres system, catalog, large-object, dblink, XML, and OID/type-IO functions.
+# Prefix-based blocks for Postgres system, catalog, large-object, dblink, XML, upgrade, and OID/type-IO functions.
 FORBIDDEN_FUNCTION_PREFIXES: tuple[str, ...] = (
     "pg_",
     "lo_",
     "dblink",
     "txid_",
+    "binary_upgrade_",
     "brin_",
     "gin_",
     "gist_",
@@ -140,7 +230,10 @@ FORBIDDEN_FUNCTIONS: frozenset[str] = frozenset({
     "set_config", "current_setting", "version",
     "current_database", "current_schema", "current_schemas",
     "current_user", "session_user", "system_user", "current_role", "current_catalog", "current_query",
-    "getdatabaseencoding", "mxid_age",
+    "getpgusername", "getdatabaseencoding", "mxid_age",
+    "ts_stat", "ts_rewrite", "ts_debug", "ts_parse", "ts_lexize", "ts_token_type",
+    "get_current_ts_config", "tsvector_update_trigger", "tsvector_update_trigger_column",
+    "currtid", "currtid2", "unicode_version", "icu_unicode_version",
     "loread", "lowrite",
     "inet_server_addr", "inet_server_port", "inet_client_addr", "inet_client_port",
     "has_table_privilege", "has_schema_privilege", "has_database_privilege",
@@ -158,6 +251,81 @@ FORBIDDEN_FUNCTIONS: frozenset[str] = frozenset({
     "regclass", "regproc", "regprocedure", "regoper", "regoperator",
     "regtype", "regrole", "regnamespace", "regconfig", "regdictionary",
     "regcollation", "regdatabase", "oid", "xid", "xid8", "cid", "tid", "aclitem",
+})
+
+# Strict explicit allowlist of pure analytical, math, string, date, JSON, array,
+# aggregate, and window functions permitted in read-only SELECT expressions.
+# Every function outside this allowlist (including SPI executors like ts_stat/ts_rewrite
+# and any future/extension catalog functions) is rejected fail-closed.
+ALLOWED_FUNCTIONS: frozenset[str] = frozenset({
+    # Conditional / null / grouping helpers
+    "coalesce", "nullif", "greatest", "least", "num_nonnulls", "num_nulls", "grouping",
+    # Aggregates & statistical functions
+    "count", "sum", "avg", "min", "max", "any_value",
+    "bool_and", "bool_or", "every", "bit_and", "bit_or", "bit_xor",
+    "array_agg", "string_agg", "json_agg", "jsonb_agg",
+    "json_object_agg", "jsonb_object_agg",
+    "json_object_agg_strict", "jsonb_object_agg_strict",
+    "json_object_agg_unique", "jsonb_object_agg_unique",
+    "percentile_cont", "percentile_disc", "mode",
+    "stddev", "stddev_pop", "stddev_samp", "variance", "var_pop", "var_samp",
+    "corr", "covar_pop", "covar_samp",
+    "regr_avgx", "regr_avgy", "regr_count", "regr_intercept",
+    "regr_r2", "regr_slope", "regr_sxx", "regr_sxy", "regr_syy",
+    "range_agg", "range_intersect_agg",
+    # Window functions
+    "row_number", "rank", "dense_rank", "percent_rank", "cume_dist", "ntile",
+    "lag", "lead", "first_value", "last_value", "nth_value",
+    # Math & numeric
+    "abs", "ceil", "ceiling", "floor", "round", "trunc", "mod", "div", "sign",
+    "sqrt", "cbrt", "power", "pow", "exp", "ln", "log", "log10", "pi",
+    "degrees", "radians", "sin", "cos", "tan", "asin", "acos", "atan", "atan2",
+    "sinh", "cosh", "tanh", "width_bucket", "scale", "min_scale", "trim_scale",
+    "gcd", "lcm", "factorial", "isfinite",
+    # String & text
+    "lower", "upper", "initcap", "btrim", "ltrim", "rtrim", "trim",
+    "length", "char_length", "character_length", "octet_length", "bit_length",
+    "left", "right", "substr", "substring", "strpos", "position", "overlay",
+    "replace", "translate", "split_part", "concat", "concat_ws", "lpad", "rpad",
+    "reverse", "repeat", "starts_with", "ascii", "chr", "to_hex",
+    "md5", "sha224", "sha256", "sha384", "sha512", "encode", "decode",
+    "format", "quote_ident", "quote_literal", "quote_nullable",
+    "regexp_replace", "regexp_match", "regexp_matches", "regexp_split_to_array",
+    "regexp_split_to_table", "regexp_count", "regexp_instr", "regexp_like",
+    "regexp_substr", "string_to_array", "string_to_table",
+    "normalize", "is_normalized", "parse_ident",
+    # Date, time & interval
+    "now", "date_trunc", "date_part", "date_bin", "extract", "age",
+    "make_date", "make_time", "make_timestamp", "make_timestamptz", "make_interval",
+    "to_timestamp", "to_date", "to_char", "to_number",
+    "justify_days", "justify_hours", "justify_interval", "timezone",
+    "clock_timestamp", "statement_timestamp", "transaction_timestamp",
+    # JSON / JSONB
+    "to_json", "to_jsonb", "array_to_json", "row_to_json",
+    "json_build_array", "jsonb_build_array", "json_build_object", "jsonb_build_object",
+    "json_object", "jsonb_object", "json_array_length", "jsonb_array_length",
+    "json_typeof", "jsonb_typeof", "json_extract_path", "jsonb_extract_path",
+    "json_extract_path_text", "jsonb_extract_path_text",
+    "json_strip_nulls", "jsonb_strip_nulls", "jsonb_set", "jsonb_set_lax",
+    "jsonb_insert", "jsonb_pretty",
+    "jsonb_path_exists", "jsonb_path_match", "jsonb_path_query",
+    "jsonb_path_query_array", "jsonb_path_query_first",
+    "jsonb_path_exists_tz", "jsonb_path_match_tz", "jsonb_path_query_tz",
+    "jsonb_path_query_array_tz", "jsonb_path_query_first_tz",
+    "json_each", "jsonb_each", "json_each_text", "jsonb_each_text",
+    "json_array_elements", "jsonb_array_elements",
+    "json_array_elements_text", "jsonb_array_elements_text",
+    "json_object_keys", "jsonb_object_keys",
+    # Arrays & set generators
+    "array_length", "array_dims", "array_lower", "array_upper", "array_ndims",
+    "cardinality", "array_position", "array_positions", "array_append",
+    "array_prepend", "array_cat", "array_remove", "array_replace",
+    "array_to_string", "array_fill", "trim_array",
+    "unnest", "generate_series", "generate_subscripts",
+    # Pure non-SPI full-text search ranking/parsing helpers (explicitly excludes ts_stat/ts_rewrite/ts_debug)
+    "to_tsvector", "to_tsquery", "plainto_tsquery", "phraseto_tsquery",
+    "websearch_to_tsquery", "ts_rank", "ts_rank_cd", "ts_headline",
+    "setweight", "strip", "numnode", "querytree",
 })
 
 # Pure set-returning functions permitted in FROM / LATERAL clauses (unqualified only).
@@ -367,8 +535,11 @@ def _is_forbidden_function_name(name: str) -> bool:
 
 
 def _check_function_name(name: str) -> None:
-    if _is_forbidden_function_name(name):
+    lowered = name.lower()
+    if _is_forbidden_function_name(lowered):
         raise SQLValidationError(f"Function '{name}' is not allowed in read-only queries")
+    if lowered not in ALLOWED_FUNCTIONS:
+        raise SQLValidationError(f"Function '{name}' is not in the read-only SQL allowlist")
 
 
 def tokenize(sql_text: str) -> list[Token]:
@@ -1387,9 +1558,19 @@ class _Parser:
                     self._expect_ident()
             return
 
-        # Column / relation reference (block Postgres row.func abuse on forbidden system funcs).
+        # Column / relation reference (block Postgres row.func & col.func abuse).
         if len(parts) > 3:
             raise SQLValidationError("Identifiers with more than three parts are not allowed")
+        if len(parts) == 3:
+            if (
+                has_star
+                or parts[0].value != ALLOWED_SCHEMA
+                or parts[1].value not in CANONICAL_VIEWS
+                or parts[2].value not in CANONICAL_VIEW_COLUMNS[parts[1].value]
+            ):
+                raise SQLValidationError(
+                    "Three-part identifiers must reference an allowlisted forkops_query view column"
+                )
         for attr in parts[1:]:
             if _is_forbidden_function_name(attr.value):
                 raise SQLValidationError(f"Disallowed system attribute or function '{attr.raw}'")
@@ -1668,17 +1849,11 @@ def _extract_safe_column_token(exc: Exception, pattern: re.Pattern[str]) -> str 
 
 
 def _suggest_view_columns(missing_col: str, views: Sequence[str] = ()) -> list[str]:
-    try:
-        from .workspace_inspect import _VIEW_SPECS
-    except Exception:
-        return []
-
-    target_views = [v for v in views if v in _VIEW_SPECS] or list(_VIEW_SPECS.keys())
+    target_views = [v for v in views if v in CANONICAL_VIEW_COLUMNS] or list(CANONICAL_VIEW_COLUMNS.keys())
     candidates: list[str] = []
     seen: set[str] = set()
     for vname in target_views:
-        _, cols = _VIEW_SPECS[vname]
-        for cname, _ in cols:
+        for cname in CANONICAL_VIEW_COLUMNS[vname]:
             if cname not in seen:
                 seen.add(cname)
                 candidates.append(cname)
@@ -1970,33 +2145,38 @@ def execute_queries(
             if getattr(reader, "enforce_user_rls", False):
                 conn.execute("RESET ROLE")
             conn.execute(sql.SQL("SET LOCAL search_path = {}").format(sql.Identifier(ALLOWED_SCHEMA)))
-            conn.execute(sql.SQL("SET LOCAL forkops.team_id = {}").format(sql.Literal(str(team_uuid))))
             actor_role_val = str(getattr(reader, "actor_role", None) or "viewer").strip().lower()
             if actor_role_val not in {"owner", "member", "viewer"}:
                 actor_role_val = "viewer"
             actor_email_val = str(getattr(reader, "actor_email", None) or "").strip().lower()
-            conn.execute(sql.SQL("SET LOCAL forkops.actor_role = {}").format(sql.Literal(actor_role_val)))
-            conn.execute(sql.SQL("SET LOCAL forkops.actor_email = {}").format(sql.Literal(actor_email_val)))
             reader_user_id = getattr(reader, "user_id", None)
             user_id_val = str(UUID(str(reader_user_id))) if reader_user_id is not None else ""
-            conn.execute(sql.SQL("SET LOCAL forkops.actor_user_id = {}").format(sql.Literal(user_id_val)))
-            if getattr(reader, "permission_aware_sync", False) or reader_user_id is not None:
-                conn.execute(sql.SQL("SET LOCAL forkops.user_id = {}").format(sql.Literal(user_id_val)))
-            conn.execute(
-                sql.SQL("SET LOCAL forkops.scope_owner_email = {}").format(
-                    sql.Literal(scope_vals.get("owner_email", ""))
+            set_user_id_guc = bool(getattr(reader, "permission_aware_sync", False) or reader_user_id is not None)
+
+            def _pin_guardrail_gucs() -> None:
+                conn.execute(sql.SQL("SET LOCAL forkops.team_id = {}").format(sql.Literal(str(team_uuid))))
+                conn.execute(sql.SQL("SET LOCAL forkops.actor_role = {}").format(sql.Literal(actor_role_val)))
+                conn.execute(sql.SQL("SET LOCAL forkops.actor_email = {}").format(sql.Literal(actor_email_val)))
+                conn.execute(sql.SQL("SET LOCAL forkops.actor_user_id = {}").format(sql.Literal(user_id_val)))
+                if set_user_id_guc:
+                    conn.execute(sql.SQL("SET LOCAL forkops.user_id = {}").format(sql.Literal(user_id_val)))
+                conn.execute(
+                    sql.SQL("SET LOCAL forkops.scope_owner_email = {}").format(
+                        sql.Literal(scope_vals.get("owner_email", ""))
+                    )
                 )
-            )
-            conn.execute(
-                sql.SQL("SET LOCAL forkops.scope_segment = {}").format(
-                    sql.Literal(scope_vals.get("segment", ""))
+                conn.execute(
+                    sql.SQL("SET LOCAL forkops.scope_segment = {}").format(
+                        sql.Literal(scope_vals.get("segment", ""))
+                    )
                 )
-            )
-            conn.execute(
-                sql.SQL("SET LOCAL forkops.scope_pipeline_id = {}").format(
-                    sql.Literal(scope_vals.get("pipeline_id", ""))
+                conn.execute(
+                    sql.SQL("SET LOCAL forkops.scope_pipeline_id = {}").format(
+                        sql.Literal(scope_vals.get("pipeline_id", ""))
+                    )
                 )
-            )
+
+            _pin_guardrail_gucs()
             conn.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(READER_ROLE)))
 
             batch_deadline = perf_counter() + BATCH_DEADLINE_SECONDS
@@ -2023,6 +2203,8 @@ def execute_queries(
                         error=timeout_diag,
                     ))
                     continue
+                # Defense-in-depth: re-pin all forkops.* scoping GUCs before every query in the batch.
+                _pin_guardrail_gucs()
                 sp_ident = sql.Identifier(f"q_{idx}")
                 t0 = perf_counter()
                 conn.execute(sql.SQL("SAVEPOINT {}").format(sp_ident))

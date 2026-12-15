@@ -19,8 +19,11 @@ from uuid import UUID, uuid4
 
 import httpx
 
+from forkops_core.notifications.resend import ResendAdapter, is_valid_recipient_email
+from forkops_core.notifications.smtp import SmtpAdapter
 from forkops_core.observability.logging import event
 from forkops_core.packages.official import import_official_engine
+from forkops_core.protocols.notifications import NotificationChannelAdapter, NotificationDraft
 from forkops_core.time import DEFAULT_FY_START_MONTH
 
 _hf_cadence = import_official_engine("human_forecast", "cadence")
@@ -38,8 +41,45 @@ DUE_SOON_WINDOW_HOURS = _hf_notif.DUE_SOON_WINDOW_HOURS
 MAX_NOTIFICATIONS_PER_NODE_PER_CYCLE = _hf_notif.MAX_NOTIFICATIONS_PER_NODE_PER_CYCLE
 CheckinDraft = _hf_notif.CheckinDraft
 build_checkin_draft = _hf_notif.build_checkin_draft
-get_channel_adapter = _hf_notif.get_channel_adapter
-is_valid_recipient_email = _hf_notif.is_valid_recipient_email
+
+
+def _draft_recipient(draft: Any) -> str:
+    return str(getattr(draft, "recipient_address", None) or getattr(draft, "recipient_email", "") or "").strip().lower()
+
+
+def _to_notification_draft(draft: Any) -> NotificationDraft:
+    if isinstance(draft, NotificationDraft):
+        return draft
+    return NotificationDraft(
+        node_key=str(draft.node_key),
+        display_name=str(draft.display_name),
+        recipient_address=_draft_recipient(draft),
+        channel=draft.channel,
+        notification_kind=draft.notification_kind,
+        checkin_url=str(draft.checkin_url),
+        is_thread_linked=bool(draft.is_thread_linked),
+        subject=str(draft.subject),
+        text_body=str(draft.text_body),
+        html_body=str(draft.html_body),
+    )
+
+
+def resolve_email_adapter(
+    *,
+    environ: Mapping[str, str] | None = None,
+    transport: httpx.BaseTransport | None = None,
+    adapter: NotificationChannelAdapter | None = None,
+) -> NotificationChannelAdapter:
+    """Resolve the active Core NotificationChannelAdapter (injected -> Resend -> SMTP)."""
+    if adapter is not None:
+        return adapter
+    resend = ResendAdapter(env=environ, transport=transport)
+    if resend.is_configured():
+        return resend
+    smtp = SmtpAdapter(env=environ)
+    if smtp.is_configured():
+        return smtp
+    return resend
 
 LOG = logging.getLogger(__name__)
 FORECAST_CADENCE_INTERVAL = timedelta(minutes=15)
@@ -226,6 +266,7 @@ def run_forecast_cadence_pass(
     now: datetime | None = None,
     environ: Mapping[str, str] | None = None,
     transport: httpx.BaseTransport | None = None,
+    adapter: NotificationChannelAdapter | None = None,
     max_programs: int = 50,
 ) -> dict[str, int]:
     """Run one idempotent weekly forecast cadence & reminder pass across active programs.
@@ -383,7 +424,7 @@ def run_forecast_cadence_pass(
                         cyc["cycle_id"],
                         nd["node_id"],
                         draft.node_key,
-                        draft.recipient_email,
+                        _draft_recipient(draft),
                         draft.channel,
                         kind,
                         idem_key,
@@ -398,10 +439,10 @@ def run_forecast_cadence_pass(
     if not to_dispatch:
         return summary
 
-    # Out-of-transaction dispatch via pluggable Resend adapter
-    adapter = get_channel_adapter("email", environ=environ, transport=transport)
+    # Out-of-transaction dispatch via canonical Core NotificationChannelAdapter (Resend / SMTP / injected)
+    email_adapter = resolve_email_adapter(environ=environ, transport=transport, adapter=adapter)
     for team_id, nid, draft in to_dispatch:
-        outcome = adapter.send(draft)
+        outcome = email_adapter.send(_to_notification_draft(draft))
         dispatched_at = datetime.now(UTC)
         if outcome.status == "sent":
             summary["sent"] += 1

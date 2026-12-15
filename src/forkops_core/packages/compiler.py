@@ -29,7 +29,7 @@ import shutil
 import tempfile
 from collections.abc import Mapping
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
@@ -135,6 +135,7 @@ class CompiledPackage:
     lock_manifest: dict[str, Any]
     compiled_spec_sha256: str
     engine_files: tuple[str, ...] = ()
+    requires: dict[str, Any] = field(default_factory=dict)
 
 
 def _parse_workflow_markdown(path: Path) -> dict[str, Any]:
@@ -217,6 +218,11 @@ def dir_to_spec(pkg_dir: Path | str, *, validate: bool = True) -> CompiledPackag
         spec["scenarios"] = deepcopy(manifest["scenarios"])
     if manifest.get("theme"):
         spec["theme"] = deepcopy(manifest["theme"])
+
+    raw_requires = manifest.get("requires")
+    if raw_requires is not None and not isinstance(raw_requires, Mapping):
+        raise CompileError("Manifest field 'requires' must be a YAML mapping")
+    manifest_requires: dict[str, Any] = deepcopy(dict(raw_requires)) if isinstance(raw_requires, Mapping) else {}
 
     # config.yaml
     cfg_path = root / "config.yaml"
@@ -340,7 +346,12 @@ def dir_to_spec(pkg_dir: Path | str, *, validate: bool = True) -> CompiledPackag
         lock_manifest=lock_manifest,
         compiled_spec_sha256=spec_sha,
         engine_files=tuple(engine_files),
+        requires=manifest_requires,
     )
+
+
+_MANAGED_SPEC_FILES: frozenset[str] = frozenset({"forkops.yaml", "forkops.lock", "config.yaml", "context.yaml"})
+_MANAGED_SPEC_DIRS: frozenset[str] = frozenset({"queries", "views", "workflows"})
 
 
 def spec_to_dir(
@@ -352,11 +363,34 @@ def spec_to_dir(
     context_yaml: str | None = None,
     lock_manifest: Mapping[str, Any] | None = None,
     agent_md: str | None = None,
+    requires: Mapping[str, Any] | None = None,
 ) -> Path:
-    """Decompile a canonical PackageV2 spec into a lossless Git directory via atomic swap."""
+    """Decompile a canonical PackageV2 spec into a lossless Git directory.
+
+    When `out_dir` does not exist yet, writes into a sibling staging dir and swaps atomically.
+    When `out_dir` already exists, surgically replaces only managed spec artifacts
+    (`forkops.yaml`, `forkops.lock`, `config.yaml`, `context.yaml`, `queries/`, `views/`,
+    `workflows/`, and `AGENT.md` when provided) so user `tests/`, `engine/`, `.git/`,
+    and custom files are preserved intact.
+    """
     target = Path(out_dir)
     target.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=f".forkops_stage_{name}_", dir=str(target.parent)))
+
+    # Preserve existing manifest `requires` when updating in-place and caller did not override.
+    effective_requires: dict[str, Any] = {}
+    if isinstance(requires, Mapping):
+        effective_requires = deepcopy(dict(requires))
+    elif isinstance(lock_manifest, Mapping) and isinstance(lock_manifest.get("requires"), Mapping):
+        effective_requires = deepcopy(dict(lock_manifest["requires"]))
+    elif target.is_dir() and (target / "forkops.yaml").is_file():
+        try:
+            existing_manifest = _load_yaml_mapping(target / "forkops.yaml")
+            if isinstance(existing_manifest.get("requires"), Mapping):
+                effective_requires = deepcopy(dict(existing_manifest["requires"]))
+        except Exception:
+            effective_requires = {}
+    effective_requires.setdefault("core_abi", f">={ABI_VERSION},<2.0")
 
     try:
         views = list(spec.get("views") or [])
@@ -376,7 +410,7 @@ def spec_to_dir(
             manifest["parent"] = spec["parent"]
         if spec.get("pipeline") is not None:
             manifest["pipeline"] = spec["pipeline"]
-        manifest["requires"] = {"core_abi": f">={ABI_VERSION},<2.0"}
+        manifest["requires"] = effective_requires
         if spec.get("starter_metrics") is not None:
             manifest["starter_metrics"] = list(spec["starter_metrics"])
         if spec.get("base_views") is not None:
@@ -454,20 +488,30 @@ def spec_to_dir(
         if agent_md:
             (staging / "AGENT.md").write_text(agent_md.rstrip() + "\n", encoding="utf-8")
 
-        # Atomic directory swap
-        backup: Path | None = None
-        if target.exists():
-            backup = Path(tempfile.mkdtemp(prefix=f".forkops_prev_{name}_", dir=str(target.parent)))
-            backup.rmdir()
-            os.replace(target, backup)
-        try:
-            os.replace(staging, target)
-        except Exception:
-            if backup is not None and backup.exists():
-                os.replace(backup, target)
-            raise
-        if backup is not None and backup.exists():
-            shutil.rmtree(backup, ignore_errors=True)
+        if target.exists() and target.is_dir():
+            # Surgical in-place update: replace managed spec files/dirs without touching `.git/`, `tests/`, `engine/`, etc.
+            managed_files = set(_MANAGED_SPEC_FILES)
+            if agent_md is not None:
+                managed_files.add("AGENT.md")
+            for fname in managed_files:
+                staged_f = staging / fname
+                dest_f = target / fname
+                if staged_f.is_file():
+                    os.replace(staged_f, dest_f)
+                elif dest_f.is_file() or dest_f.is_symlink():
+                    dest_f.unlink()
+            for dname in _MANAGED_SPEC_DIRS:
+                staged_d = staging / dname
+                dest_d = target / dname
+                if dest_d.exists():
+                    shutil.rmtree(dest_d)
+                if staged_d.is_dir():
+                    os.replace(staged_d, dest_d)
+            shutil.rmtree(staging, ignore_errors=True)
+            return target
+
+        # Fresh directory: atomic rename
+        os.replace(staging, target)
         return target
     except Exception:
         shutil.rmtree(staging, ignore_errors=True)

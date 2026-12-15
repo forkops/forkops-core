@@ -1508,3 +1508,39 @@ test('PR2 upgrades: heatmap/geo_map color_scale + legends + cross-highlight, fun
   const cx1 = Number(scDots[1].getAttribute('cx'));
   assert.ok(Math.abs(cx0 - cx1) <= 5.1, 'Jitter stays strictly within +/-2.5px radius');
 });
+
+test('P1-5: table renders intentionally null/empty cells as em-dash while preserving Unavailable for explicit cannot_compute', () => {
+  const { root } = makeHost();
+  renderBlocksGrid(root, {
+    id: 'null_tbl_view',
+    mode: 'blocks',
+    blocks: [
+      {
+        id: 't_nulls',
+        kind: 'table',
+        dataset: 'ds',
+        columns: [
+          { field: 'rep', label: 'Rep' },
+          { field: 'quota', label: 'Quota', format: 'money' },
+          { field: 'status', label: 'Status', format: 'badge' },
+          { field: 'note', label: 'Note' },
+        ],
+      },
+    ],
+  }, {
+    datasets: {
+      ds: {
+        rows: [
+          { rep: 'Maya', quota: null, status: null, note: '' },
+          { rep: 'Sam', quota: 'cannot_compute', status: 'cannot_compute', note: 'cannot_compute' },
+        ],
+      },
+    },
+  });
+  const trs = [...root.querySelectorAll('tbody tr')];
+  assert.equal(trs.length, 2);
+  const r0Cells = [...trs[0].querySelectorAll('td')].map((c) => c.textContent);
+  assert.deepEqual(r0Cells, ['Maya', '\u2014', '\u2014', '\u2014']);
+  const r1Cells = [...trs[1].querySelectorAll('td')].map((c) => c.textContent);
+  assert.deepEqual(r1Cells, ['Sam', 'Unavailable', 'Unavailable', 'Unavailable']);
+});

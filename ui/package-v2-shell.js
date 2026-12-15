@@ -1081,6 +1081,10 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     clearRuntimeError(); closeDealsDrawer(); closeViewsMenu(); renderTabs(); renderFilters(); renderDriftBanner(); syncModelContext();
     announce.textContent = 'Switched to view ' + t.title + '.';
 
+    if (isForecastSurfaceActive(payload) && activeForecastCtrl) {
+      activeForecastCtrl.setView(t.id);
+      return;
+    }
     const vDef = !t.native ? payload.views.find(v => v.id === t.id) : null, key = viewCacheKey(t.id);
     if (!t.native && needsLazyHydration(vDef) && !viewCache.has(key) && hasTool() && payload.package.preview !== true) {
       return void loadActiveLazyView(t.id, t.title);
@@ -1382,8 +1386,14 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
   function applyPackagePayload(nextPayload, { refreshActiveView = false, preserveSyncNotice = false, skipModelContext = false } = {}) {
     const prevWasNative = isNativeActive(), prevView = currentView();
     viewLoadToken++;
+    const prevViewId = activeViewId, prevReqView = payload?.view_id || null;
     payload = nextPayload; syncCurrency(payload); viewCache.clear(); loadedGeoPacks = { ...(payload.geo_packs || {}) };
-    if (!new Set(allTabs(payload).map(t => t.id)).has(activeViewId)) activeViewId = initialActiveView(payload);
+    const validTabIds = new Set(allTabs(payload).map(t => t.id));
+    if (isForecastSurfaceActive(payload) && nextPayload?.view_id && nextPayload.view_id !== prevReqView && validTabIds.has(nextPayload.view_id)) {
+      activeViewId = nextPayload.view_id;
+    } else if (!validTabIds.has(activeViewId)) {
+      activeViewId = initialActiveView(payload);
+    }
     seedCacheFromPayload(payload);
 
     const nextIsNative = isNativeActive(), nextView = currentView();
@@ -1408,6 +1418,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     if (isForecastSurfaceActive(payload)) {
       if (activeForecastCtrl) {
         activeForecastCtrl.updatePayload(payload);
+        if (activeViewId !== prevViewId) activeForecastCtrl.setView(activeViewId);
       } else {
         clearRuntimeError();
         mountStage();
@@ -2179,6 +2190,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       activeIframe = activeFrameId = null; iframeMounted = iframeReady = false;
       stageHost.classList.remove('is-native');
       activeForecastCtrl = renderForecastSurface(document, stageHost, payload, {
+        initialView: activeViewId,
         callServerTool: hasTool() ? actions.callServerTool : undefined,
         sendMessage: hasMsg() ? (prompt) => sendChatPrompt(prompt) : undefined,
         updateModelContext: actions.updateModelContext,

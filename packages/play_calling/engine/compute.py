@@ -12,6 +12,7 @@ from typing import Any
 from forkops_core.packages.engine_helpers import (
     fiscal_quarter_label,
     float_opt,
+    is_history_syncing,
     load_active_goals_for_period,
     load_engine_semantic_profile,
     project_engine_deals,
@@ -112,7 +113,8 @@ def compute_play_calling(
     sym = fmt.currency_symbol(currency_code)
 
     state = {r["key"]: r["value"] for r in reader.rows("sync_state")}
-    selected_pipeline = cfg.get("pipeline") or state.get("hubspot.pipeline_id")
+    history_syncing = is_history_syncing(reader, state)
+    selected_pipeline = cfg.get("pipeline") or profile.get("default_pipeline_id") or state.get("hubspot.pipeline_id")
     effective_as_of = as_of or ((params or {}).get("as_of") if isinstance(params, Mapping) else None)
     as_of_date = to_date(effective_as_of) or datetime.now(TZ).date()
 
@@ -407,6 +409,11 @@ def compute_play_calling(
 
     if not deals and not ranked:
         headline = f"Play Calling ({fiscal_period}): No scoped deals found to analyze."
+    elif not ranked and history_syncing:
+        headline = (
+            f"Play Calling ({fiscal_period}): History backfill still syncing — "
+            "stage/slip risk plays will populate once history sync completes."
+        )
     elif not ranked:
         headline = f"Play Calling ({fiscal_period}): Pipeline looks clean — 0 risk or coaching plays triggered."
     else:
@@ -486,6 +493,7 @@ def compute_play_calling(
             "human_forecast_enriched": human_forecast_enriched,
             "has_stage_history": signals.has_stage_history,
             "has_slip_history": signals.has_slip_history,
+            "history_syncing": history_syncing,
             "min_sample_size": min_sample_size,
             "enabled_detectors": sorted(enabled_detectors),
             "custom_play_queries_executed": [q for q, _ in (raw_custom_batches or ())],

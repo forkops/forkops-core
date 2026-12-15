@@ -335,7 +335,11 @@ class ReadOnlyHubSpot:
                 continue
 
             if resp.status_code == 401 and not refreshed:
-                if self.auth.refresh_if_needed(self.team_id):
+                try:
+                    did_refresh = self.auth.refresh_if_needed(self.team_id, force=True)
+                except TypeError:
+                    did_refresh = self.auth.refresh_if_needed(self.team_id)
+                if did_refresh:
                     refreshed = True
                     continue
 

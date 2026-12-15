@@ -10,6 +10,7 @@ from typing import Any
 from forkops_core.packages.engine_helpers import (
     fiscal_quarter_label,
     float_opt,
+    is_history_syncing,
     load_engine_semantic_profile,
     project_engine_deals,
     stage_class,
@@ -81,7 +82,8 @@ def compute_forecast_call(
     sym = fmt.currency_symbol(currency_code)
 
     state = {r["key"]: r["value"] for r in reader.rows("sync_state")}
-    selected_pipeline = cfg.get("pipeline") or state.get("hubspot.pipeline_id")
+    history_syncing = is_history_syncing(reader, state)
+    selected_pipeline = cfg.get("pipeline") or profile.get("default_pipeline_id") or state.get("hubspot.pipeline_id")
     effective_as_of = as_of or ((params or {}).get("as_of") if isinstance(params, Mapping) else None)
     as_of_date = to_date(effective_as_of) or datetime.now(TZ).date()
     as_of_iso = as_of_date.isoformat()
@@ -481,18 +483,35 @@ def compute_forecast_call(
     }
 
     h_call = _dec(call_brief["human_call"])
-    m_p50 = _dec(call_brief["model_p50"])
-    vs_mod = call_brief["human_vs_model_delta"] or 0.0
-    vs_sign = "+" if vs_mod >= 0 else "-"
-    headline = (
-        f"Forecast Call ({fiscal_period} · {call_brief['cycle_label']}): "
-        f"Call {_fmt_money(h_call, sym)} vs Model P50 {_fmt_money(m_p50, sym)} ({vs_sign}{_fmt_money(abs(vs_mod), sym)}) · "
-        f"{call_brief['submitted_nodes']}/{call_brief['total_nodes']} submitted"
-        + (f" ({call_brief['overdue_nodes']} overdue)" if call_brief["overdue_nodes"] else "")
-        + (f" ({call_brief['stale_nodes']} stale)" if call_brief["stale_nodes"] else "")
-        + f" · {_fmt_money(_dec(call_brief['dollars_at_risk']), sym)} at risk · "
-        f"{len(docket)} deals on docket."
-    )
+    empty_workspace = bool(hf_diag.get("empty_workspace")) and len(docket) == 0
+    if empty_workspace:
+        headline = (
+            f"Cannot compute Forecast Call ({fiscal_period} · {call_brief['cycle_label']}): "
+            "no scoped deals or forecast submissions found."
+        )
+    elif call_brief["model_p50"] is not None:
+        m_p50 = _dec(call_brief["model_p50"])
+        vs_mod = call_brief["human_vs_model_delta"] or 0.0
+        vs_sign = "+" if vs_mod >= 0 else "-"
+        headline = (
+            f"Forecast Call ({fiscal_period} · {call_brief['cycle_label']}): "
+            f"Call {_fmt_money(h_call, sym)} vs Model P50 {_fmt_money(m_p50, sym)} ({vs_sign}{_fmt_money(abs(vs_mod), sym)}) · "
+            f"{call_brief['submitted_nodes']}/{call_brief['total_nodes']} submitted"
+            + (f" ({call_brief['overdue_nodes']} overdue)" if call_brief["overdue_nodes"] else "")
+            + (f" ({call_brief['stale_nodes']} stale)" if call_brief["stale_nodes"] else "")
+            + f" · {_fmt_money(_dec(call_brief['dollars_at_risk']), sym)} at risk · "
+            f"{len(docket)} deals on docket."
+        )
+    else:
+        headline = (
+            f"Forecast Call ({fiscal_period} · {call_brief['cycle_label']}): "
+            f"Call {_fmt_money(h_call, sym)} · Model P50 cannot_compute · "
+            f"{call_brief['submitted_nodes']}/{call_brief['total_nodes']} submitted"
+            + (f" ({call_brief['overdue_nodes']} overdue)" if call_brief["overdue_nodes"] else "")
+            + (f" ({call_brief['stale_nodes']} stale)" if call_brief["stale_nodes"] else "")
+            + f" · {_fmt_money(_dec(call_brief['dollars_at_risk']), sym)} at risk · "
+            f"{len(docket)} deals on docket."
+        )
 
     deal_ids = sorted({str(r["hubspot_id"]) for r in docket if str(r.get("hubspot_id") or "")})
 
@@ -569,13 +588,16 @@ def compute_forecast_call(
     ]
 
     return {
-        "status": "ok",
+        "status": "cannot_compute" if empty_workspace else "ok",
         "headline": headline,
         "as_of": as_of_iso,
         "fiscal_period": fiscal_period,
         "outputs": outputs,
         "diagnostics": {
-            "status": "ok",
+            "status": "cannot_compute" if empty_workspace else "ok",
+            "empty_workspace": empty_workspace,
+            "ml_status": str(ml_res.get("status") or "cannot_compute") if isinstance(ml_res, Mapping) else "cannot_compute",
+            "history_syncing": history_syncing,
             "program_slug": program_slug,
             "fiscal_period": fiscal_period,
             "cycle_key": active_cycle_key,

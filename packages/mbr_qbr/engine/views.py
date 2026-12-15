@@ -330,6 +330,7 @@ MBR_QBR_DEFAULT_VIEWS: list[dict[str, Any]] = [
                     {"field": "avg_acv", "label": "Avg ACV", "format": "money", "align": "right"},
                     {"field": "bookings_share_pct", "label": "Bookings %", "format": "pct", "align": "right"},
                     {"field": "share_shift_pts", "label": "Share Δ", "format": "pts", "align": "right"},
+                    {"field": "low_sample", "label": "Low n", "format": "badge"},
                 ],
             },
         ],

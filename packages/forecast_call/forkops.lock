@@ -3,5 +3,12 @@ package: forecast_call
 upstream: null
 core_abi: '1.0'
 tier: L3
-compiled_spec_sha256: b7070725d9a84c12084e7380fb02aeed7e5fd945f9bdd59775f14384540f0fec
+compiled_spec_sha256: aaf54c20d2218f2c9444e834bdd6b1eb0225ccb859a06716d0c742e91824018b
 health_contract_sha256: 507e33c9a0ee3479e9ac3a4f84f1c42d667332789fbc978aed2ca6b929056579
+health_contract:
+  core_abi: '1.0'
+  required_views: []
+  expected_outputs: []
+  view_ids:
+  - call_command_center
+  - call_ledger_and_accuracy

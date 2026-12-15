@@ -25,12 +25,6 @@ params:
   default: null
   options_query: null
   scope: global
-- name: quarter
-  label: Fiscal Quarter (e.g. FY27 Q4)
-  type: period
-  default: null
-  options_query: null
-  scope: global
 - name: cycle_key
   label: Forecast Cycle Key
   type: string

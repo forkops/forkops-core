@@ -15,6 +15,7 @@ from uuid import UUID
 
 from forkops_core.db.pool import ConnectionPool
 from forkops_core.db.reader import QueryError, Reader
+from forkops_core.packages.registry import OFFICIAL_PACKAGE_NAMES
 from forkops_core.protocols.auth import (
     VALID_ACTOR_ROLES,
     AccessDecision,
@@ -160,22 +161,69 @@ class LocalSingleTenantAuthProvider:
                 effective_row_scope=dict(actor.row_scope),
                 reason="Only workspace owners can modify, publish, or manage package access.",
             )
-        # Check explicit package_members row_scope when present; otherwise honor actor's simulated row_scope.
+        # Enforce package_members fail-closed for revoked/non-member viewers on private forks;
+        # DB grant_scope always dominates over caller-supplied row_scope.
         effective_scope = dict(actor.row_scope)
-        if actor.actor_email and reader is not None and getattr(reader, "conn", None) is not None:
-            row = reader.conn.execute(
-                """
-                SELECT role, row_scope
-                FROM public.package_members
-                WHERE team_id = %s AND package_name = %s AND member_email = %s AND status = 'active'
-                """,
-                (actor.team_id, package_name, actor.actor_email),
-            ).fetchone()
-            if row and isinstance(row.get("row_scope"), Mapping):
-                for k in ("owner_email", "segment", "pipeline_id"):
-                    v = str(row["row_scope"].get(k) or "").strip()
-                    if v and k not in effective_scope:
-                        effective_scope[k] = v.lower() if k in {"owner_email", "segment"} else v
+        is_official = package_name in OFFICIAL_PACKAGE_NAMES
+        if reader is not None and getattr(reader, "conn", None) is not None:
+            row = None
+            actor_user_id = actor.actor_user_id
+            actor_email = (actor.actor_email or "").strip().lower() or None
+            if actor_user_id is not None or actor_email is not None:
+                row = reader.conn.execute(
+                    """
+                    SELECT role, status, row_scope
+                    FROM public.package_members
+                    WHERE team_id = %s
+                      AND package_name = %s
+                      AND (
+                        (%s::uuid IS NOT NULL AND user_id = %s::uuid)
+                        OR (%s::text IS NOT NULL AND member_email = %s::text)
+                      )
+                    ORDER BY (status = 'revoked') DESC, (role = 'owner') DESC
+                    LIMIT 1
+                    """,
+                    (
+                        actor.team_id,
+                        package_name,
+                        actor_user_id,
+                        actor_user_id,
+                        actor_email,
+                        actor_email,
+                    ),
+                ).fetchone()
+            if row is not None:
+                if str(row.get("status") or "").strip().lower() != "active":
+                    return AccessDecision(
+                        allowed=False,
+                        effective_role=actor.actor_role,
+                        effective_row_scope=effective_scope,
+                        reason=f"Access to package '{package_name}' has been revoked.",
+                    )
+                if isinstance(row.get("row_scope"), Mapping):
+                    for k in ("owner_email", "segment", "pipeline_id"):
+                        v = str(row["row_scope"].get(k) or "").strip()
+                        if v:
+                            effective_scope[k] = v.lower() if k in {"owner_email", "segment"} else v
+                return AccessDecision(
+                    allowed=True,
+                    effective_role=actor.actor_role,
+                    effective_row_scope=effective_scope,
+                )
+            if not is_official:
+                return AccessDecision(
+                    allowed=False,
+                    effective_role=actor.actor_role,
+                    effective_row_scope=effective_scope,
+                    reason=f"Access denied for private workspace package '{package_name}'.",
+                )
+        elif not is_official and not actor.is_demo:
+            return AccessDecision(
+                allowed=False,
+                effective_role=actor.actor_role,
+                effective_row_scope=effective_scope,
+                reason=f"Access denied for private workspace package '{package_name}'.",
+            )
         return AccessDecision(
             allowed=True,
             effective_role=actor.actor_role,

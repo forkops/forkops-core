@@ -149,7 +149,7 @@ export function validatePackageV2Payload(data) {
     };
   }
 
-  const queries = isPlainObject(data.queries) ? data.queries : objOr(data.datasets);
+  const queries = isPlainObject(data.queries) && Object.keys(data.queries).length ? data.queries : objOr(data.datasets);
   const datasets = isPlainObject(data.datasets) ? data.datasets : queries;
 
   const sp = isPlainObject(data.semantic_profile) ? {
@@ -184,6 +184,7 @@ export function validatePackageV2Payload(data) {
     views, outputs, workflows, scenarios, active_scenario: strNe(data.active_scenario),
     diagnostics: objOr(data.diagnostics, null), headline: strNe(data.headline),
     draft, extends: extendsVal, flat_base_tabs: flatBaseTabs,
+    ...(data.stock_views_modified === true ? { stock_views_modified: true } : {}),
     base_views: isOwnerLive && isPlainObject(data.base_views) ? data.base_views : null,
     base_dashboard: hasBaseDashboard ? data.base_dashboard : null, selection,
     theme: normalizeThemePayload(data.theme),

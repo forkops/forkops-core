@@ -12,24 +12,36 @@ from __future__ import annotations
 import html
 import logging
 import os
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Protocol
+from typing import Any
 
 import httpx
+
+from forkops_core.notifications.resend import (
+    CHECKIN_URL_RE,
+    DEFAULT_RESEND_URL,
+    EMAIL_RE,
+    ResendAdapter,
+    is_valid_recipient_email,
+)
+from forkops_core.notifications.resend import (
+    validate_checkin_url as _core_validate_checkin_url,
+)
+from forkops_core.notifications.smtp import SmtpAdapter
+from forkops_core.protocols.notifications import (
+    DeliveryResult,
+    NotificationChannel,
+    NotificationChannelAdapter,
+    NotificationDraft,
+    NotificationKind,
+)
 
 from .cadence import resolve_zone
 from .hierarchy import DEFAULT_CLAUDE_CHECKIN_URL, resolve_claude_checkin_url
 
 LOG = logging.getLogger(__name__)
-
-DEFAULT_RESEND_URL = "https://api.resend.com/emails"
-CHECKIN_URL_RE = re.compile(
-    r"^https://claude\.ai/(?:chat/[A-Za-z0-9_-]{8,128}|project/[A-Za-z0-9_-]{8,128}|new\?q=[A-Za-z0-9%._~+-]{1,200})$"
-)
-EMAIL_RE = re.compile(r"^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$")
 
 VALID_CHANNELS = frozenset({"email", "sms"})
 VALID_NOTIFICATION_KINDS = frozenset({"due_soon", "overdue", "stale_rollup", "manual_nudge"})
@@ -45,46 +57,23 @@ class NotificationError(ValueError):
 
 
 @dataclass(frozen=True)
-class CheckinDraft:
-    node_key: str
-    display_name: str
-    recipient_email: str
-    channel: str
-    notification_kind: str
-    checkin_url: str
-    is_thread_linked: bool
-    subject: str
-    text_body: str
-    html_body: str
+class CheckinDraft(NotificationDraft):
+    """Canonical Claude-bound check-in draft extending Core `NotificationDraft`.
 
+    Provides `.recipient_email` as a read-only alias over canonical `.recipient_address`
+    for backward compatibility with callers written prior to Core protocol unification.
+    """
 
-@dataclass(frozen=True)
-class DeliveryResult:
-    status: str  # 'sent' | 'skipped_unconfigured' | 'failed'
-    provider_message_id: str | None = None
-    reason: str | None = None
-
-
-class NotificationChannelAdapter(Protocol):
-    channel: str
-
-    def send(self, draft: CheckinDraft) -> DeliveryResult: ...
+    @property
+    def recipient_email(self) -> str:
+        return self.recipient_address
 
 
 def validate_checkin_url(url: str) -> str:
-    cleaned = str(url or "").strip()
-    if not CHECKIN_URL_RE.fullmatch(cleaned):
-        raise NotificationError(
-            "Forecast check-in links must point strictly to https://claude.ai/chat/..., /project/..., or /new?q=..."
-        )
-    return cleaned
-
-
-def is_valid_recipient_email(email: Any) -> bool:
-    if not isinstance(email, str):
-        return False
-    cleaned = email.strip().lower()
-    return bool(cleaned and len(cleaned) <= 320 and EMAIL_RE.fullmatch(cleaned))
+    try:
+        return _core_validate_checkin_url(url)
+    except ValueError as exc:
+        raise NotificationError(str(exc)) from None
 
 
 def _clean_line(value: Any, *, max_len: int = 140, fallback: str = "") -> str:
@@ -224,9 +213,9 @@ def build_checkin_draft(
     return CheckinDraft(
         node_key=node_key,
         display_name=display_name,
-        recipient_email=raw_email,
-        channel=clean_channel,
-        notification_kind=clean_kind,
+        recipient_address=raw_email,
+        channel=clean_channel,  # type: ignore[arg-type]
+        notification_kind=clean_kind,  # type: ignore[arg-type]
         checkin_url=checkin_url,
         is_thread_linked=is_linked,
         subject=subject,
@@ -236,9 +225,9 @@ def build_checkin_draft(
 
 
 class ResendEmailAdapter:
-    """Resend transactional email adapter for Claude-bound forecast reminders."""
+    """Resend transactional email adapter delegating to Core's canonical `ResendAdapter`."""
 
-    channel = "email"
+    channel: NotificationChannel = "email"
 
     def __init__(
         self,
@@ -248,67 +237,38 @@ class ResendEmailAdapter:
         timeout: float = 5.0,
     ) -> None:
         self._env = os.environ if environ is None else environ
-        self._transport = transport
-        self._timeout = timeout
+        self._core = ResendAdapter(env=self._env, transport=transport, timeout=timeout)
 
     def is_configured(self) -> bool:
-        return bool((self._env.get("RESEND_API_KEY") or "").strip() and (self._env.get("FORKOPS_EMAIL_FROM") or "").strip())
+        return self._core.is_configured()
 
-    def send(self, draft: CheckinDraft) -> DeliveryResult:
+    def send(self, draft: NotificationDraft) -> DeliveryResult:
         validate_checkin_url(draft.checkin_url)
-        if not is_valid_recipient_email(draft.recipient_email):
-            return DeliveryResult(status="failed", reason="invalid_recipient")
-        api_key = (self._env.get("RESEND_API_KEY") or "").strip()
-        sender = (self._env.get("FORKOPS_EMAIL_FROM") or "").strip()
-        if not api_key or not sender:
-            return DeliveryResult(status="skipped_unconfigured", reason="resend_not_configured")
-
-        resend_url = (self._env.get("RESEND_API_URL") or DEFAULT_RESEND_URL).strip()
-        client_kwargs: dict[str, Any] = {"timeout": self._timeout}
-        if self._transport is not None:
-            client_kwargs["transport"] = self._transport
-
         try:
-            with httpx.Client(**client_kwargs) as client:
-                resp = client.post(
-                    resend_url,
-                    headers={
-                        "Authorization": f"Bearer {api_key}",
-                        "Content-Type": "application/json",
-                    },
-                    json={
-                        "from": sender,
-                        "to": [draft.recipient_email],
-                        "subject": draft.subject,
-                        "html": draft.html_body,
-                        "text": draft.text_body,
-                    },
-                )
-            if 200 <= resp.status_code < 300:
-                msg_id = None
-                try:
-                    body = resp.json()
-                    if isinstance(body, Mapping) and body.get("id"):
-                        msg_id = str(body["id"])[:128]
-                except Exception:
-                    msg_id = None
-                return DeliveryResult(status="sent", provider_message_id=msg_id)
-            LOG.warning("Resend forecast nudge rejected status=%s", resp.status_code)
-            return DeliveryResult(status="failed", reason=f"provider_http_{resp.status_code}")
+            res = self._core.send(draft)
+        except ValueError as exc:
+            raise NotificationError(str(exc)) from None
         except Exception:
             LOG.warning("Resend forecast nudge transport error")
             return DeliveryResult(status="failed", reason="transport_error")
+        if res.status == "failed" and res.reason and res.reason.startswith("http_"):
+            LOG.warning("Resend forecast nudge rejected status=%s", res.reason.removeprefix("http_"))
+            return DeliveryResult(status="failed", reason=f"provider_{res.reason}")
+        if res.status == "failed" and res.reason == "network_error":
+            LOG.warning("Resend forecast nudge transport error")
+            return DeliveryResult(status="failed", reason="transport_error")
+        return res
 
 
 class SmsCopyOnlyAdapter:
     """Twilio-ready SMS adapter seam (Reply STOP compliant copy; live SMS deferred)."""
 
-    channel = "sms"
+    channel: NotificationChannel = "sms"
 
     def is_configured(self) -> bool:
         return False
 
-    def send(self, draft: CheckinDraft) -> DeliveryResult:
+    def send(self, draft: NotificationDraft) -> DeliveryResult:
         validate_checkin_url(draft.checkin_url)
         return DeliveryResult(status="skipped_unconfigured", reason="sms_copy_only")
 
@@ -322,7 +282,39 @@ def get_channel_adapter(
 ) -> NotificationChannelAdapter:
     clean = str(channel or "email").strip().lower()
     if clean == "email":
-        return ResendEmailAdapter(environ=environ, transport=transport, timeout=timeout)
+        resend = ResendEmailAdapter(environ=environ, transport=transport, timeout=timeout)
+        if resend.is_configured():
+            return resend
+        smtp = SmtpAdapter(env=environ, timeout=timeout)
+        if smtp.is_configured():
+            return smtp
+        return resend
     if clean == "sms":
         return SmsCopyOnlyAdapter()
     raise NotificationError(f"Unsupported notification channel {channel!r}.")
+
+
+__all__ = [
+    "CHECKIN_URL_RE",
+    "DEFAULT_RESEND_URL",
+    "DUE_SOON_WINDOW_HOURS",
+    "EMAIL_RE",
+    "MANUAL_NUDGE_COOLDOWN_HOURS",
+    "MAX_NOTIFICATIONS_PER_NODE_PER_CYCLE",
+    "VALID_CHANNELS",
+    "VALID_NOTIFICATION_KINDS",
+    "VALID_TRIGGER_SOURCES",
+    "CheckinDraft",
+    "DeliveryResult",
+    "NotificationChannel",
+    "NotificationChannelAdapter",
+    "NotificationDraft",
+    "NotificationError",
+    "NotificationKind",
+    "ResendEmailAdapter",
+    "SmsCopyOnlyAdapter",
+    "build_checkin_draft",
+    "get_channel_adapter",
+    "is_valid_recipient_email",
+    "validate_checkin_url",
+]

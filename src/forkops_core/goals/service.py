@@ -108,7 +108,7 @@ def normalize_goal_row(row: GoalRow) -> dict[str, Any]:
     }
 
 
-def record_goal_version(
+def _record_goal_version_internal(
     conn: psycopg.Connection[Any],
     team_id: UUID,
     rows: Sequence[GoalRow],
@@ -118,8 +118,9 @@ def record_goal_version(
     note: str | None = None,
     confirmed_at: datetime | None = None,
     activate: bool = True,
-) -> int:
-    """Write an immutable `goal_versions` + `goal_version_rows` entry and update `goal_active`."""
+    applied: bool | None = None,
+) -> tuple[UUID, int]:
+    """Write an immutable `goal_versions` + `goal_version_rows` entry under a per-team xact lock."""
     if not rows:
         raise GoalValidationError("At least one goal row is required to create a goal version")
     if source not in VALID_GOAL_SOURCES:
@@ -127,7 +128,13 @@ def record_goal_version(
 
     normalized = [normalize_goal_row(r) for r in rows]
     ts = confirmed_at or utcnow()
+    row_applied = activate if applied is None else bool(applied)
 
+    # Serialize concurrent MAX(version) + 1 allocations per workspace cleanly.
+    conn.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended(%s, 29))",
+        (f"goal_versions:{team_id}",),
+    )
     next_ver_row = conn.execute(
         "SELECT COALESCE(MAX(version), 0) + 1 AS next_version FROM public.goal_versions WHERE team_id = %s",
         (team_id,),
@@ -149,7 +156,7 @@ def record_goal_version(
             INSERT INTO public.goal_version_rows
               (team_id, version_id, subject, period, metric, dimension_type, dimension_key,
                dimension_value, pipeline_id, amount, source, applied, citation_note)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, true, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING row_id
             """,
             (
@@ -164,6 +171,7 @@ def record_goal_version(
                 item["pipeline_id"],
                 item["amount"],
                 item["source"],
+                row_applied,
                 item["citation_note"],
             ),
         ).fetchone()["row_id"]
@@ -197,6 +205,31 @@ def record_goal_version(
                 ),
             )
 
+    return ver_id, next_version
+
+
+def record_goal_version(
+    conn: psycopg.Connection[Any],
+    team_id: UUID,
+    rows: Sequence[GoalRow],
+    *,
+    source: GoalSourceTag = "runtime",
+    actor_email: str | None = None,
+    note: str | None = None,
+    confirmed_at: datetime | None = None,
+    activate: bool = True,
+) -> int:
+    """Write an immutable `goal_versions` + `goal_version_rows` entry and update `goal_active`."""
+    _, next_version = _record_goal_version_internal(
+        conn,
+        team_id,
+        rows,
+        source=source,
+        actor_email=actor_email,
+        note=note,
+        confirmed_at=confirmed_at,
+        activate=activate,
+    )
     return next_version
 
 
@@ -205,7 +238,7 @@ def capture_snapshot_goals(
     team_id: UUID,
     snapshot_id: UUID,
 ) -> int:
-    """Freeze all active goal rows into `public.snapshot_goal_rows` for a bitemporal snapshot."""
+    """Freeze all active Tier-1 (`goal_active`) and uncovered Tier-2 (`hubspot_goal_targets`) goals."""
     res = conn.execute(
         """
         INSERT INTO public.snapshot_goal_rows
@@ -235,7 +268,133 @@ def capture_snapshot_goals(
         """,
         (snapshot_id, team_id),
     )
-    return int(res.rowcount or 0)
+    captured = int(res.rowcount or 0)
+
+    # Also freeze uncovered Tier-2 read-only HubSpot native goals (matching v_goals precedence)
+    # via an immutable archive-only `goal_versions` batch (activate=False, applied=False) so
+    # Tier-1 precedence and `compute_goal_changes` remain untouched.
+    hs_rows = conn.execute(
+        """
+        SELECT
+          ht.period,
+          lower(btrim(COALESCE(ht.metric, 'closed_won'))) AS metric,
+          CASE WHEN NULLIF(lower(btrim(COALESCE(ht.owner_email, ''))), '') IS NOT NULL THEN 'rep' ELSE 'team' END AS dimension_type,
+          CASE WHEN NULLIF(lower(btrim(COALESCE(ht.owner_email, ''))), '') IS NOT NULL THEN lower(btrim(ht.owner_email)) ELSE 'team' END AS dimension_value,
+          NULLIF(btrim(COALESCE(ht.pipeline_id, '')), '') AS pipeline_id,
+          ht.target_amount,
+          ht.synced_at
+        FROM public.hubspot_goal_targets ht
+        WHERE ht.team_id = %s
+          AND ht.period IS NOT NULL
+          AND ht.target_amount IS NOT NULL
+          AND NOT EXISTS (
+            SELECT 1
+            FROM public.goal_active ga2
+            WHERE ga2.team_id = ht.team_id
+              AND ga2.period = ht.period
+              AND ga2.metric = lower(btrim(COALESCE(ht.metric, 'closed_won')))
+              AND ga2.dimension_type = CASE
+                    WHEN NULLIF(lower(btrim(COALESCE(ht.owner_email, ''))), '') IS NOT NULL THEN 'rep'
+                    ELSE 'team'
+                  END
+              AND ga2.dimension_key = ''
+              AND ga2.dimension_value_norm = CASE
+                    WHEN NULLIF(lower(btrim(COALESCE(ht.owner_email, ''))), '') IS NOT NULL THEN lower(btrim(ht.owner_email))
+                    ELSE 'team'
+                  END
+              AND ga2.pipeline_id_norm = COALESCE(NULLIF(btrim(COALESCE(ht.pipeline_id, '')), ''), '')
+          )
+          AND NOT EXISTS (
+            SELECT 1
+            FROM public.snapshot_goal_rows sgr
+            WHERE sgr.team_id = ht.team_id
+              AND sgr.snapshot_id = %s
+              AND sgr.period = ht.period
+              AND sgr.metric = lower(btrim(COALESCE(ht.metric, 'closed_won')))
+              AND sgr.dimension_type = CASE
+                    WHEN NULLIF(lower(btrim(COALESCE(ht.owner_email, ''))), '') IS NOT NULL THEN 'rep'
+                    ELSE 'team'
+                  END
+              AND sgr.dimension_key = ''
+              AND lower(btrim(sgr.dimension_value)) = CASE
+                    WHEN NULLIF(lower(btrim(COALESCE(ht.owner_email, ''))), '') IS NOT NULL THEN lower(btrim(ht.owner_email))
+                    ELSE 'team'
+                  END
+              AND COALESCE(NULLIF(btrim(sgr.pipeline_id), ''), '') = COALESCE(NULLIF(btrim(COALESCE(ht.pipeline_id, '')), ''), '')
+          )
+        ORDER BY ht.synced_at DESC, ht.hubspot_id ASC
+        """,
+        (team_id, snapshot_id),
+    ).fetchall()
+
+    deduped_hs: list[GoalRow] = []
+    seen_keys: set[tuple[str, str, str, str, str]] = set()
+    for row in hs_rows:
+        try:
+            g = GoalRow(
+                period=str(row["period"]).strip(),
+                dimension_type=row["dimension_type"],
+                dimension_key="",
+                dimension_value=str(row["dimension_value"]).strip(),
+                metric=str(row["metric"] or "closed_won").strip().lower(),
+                pipeline_id=row["pipeline_id"],
+                amount=normalize_goal_amount(row["target_amount"]),
+                source="hubspot",
+            )
+            norm = normalize_goal_row(g)
+        except GoalValidationError:
+            continue
+        key = (
+            norm["period"],
+            norm["metric"],
+            norm["dimension_type"],
+            norm["dimension_value_norm"],
+            norm["pipeline_id_norm"],
+        )
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        deduped_hs.append(g)
+
+    if deduped_hs:
+        hs_ver_id, _ = _record_goal_version_internal(
+            conn,
+            team_id,
+            deduped_hs,
+            source="hubspot",
+            note="Snapshot freeze of HubSpot native goals",
+            activate=False,
+            applied=False,
+        )
+        res_hs = conn.execute(
+            """
+            INSERT INTO public.snapshot_goal_rows
+              (team_id, snapshot_id, version_id, row_id, subject, period, metric,
+               dimension_type, dimension_key, dimension_value, pipeline_id, amount, source)
+            SELECT
+              gvr.team_id,
+              %s,
+              gvr.version_id,
+              gvr.row_id,
+              gvr.subject,
+              gvr.period,
+              gvr.metric,
+              gvr.dimension_type,
+              gvr.dimension_key,
+              gvr.dimension_value,
+              gvr.pipeline_id,
+              gvr.amount,
+              gvr.source
+            FROM public.goal_version_rows gvr
+            WHERE gvr.team_id = %s
+              AND gvr.version_id = %s
+            ON CONFLICT (team_id, snapshot_id, version_id, row_id) DO NOTHING
+            """,
+            (snapshot_id, team_id, hs_ver_id),
+        )
+        captured += int(res_hs.rowcount or 0)
+
+    return captured
 
 
 def compute_goal_changes(

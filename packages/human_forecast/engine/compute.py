@@ -12,6 +12,7 @@ from forkops_core.packages.engine_helpers import (
     collect_won_deals,
     fiscal_quarter_label,
     float_opt,
+    is_history_syncing,
     is_real_pg_connection,
     load_active_goals_for_period,
     load_engine_semantic_profile,
@@ -180,9 +181,16 @@ def _load_inactive_nodes(reader, program_id: Any) -> list[dict[str, Any]]:
         return []
 
 
-def _load_rep_quotas(reader, *, fiscal_period: str) -> dict[str, Decimal]:
-    quotas_by_email, _ = load_active_goals_for_period(reader, period=fiscal_period)
-    return {normalize_email(em) or em: amt for em, amt in quotas_by_email.items()}
+def _load_rep_quotas(
+    reader,
+    *,
+    fiscal_period: str,
+    row_scope: Mapping[str, str] | None = None,
+) -> tuple[dict[str, Decimal], Decimal | None]:
+    quotas_by_email, team_total = load_active_goals_for_period(
+        reader, period=fiscal_period, row_scope=row_scope
+    )
+    return {normalize_email(em) or em: amt for em, amt in quotas_by_email.items()}, team_total
 
 
 def compute_human_forecast(
@@ -204,6 +212,7 @@ def compute_human_forecast(
     sym = fmt.currency_symbol(currency_code)
 
     state = {r["key"]: r["value"] for r in reader.rows("sync_state")}
+    history_syncing = is_history_syncing(reader, state)
     program_slug = str(cfg.get("program_slug") or "default").strip() or "default"
     variance_thresh = max(1.0, min(50.0, float_opt(cfg.get("variance_gap_threshold_pct"), 10.0)))
 
@@ -221,7 +230,7 @@ def compute_human_forecast(
         program = {
             "slug": program_slug,
             "title": "Sales Forecast",
-            "pipeline_id": cfg.get("pipeline") or state.get("hubspot.pipeline_id"),
+            "pipeline_id": cfg.get("pipeline") or profile.get("default_pipeline_id") or state.get("hubspot.pipeline_id"),
             "cadence": str(cfg.get("cadence") or "weekly"),
             "final_due_weekday": int(cfg.get("final_due_weekday") if cfg.get("final_due_weekday") is not None else 2),
             "final_due_time_local": str(cfg.get("final_due_time_local") or "17:00"),
@@ -258,7 +267,12 @@ def compute_human_forecast(
     requested_cycle_key = str((params or {}).get("cycle_key") or "").strip() or None
     fiscal_period = requested_period or fiscal_quarter_label(as_of_date, fy_start_month=fy_start_month)
 
-    selected_pipeline = cfg.get("pipeline") or program.get("pipeline_id") or state.get("hubspot.pipeline_id")
+    selected_pipeline = (
+        cfg.get("pipeline")
+        or program.get("pipeline_id")
+        or profile.get("default_pipeline_id")
+        or state.get("hubspot.pipeline_id")
+    )
     raw_allowed_ids = (sql_hook_results or {}).get("allowed_deal_ids") if isinstance(sql_hook_results, Mapping) else None
     allowed_deal_ids = frozenset(str(x) for x in raw_allowed_ids) if raw_allowed_ids is not None else None
 
@@ -313,6 +327,7 @@ def compute_human_forecast(
                 "status": "cannot_compute",
                 "hierarchy_mode": hierarchy_mode,
                 "actor_scope_tier": "rep" if row_scope else "org",
+                "history_syncing": history_syncing,
                 "applied_config": cfg,
             },
             "deal_ids": [],
@@ -366,7 +381,9 @@ def compute_human_forecast(
     prior_subs = subs_by_cycle.get(str(prior_cycle["cycle_id"]), {}) if prior_cycle is not None else {}
 
     # Compute exact Decimal bottom-up totals + ML Forecast P50 benchmark in the same snapshot tx
-    quotas_by_email = _load_rep_quotas(reader, fiscal_period=fiscal_period)
+    quotas_by_email, team_goal_total = _load_rep_quotas(
+        reader, fiscal_period=fiscal_period, row_scope=row_scope
+    )
     hs_cat_map = program.get("hubspot_category_map") if isinstance(program.get("hubspot_category_map"), Mapping) else {}
     bottom_up = compute_node_bottom_up_totals(
         deals=deals,
@@ -413,6 +430,14 @@ def compute_human_forecast(
             as_of=as_of_date.isoformat(),
             sql_hook_results=sql_hook_results,
         )
+    ml_status = str(ml_res.get("status") or "ok")
+    ml_available = ml_status == "ok"
+    ml_diag = ml_res.get("diagnostics") if isinstance(ml_res.get("diagnostics"), Mapping) else {}
+    ml_exact_landing = (
+        ml_diag.get("exact_landing")
+        if ml_available and isinstance(ml_diag.get("exact_landing"), Mapping)
+        else None
+    )
     model_p50_by_owner, model_closed_by_owner = extract_model_p50_by_owner(
         ml_res,
         deals,
@@ -433,6 +458,9 @@ def compute_human_forecast(
         final_due_at=final_due_at,
         as_of_dt=as_of_dt,
         variance_gap_threshold_pct=variance_thresh,
+        team_goal_total=team_goal_total,
+        ml_available=ml_available,
+        ml_exact_landing=ml_exact_landing,
     )
 
     # Longitudinal forecast accuracy across completed locked quarters
@@ -595,20 +623,29 @@ def compute_human_forecast(
         "avg_override_value_add_pct": accuracy_res["avg_override_value_add_pct"],
     }
 
-    vs_mod = tot["vs_model_delta"] or 0.0
-    vs_sign = "+" if vs_mod >= 0 else "-"
-    headline = (
-        f"{fiscal_period} ({cycle_label}) Call {sym}{tot['headline_call']:,.0f} "
-        f"(Commit {sym}{tot['commit_amount']:,.0f} · Best Case {sym}{tot['best_case_amount']:,.0f}) · "
-        f"{vs_sign}{sym}{abs(vs_mod):,.0f} vs Model P50 · "
-        f"{tot['submitted_nodes']}/{tot['total_nodes']} submitted"
-        + (f" ({tot['overdue_nodes']} overdue)" if tot["overdue_nodes"] else "")
-        + (f" ({tot['stale_nodes']} stale)" if tot["stale_nodes"] else "")
-        + "."
-    )
+    empty_workspace = not deals and not current_subs
+    overall_status = "cannot_compute" if empty_workspace else "ok"
+    if empty_workspace:
+        headline = f"{fiscal_period} ({cycle_label}): No deals or forecast submissions found in scope."
+    else:
+        vs_mod = tot["vs_model_delta"]
+        if vs_mod is None or not ml_available:
+            vs_part = "Model P50 unavailable"
+        else:
+            vs_sign = "+" if vs_mod >= 0 else "-"
+            vs_part = f"{vs_sign}{sym}{abs(vs_mod):,.0f} vs Model P50"
+        headline = (
+            f"{fiscal_period} ({cycle_label}) Call {sym}{tot['headline_call']:,.0f} "
+            f"(Commit {sym}{tot['commit_amount']:,.0f} · Best Case {sym}{tot['best_case_amount']:,.0f}) · "
+            f"{vs_part} · "
+            f"{tot['submitted_nodes']}/{tot['total_nodes']} submitted"
+            + (f" ({tot['overdue_nodes']} overdue)" if tot["overdue_nodes"] else "")
+            + (f" ({tot['stale_nodes']} stale)" if tot["stale_nodes"] else "")
+            + "."
+        )
 
     return {
-        "status": "ok",
+        "status": overall_status,
         "headline": headline,
         "as_of": as_of_date.isoformat(),
         "period": fiscal_period,
@@ -671,9 +708,12 @@ def compute_human_forecast(
             },
         ],
         "diagnostics": {
-            "status": "ok",
+            "status": overall_status,
             "program_slug": program_slug,
             "hierarchy_mode": hierarchy_mode,
+            "ml_status": ml_status,
+            "history_syncing": history_syncing,
+            "empty_workspace": empty_workspace,
             "layer_count": max((int(n.get("layer_depth") or 0) for n in scoped_nodes), default=0) + 1,
             "cycle_key": cycle_key,
             "cycle_status": cycle_status,

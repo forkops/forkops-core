@@ -11,6 +11,7 @@ from typing import Any
 from forkops_core.packages.engine_helpers import (
     collect_won_deals,
     float_opt,
+    is_history_syncing,
     load_active_goals_for_period,
     load_engine_semantic_profile,
     project_engine_deals,
@@ -102,7 +103,8 @@ def compute_mbr_qbr(
     sym = fmt.currency_symbol(currency_code)
 
     state = {r["key"]: r["value"] for r in reader.rows("sync_state")}
-    selected_pipeline = cfg.get("pipeline") or state.get("hubspot.pipeline_id")
+    history_syncing = is_history_syncing(reader, state)
+    selected_pipeline = cfg.get("pipeline") or profile.get("default_pipeline_id") or state.get("hubspot.pipeline_id")
     effective_as_of = as_of or ((params or {}).get("as_of") if isinstance(params, Mapping) else None)
     as_of_date = to_date(effective_as_of) or datetime.now(TZ).date()
 
@@ -333,14 +335,22 @@ def compute_mbr_qbr(
         and window.period_start <= cd <= window.period_end
     })
 
-    att_txt = f" ({scorecard['attainment_pct']:.1f}% of {_fmt_money(period_quota, sym)} plan)" if scorecard["attainment_pct"] is not None else ""
-    wr_txt = f" · Win rate {scorecard['win_rate_pct']:.1f}%" if scorecard["win_rate_pct"] is not None else ""
-    headline = (
-        f"{window.cadence.upper()} {window.period} ({scorecard['period_status']}): "
-        f"{_fmt_money(_dec(scorecard['closed_won']), sym)} Closed Won{att_txt}{wr_txt} · "
-        f"{_fmt_money(_dec(scorecard['pipeline_created']), sym)} created · "
-        f"{window.next_period} open {_fmt_money(_dec(outlook_meta['next_open_pipeline']), sym)}"
-    )
+    empty_workspace = not deals
+    overall_status = "cannot_compute" if empty_workspace else "ok"
+    if empty_workspace:
+        headline = (
+            f"{window.cadence.upper()} {window.period}: "
+            "No deals found in scope — connect or sync CRM deals to compute business review metrics."
+        )
+    else:
+        att_txt = f" ({scorecard['attainment_pct']:.1f}% of {_fmt_money(period_quota, sym)} plan)" if scorecard["attainment_pct"] is not None else ""
+        wr_txt = f" · Win rate {scorecard['win_rate_pct']:.1f}%" if scorecard["win_rate_pct"] is not None else ""
+        headline = (
+            f"{window.cadence.upper()} {window.period} ({scorecard['period_status']}): "
+            f"{_fmt_money(_dec(scorecard['closed_won']), sym)} Closed Won{att_txt}{wr_txt} · "
+            f"{_fmt_money(_dec(scorecard['pipeline_created']), sym)} created · "
+            f"{window.next_period} open {_fmt_money(_dec(outlook_meta['next_open_pipeline']), sym)}"
+        )
 
     outputs = [
         {
@@ -405,13 +415,15 @@ def compute_mbr_qbr(
     ]
 
     return {
-        "status": "ok",
+        "status": overall_status,
         "headline": headline,
         "as_of": as_of_date.isoformat(),
         "fiscal_period": window.period,
         "outputs": outputs,
         "diagnostics": {
-            "status": "ok",
+            "status": overall_status,
+            "history_syncing": history_syncing,
+            "empty_workspace": empty_workspace,
             "review_cadence": window.cadence,
             "period": window.period,
             "period_start": window.period_start.isoformat(),

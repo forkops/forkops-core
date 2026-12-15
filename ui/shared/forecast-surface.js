@@ -30,6 +30,7 @@ const STOCK_VIEWS = {
   mbr_qbr: /^(?:executive_summary|pipeline_and_funnel|mix_and_win_loss|team_and_accuracy|next_period_outlook)$/,
   play_calling: /^play_board$/,
 };
+const VIEW_SCR = kv('call_command_center:home|call_ledger_and_accuracy:accuracy|rollup_overview:home|accuracy_ledger:accuracy|forecast_overview:model|model_diagnostics:stages|executive_summary:mbr|pipeline_and_funnel:mbr_funnel|mix_and_win_loss:mbr_mix|team_and_accuracy:mbr_team|next_period_outlook:mbr_outlook|play_board:plays');
 const STATUS_TXT = kv('submitted_on_time:Submitted on time|submitted_late:Submitted late|stale_rollup:Stale roll-up|waiting_on_children:Waiting on children|due_soon:Due soon|overdue:Overdue|locked:Locked');
 const MOVE_LBL = kv('start_open:Started|starting_open:Started|new_created:Created|amount_expanded:Expanded|pulled_in:Pulled in|slipped_out:Slipped out|amount_contracted:Contracted|closed_lost:Closed lost|closed_won:Won|end_open:Still open|ending_open:Still open');
 const DIM_LBL = kv('segment:Segment|dealtype:Deal type|company_industry:Industry|company_state_code:State');
@@ -79,11 +80,11 @@ function collectOutputs(p) {
 }
 
 export function shouldUseForecastSurface(p, opt = {}) {
-  if (opt.editModeActive) return false;
+  if (opt.editModeActive || p?.stock_views_modified === true) return false;
   const eng = detectForecastEngine(p);
   if (!eng || (p.package?.preview === true && !opt.allowPreview)) return false;
   const re = STOCK_VIEWS[eng];
-  for (const v of arr(p.views)) if (!v || !re.test(v.id || '') || /^(?:sandbox|editorial)$/.test(v.mode)) return false;
+  for (const v of arr(p.views)) if (!v || !re.test(v.id || '') || /^(?:sandbox|editorial)$/.test(v.mode) || v.custom === true) return false;
   const o = collectOutputs(p);
   return eng === 'forecast_call' ? !!(o.call_brief?.length && o.agenda_queue !== undefined)
     : (eng === 'human_forecast' ? !!(o.rollup_summary?.length && o.hierarchy_rollup !== undefined)
@@ -283,8 +284,9 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
   const view = document.defaultView, { callServerTool: callT, refreshPackage: refP, selectPackage: selPkg, openLibrary: openLib, sendMessage: sendM, openManage: openM, openEdit: openE, updateModelContext: updC } = actions;
   let m = buildForecastModel(initialPayload);
   const homeScr = () => (m.engine === 'ml_forecast' ? K_MD : (m.engine === 'mbr_qbr' ? 'mbr' : (m.engine === 'play_calling' ? 'plays' : K_HM)));
+  const viewScr = v => (v && VIEW_SCR[lo(v)]) || homeScr();
   const isHome = () => scr === K_HM || scr === K_MD || scr === 'mbr' || scr === 'plays';
-  let scr = homeScr(), inM = scr === K_MD;
+  let scr = viewScr(actions.initialView || initialPayload?.view_id || initialPayload?.package?.active_view), inM = scr === K_MD || scr === 'stages';
   let sc = 0, stack = [], mKey = m.ak, eKey = null, lastSv = null;
   const saved = {};
   let dr = {}, vds = {}, dIdx = 0, iTag = K_GN, nFlt = 'all', dirty = false, busy = false, err = '', errC = false;
@@ -1873,6 +1875,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
   paint();
 
   return {
+    setView(v) { if (!dead) { stack = []; scr = viewScr(v); inM = scr === K_MD || scr === 'stages'; clr(); paint(); } },
     updatePayload(p) { if (!dead) { m = buildForecastModel(p); paint(); } },
     destroy() { dead = true; activeClr = null; dismissMlMenu(); ro?.disconnect?.(); evs('remove'); document.removeEventListener('keydown', onKey); document.removeEventListener('pointerdown', onOutMl, true); document.removeEventListener('focusin', onOutMl, true); bCls(false); root.remove(); },
   };

@@ -232,6 +232,9 @@ def compute_hierarchy_rollup(
     final_due_at: datetime,
     as_of_dt: datetime,
     variance_gap_threshold_pct: float = 10.0,
+    team_goal_total: Decimal | None = None,
+    ml_available: bool = True,
+    ml_exact_landing: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build exact N-layer roll-up table, WoW waterfall, Human-vs-Model variance, and headline summary."""
     tz = resolve_zone(program.get("timezone"))
@@ -444,6 +447,17 @@ def compute_hierarchy_rollup(
     hierarchy_rows: list[dict[str, Any]] = []
     human_vs_model_rows: list[dict[str, Any]] = []
 
+    # Pre-check root quota fallback when rep quotas are hidden (Viewer / team-only goals)
+    roots_for_quota = [n for n in nodes if n.get("parent_key") not in node_by_key]
+    sum_root_rep_quota = sum((bottom_up[str(r["node_key"])]["quota"] for r in roots_for_quota), ZERO)
+    apply_team_quota_to_single_root = (
+        sum_root_rep_quota <= ZERO
+        and team_goal_total is not None
+        and team_goal_total > ZERO
+        and len(roots_for_quota) == 1
+    )
+    single_root_key = str(roots_for_quota[0]["node_key"]) if apply_team_quota_to_single_root else None
+
     for nk in ordered_keys:
         c = computed[nk]
         node = c["node"]
@@ -451,10 +465,26 @@ def compute_hierarchy_rollup(
         depth = int(node.get("layer_depth") or 0)
         indent = "  " * depth
         sub = c["submission"]
-        quota = bu["quota"]
+        quota = team_goal_total if (single_root_key is not None and nk == single_root_key and team_goal_total is not None) else bu["quota"]
         gap_to_quota = (c["eff_call"] - quota) if quota > ZERO else None
 
         nd = c["model_dist"]
+        node_p50_val: float | None = _r2(c["model_p50"]) if ml_available else None
+        node_p10_val: float | None = nd["p10"] if ml_available else None
+        node_med_val: float | None = nd["median"] if ml_available else None
+        node_p90_val: float | None = nd["p90"] if ml_available else None
+        if (
+            ml_available
+            and isinstance(ml_exact_landing, Mapping)
+            and len(roots_for_quota) == 1
+            and nk == str(roots_for_quota[0]["node_key"])
+            and len(c["model_deal_terms"]) == int(ml_exact_landing.get("open_deal_count") or -1)
+            and abs(float(bu["closed_won_qtd"]) - float(ml_exact_landing.get("closed_won_qtd") or 0.0)) < 0.01
+        ):
+            node_p50_val = float(ml_exact_landing["p50"])
+            node_p10_val = float(ml_exact_landing["p10"])
+            node_med_val = float(ml_exact_landing["median"])
+            node_p90_val = float(ml_exact_landing["p90"])
         thread_url = node.get("claude_thread_url") or None
         raw_ins = sub.get("field_insights") if isinstance(sub, Mapping) and isinstance(sub.get("field_insights"), list) else []
         hierarchy_rows.append({
@@ -491,37 +521,43 @@ def compute_hierarchy_rollup(
             "has_assessment": c["has_assessment"],
             "submitted_at": c["submitted_at_iso"],
             "submitted_by_email": (sub.get("submitted_by_email") if sub else None),
-            "model_p10": nd["p10"],
-            "model_p50": _r2(c["model_p50"]),
-            "model_median": nd["median"],
-            "model_p90": nd["p90"],
-            "top_deal_share_pct": nd["top_deal_share_pct"],
+            "model_p10": node_p10_val,
+            "model_p50": node_p50_val,
+            "model_median": node_med_val,
+            "model_p90": node_p90_val,
+            "top_deal_share_pct": nd["top_deal_share_pct"] if ml_available else None,
             "open_deal_count": nd["open_deal_count"],
-            "range_shape": nd["range_shape"],
+            "range_shape": nd["range_shape"] if ml_available else "cannot_compute",
             "claude_thread_url": thread_url,
             "has_claude_thread": bool(thread_url),
             "field_insights": list(raw_ins),
         })
 
-        var_dollars = c["eff_call"] - c["model_p50"]
-        var_pct: float | None = None
-        flag = "aligned"
-        if c["model_p50"] > ZERO:
-            var_pct = round(float((var_dollars / c["model_p50"]) * Decimal("100")), 1)
-            if var_pct >= variance_gap_threshold_pct:
+        if ml_available and node_p50_val is not None:
+            node_p50_dec = _dec(node_p50_val)
+            var_dollars: Decimal | None = c["eff_call"] - node_p50_dec
+            var_pct: float | None = None
+            flag = "aligned"
+            if node_p50_dec > ZERO:
+                var_pct = round(float((var_dollars / node_p50_dec) * Decimal("100")), 1)
+                if var_pct >= variance_gap_threshold_pct:
+                    flag = "optimistic_gap"
+                elif var_pct <= -variance_gap_threshold_pct:
+                    flag = "sandbag_gap"
+            elif c["eff_call"] > ZERO:
                 flag = "optimistic_gap"
-            elif var_pct <= -variance_gap_threshold_pct:
-                flag = "sandbag_gap"
-        elif c["eff_call"] > ZERO:
-            flag = "optimistic_gap"
+        else:
+            var_dollars = None
+            var_pct = None
+            flag = "cannot_compute"
 
         human_vs_model_rows.append({
             "node_key": nk,
             "display_name": str(node["display_name"]),
             "layer_label": str(node.get("layer_label") or ""),
             "human_call": _r2(c["eff_call"]),
-            "model_p50": _r2(c["model_p50"]),
-            "variance_dollars": _r2(var_dollars),
+            "model_p50": node_p50_val,
+            "variance_dollars": _r2(var_dollars) if var_dollars is not None else None,
             "variance_pct": var_pct,
             "flag": flag,
         })
@@ -530,6 +566,8 @@ def compute_hierarchy_rollup(
     root_items = [computed[str(r["node_key"])] for r in roots]
     tot_cw = sum((c["bu"]["closed_won_qtd"] for c in root_items), ZERO)
     tot_quota = sum((c["bu"]["quota"] for c in root_items), ZERO)
+    if tot_quota <= ZERO and team_goal_total is not None and team_goal_total > ZERO:
+        tot_quota = team_goal_total
     tot_call = sum((c["eff_call"] for c in root_items), ZERO)
     tot_commit = sum((c["eff_commit"] for c in root_items), ZERO)
     tot_ml = sum((c["eff_most_likely"] for c in root_items), ZERO)
@@ -537,6 +575,23 @@ def compute_hierarchy_rollup(
     tot_model_p50 = sum((c["model_p50"] for c in root_items), ZERO)
     root_deal_terms = [t for c in root_items for t in c["model_deal_terms"]]
     root_dist = compute_discrete_landing_distribution(float(tot_cw), root_deal_terms, include_bins=False)
+    if ml_available:
+        exact_match = (
+            isinstance(ml_exact_landing, Mapping)
+            and len(root_deal_terms) == int(ml_exact_landing.get("open_deal_count") or -1)
+            and abs(float(tot_cw) - float(ml_exact_landing.get("closed_won_qtd") or 0.0)) < 0.01
+        )
+        tot_model_p50_val: float | None = float(ml_exact_landing["p50"]) if exact_match else _r2(tot_model_p50)
+        tot_model_p10_val: float | None = float(ml_exact_landing["p10"]) if exact_match else root_dist["p10"]
+        tot_model_med_val: float | None = float(ml_exact_landing["median"]) if exact_match else root_dist["median"]
+        tot_model_p90_val: float | None = float(ml_exact_landing["p90"]) if exact_match else root_dist["p90"]
+        tot_vs_model_val: float | None = _r2(tot_call - _dec(tot_model_p50_val)) if tot_model_p50_val is not None else None
+    else:
+        tot_model_p50_val = None
+        tot_model_p10_val = None
+        tot_model_med_val = None
+        tot_model_p90_val = None
+        tot_vs_model_val = None
     tot_prior = (
         sum((c["prior_call"] for c in root_items if c["prior_call"] is not None), ZERO)
         if any(c["prior_call"] is not None for c in root_items)
@@ -598,14 +653,14 @@ def compute_hierarchy_rollup(
             "headline_call": _r2(tot_call),
             "gap_to_quota": _r2(tot_call - tot_quota) if tot_quota > ZERO else None,
             "wow_delta": _r2(tot_wow),
-            "model_p10": root_dist["p10"],
-            "model_p50": _r2(tot_model_p50),
-            "model_median": root_dist["median"],
-            "model_p90": root_dist["p90"],
-            "top_deal_share_pct": root_dist["top_deal_share_pct"],
+            "model_p10": tot_model_p10_val,
+            "model_p50": tot_model_p50_val,
+            "model_median": tot_model_med_val,
+            "model_p90": tot_model_p90_val,
+            "top_deal_share_pct": root_dist["top_deal_share_pct"] if ml_available else None,
             "open_deal_count": root_dist["open_deal_count"],
-            "range_shape": root_dist["range_shape"],
-            "vs_model_delta": _r2(tot_call - tot_model_p50),
+            "range_shape": root_dist["range_shape"] if ml_available else "cannot_compute",
+            "vs_model_delta": tot_vs_model_val,
             "manager_override_delta": _r2(tot_override),
             "submitted_nodes": submitted_cnt,
             "total_nodes": len(ordered_keys),
@@ -639,15 +694,24 @@ def extract_model_p50_by_owner(
 
     expected_by_owner: dict[str, Decimal] = defaultdict(lambda: ZERO, closed_by_owner)
     if isinstance(ml_result, Mapping) and ml_result.get("status") == "ok":
-        preds = next(
-            (o.get("rows") or [] for o in (ml_result.get("outputs") or []) if o.get("id") == "deal_predictions"),
-            [],
-        )
-        for row in preds:
-            hid = str(row.get("hubspot_id") or "")
-            em = owner_by_hid.get(hid)
-            if em:
-                expected_by_owner[em] += _dec(to_float(row.get("expected_value")) or 0.0)
+        diag = ml_result.get("diagnostics") if isinstance(ml_result.get("diagnostics"), Mapping) else {}
+        exact_terms = diag.get("exact_model_terms") if isinstance(diag.get("exact_model_terms"), list) else None
+        if exact_terms is not None:
+            for row in exact_terms:
+                hid = str(row.get("hubspot_id") or "")
+                em = owner_by_hid.get(hid)
+                if em:
+                    expected_by_owner[em] += _dec(to_float(row.get("expected_value")) or 0.0)
+        else:
+            preds = next(
+                (o.get("rows") or [] for o in (ml_result.get("outputs") or []) if o.get("id") == "deal_predictions"),
+                [],
+            )
+            for row in preds:
+                hid = str(row.get("hubspot_id") or "")
+                em = owner_by_hid.get(hid)
+                if em:
+                    expected_by_owner[em] += _dec(to_float(row.get("expected_value")) or 0.0)
     return dict(expected_by_owner), dict(closed_by_owner)
 
 
@@ -665,17 +729,30 @@ def extract_model_deal_terms_by_owner(
 
     terms_by_owner: dict[str, list[tuple[float, float]]] = defaultdict(list)
     if isinstance(ml_result, Mapping) and ml_result.get("status") == "ok":
-        preds = next(
-            (o.get("rows") or [] for o in (ml_result.get("outputs") or []) if o.get("id") == "deal_predictions"),
-            [],
-        )
-        for row in preds:
-            hid = str(row.get("hubspot_id") or "")
-            em = owner_by_hid.get(hid)
-            if not em:
-                continue
-            amt = to_float(row.get("amount")) or 0.0
-            prob_pct = to_float(row.get("win_probability_pct"))
-            if amt > 0.0 and prob_pct is not None:
-                terms_by_owner[em].append((amt, max(0.0, min(1.0, prob_pct / 100.0))))
+        diag = ml_result.get("diagnostics") if isinstance(ml_result.get("diagnostics"), Mapping) else {}
+        exact_terms = diag.get("exact_model_terms") if isinstance(diag.get("exact_model_terms"), list) else None
+        if exact_terms is not None:
+            for row in exact_terms:
+                hid = str(row.get("hubspot_id") or "")
+                em = owner_by_hid.get(hid)
+                if not em:
+                    continue
+                amt = to_float(row.get("amount")) or 0.0
+                prob = to_float(row.get("prob"))
+                if amt > 0.0 and prob is not None:
+                    terms_by_owner[em].append((amt, max(0.0, min(1.0, prob))))
+        else:
+            preds = next(
+                (o.get("rows") or [] for o in (ml_result.get("outputs") or []) if o.get("id") == "deal_predictions"),
+                [],
+            )
+            for row in preds:
+                hid = str(row.get("hubspot_id") or "")
+                em = owner_by_hid.get(hid)
+                if not em:
+                    continue
+                amt = to_float(row.get("amount")) or 0.0
+                prob_pct = to_float(row.get("win_probability_pct"))
+                if amt > 0.0 and prob_pct is not None:
+                    terms_by_owner[em].append((amt, max(0.0, min(1.0, prob_pct / 100.0))))
     return dict(terms_by_owner)

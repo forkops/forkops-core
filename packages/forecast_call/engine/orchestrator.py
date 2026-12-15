@@ -317,8 +317,14 @@ def build_agenda_queue(
 
         hvm = hvm_by_node.get(nk, {})
         human_call = _dec(row.get("submitted_call"))
-        model_p50 = _dec(hvm.get("model_p50"))
-        hvm_delta = _dec(hvm.get("variance_dollars")) if hvm else (human_call - model_p50)
+        raw_model_p50 = hvm.get("model_p50") if hvm else row.get("model_p50")
+        model_p50: Decimal | None = _dec(raw_model_p50) if raw_model_p50 is not None else None
+        raw_hvm_delta = hvm.get("variance_dollars") if hvm else None
+        hvm_delta: Decimal | None = (
+            _dec(raw_hvm_delta)
+            if raw_hvm_delta is not None
+            else ((human_call - model_p50) if model_p50 is not None else None)
+        )
         wow_delta = _dec(row.get("wow_delta")) if row.get("wow_delta") is not None else ZERO
         override_delta = _dec(row.get("manager_override_delta")) if row.get("manager_override_delta") is not None else ZERO
 
@@ -353,7 +359,7 @@ def build_agenda_queue(
         is_urgent_status = sub_status in {"overdue", "stale_rollup"}
         wow_drop = max(ZERO, -wow_delta)
         score = (
-            w_model * abs(hvm_delta)
+            w_model * abs(hvm_delta or ZERO)
             + w_wow * wow_drop
             + w_risk * risk_dollars
             + (overdue_bonus if is_urgent_status else ZERO)
@@ -365,7 +371,7 @@ def build_agenda_queue(
             focus_parts.append("Stale roll-up (child updated after submit)")
         elif sub_status == "overdue":
             focus_parts.append("Overdue submission")
-        if abs(hvm_delta) >= Decimal("10000"):
+        if hvm_delta is not None and abs(hvm_delta) >= Decimal("10000"):
             dir_lbl = "above" if hvm_delta > ZERO else "below"
             focus_parts.append(f"{_fmt_money(abs(hvm_delta), sym)} {dir_lbl} Model P50")
         if wow_drop >= Decimal("10000"):
@@ -387,8 +393,8 @@ def build_agenda_queue(
             "quota": _r2(_dec(row.get("quota"))) if row.get("quota") is not None else None,
             "closed_won_qtd": _r2(_dec(row.get("closed_won_qtd"))) or 0.0,
             "human_call": _r2(human_call) or 0.0,
-            "model_p50": _r2(model_p50) or 0.0,
-            "human_vs_model_delta": _r2(hvm_delta) or 0.0,
+            "model_p50": _r2(model_p50) if model_p50 is not None else None,
+            "human_vs_model_delta": _r2(hvm_delta) if hvm_delta is not None else None,
             "wow_delta": _r2(wow_delta) if row.get("wow_delta") is not None else None,
             "manager_override_delta": _r2(override_delta) or 0.0,
             "active_play_count": play_cnt,

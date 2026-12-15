@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Mapping
+from contextlib import nullcontext
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -116,33 +118,90 @@ def is_real_pg_connection(conn: Any) -> bool:
         return False
 
 
+_CALIBRATION_STATUS_MAP: dict[str, str] = {
+    "owner_confirmed": "confirmed",
+    "confirmed": "confirmed",
+    "auto_profiled": "auto_inferred",
+    "auto_inferred": "auto_inferred",
+    "uncalibrated": "auto_inferred",
+    "needs_review": "needs_review",
+}
+
+
+def _normalize_profile_row(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """Normalize `0001_core_v1.sql` (`calibration_status` / `calibration_evidence`) for `resolve_semantic_profile`."""
+    row = dict(raw)
+    if "status" not in row or row["status"] is None:
+        cal = str(row.get("calibration_status") or "").strip().lower()
+        row["status"] = _CALIBRATION_STATUS_MAP.get(cal, "auto_inferred")
+    else:
+        st = str(row["status"]).strip().lower()
+        row["status"] = _CALIBRATION_STATUS_MAP.get(st, st)
+    if "evidence" not in row and isinstance(row.get("calibration_evidence"), Mapping):
+        row["evidence"] = dict(row["calibration_evidence"])
+    return row
+
+
 def load_engine_semantic_profile(reader) -> dict[str, Any]:
-    """Load workspace_semantic_profile from reader cache, attribute, or DB (zero error on minimal stubs)."""
+    """Load workspace_semantic_profile from `reader.semantic_profile()`, attribute/cache, or canonical DB columns."""
     explicit = getattr(reader, "semantic_profile", None)
+    if callable(explicit):
+        fetched = explicit()
+        if isinstance(fetched, Mapping):
+            return resolve_semantic_profile(_normalize_profile_row(fetched))
+        return resolve_semantic_profile(None)
     if isinstance(explicit, Mapping):
-        return resolve_semantic_profile(explicit)
+        return resolve_semantic_profile(_normalize_profile_row(explicit))
     cache = getattr(reader, "_semantic_profile_cache", None)
     team_id = getattr(reader, "team_id", None)
     if isinstance(cache, dict) and team_id in cache and isinstance(cache[team_id], Mapping):
-        return dict(cache[team_id])
+        return resolve_semantic_profile(_normalize_profile_row(cache[team_id]))
     conn = getattr(reader, "conn", None)
     row = None
     if is_real_pg_connection(conn) and team_id is not None:
-        try:
+        rls_ctx = reader.rls_scope() if hasattr(reader, "rls_scope") else nullcontext()
+        with rls_ctx:
             with conn.transaction():
                 row = conn.execute(
                     """SELECT team_id, fiscal_year_start_month, revenue_field, currency_code,
                               default_pipeline_id, excluded_deal_types, excluded_stage_ids,
-                              excluded_owner_emails, dimension_mappings, status, version,
-                              profiler_audit, evidence, confirmed_by, confirmed_at,
-                              updated_by, created_at, updated_at
+                              excluded_owner_emails, dimension_mappings, calibration_status,
+                              calibration_evidence, profiled_at, updated_at
                        FROM public.workspace_semantic_profile
                        WHERE team_id = %s""",
                     (team_id,),
                 ).fetchone()
-        except Exception:
-            row = None
-    return resolve_semantic_profile(row)
+    return resolve_semantic_profile(_normalize_profile_row(row) if isinstance(row, Mapping) else None)
+
+
+def is_history_syncing(reader: Any, state: Mapping[str, str] | None = None) -> bool:
+    """Return True when background deal property history backfill is still in progress."""
+    if state is None:
+        if hasattr(reader, "sync_state_map"):
+            try:
+                state = reader.sync_state_map()
+            except Exception:
+                state = {}
+        elif hasattr(reader, "rows"):
+            try:
+                state = {str(r["key"]): str(r["value"]) for r in reader.rows("sync_state") if r.get("value") is not None}
+            except Exception:
+                state = {}
+        else:
+            state = {}
+    if str(state.get("hubspot.history_backfill_pending") or "").strip() == "1":
+        return True
+    for key in ("history.pending_ids", "hubspot.history_pending_ids"):
+        raw = state.get(key)
+        if not raw:
+            continue
+        try:
+            parsed = json.loads(raw)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(parsed, list) and any(str(x).strip() for x in parsed):
+            return True
+    return False
 
 
 def load_engine_custom_fields(reader, rev_field: str) -> dict[str, dict[str, Any]]:
@@ -166,8 +225,10 @@ def load_engine_custom_fields(reader, rev_field: str) -> dict[str, dict[str, Any
         query = psql.SQL(
             "SELECT hubspot_id, custom_fields->>{} AS val FROM public.deals WHERE team_id = %s"
         ).format(psql.Literal(prop))
-        with conn.transaction():
-            rows = conn.execute(query, (team_id,)).fetchall()
+        rls_ctx = reader.rls_scope() if hasattr(reader, "rls_scope") else nullcontext()
+        with rls_ctx:
+            with conn.transaction():
+                rows = conn.execute(query, (team_id,)).fetchall()
         return {
             str(r["hubspot_id"]): {prop: r["val"]}
             for r in rows
@@ -451,6 +512,7 @@ def load_active_goals_for_period(
     scope_pipe = str(effective_scope.get("pipeline_id") or "").strip()
 
     active_rows: list[Mapping[str, Any]] = []
+    tier1_keys: set[tuple[str, str, str, str, str, str]] = set()
     try:
         active_ptrs = list(reader.rows("goal_active"))
         if active_ptrs:
@@ -458,8 +520,48 @@ def load_active_goals_for_period(
             for row in reader.rows("goal_version_rows"):
                 if (str(row.get("version_id")), str(row.get("row_id"))) in active_keys:
                     active_rows.append(row)
+                    tier1_keys.add(
+                        (
+                            str(row.get("dimension_type") or "").strip().lower(),
+                            str(row.get("dimension_key") or "").strip().lower(),
+                            str(row.get("dimension_value") or "").strip().lower(),
+                            str(row.get("period") or "").strip().lower(),
+                            str(row.get("metric") or "closed_won").strip().lower(),
+                            str(row.get("pipeline_id") or "").strip(),
+                        )
+                    )
     except Exception:
         active_rows = []
+
+    # Tier 2: Read-only HubSpot native goals baseline (lowest precedence — matches `forkops_query.v_goals`).
+    try:
+        hs_goals = list(reader.rows("hubspot_goal_targets"))
+    except Exception:
+        hs_goals = []
+    for ht in hs_goals:
+        raw_period = str(ht.get("period") or "").strip()
+        if not raw_period or ht.get("target_amount") is None:
+            continue
+        owner_em = str(ht.get("owner_email") or "").strip().lower()
+        dim_type = "rep" if owner_em else "team"
+        dim_val = owner_em if owner_em else "team"
+        ht_metric = str(ht.get("metric") or "closed_won").strip().lower()
+        ht_pipe = str(ht.get("pipeline_id") or "").strip()
+        key = (dim_type, "", dim_val, raw_period.lower(), ht_metric, ht_pipe)
+        if key in tier1_keys:
+            continue
+        active_rows.append(
+            {
+                "dimension_type": dim_type,
+                "dimension_key": "",
+                "dimension_value": dim_val,
+                "period": raw_period,
+                "metric": ht_metric,
+                "pipeline_id": ht_pipe or None,
+                "amount": ht.get("target_amount"),
+                "source": "hubspot",
+            }
+        )
 
     quotas_by_owner: dict[str, Decimal] = {}
     team_goal_total: Decimal | None = None

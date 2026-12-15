@@ -641,7 +641,7 @@ def compute_segment_and_win_loss(
         if dim == "company_industry":
             return str(d.get("company_industry") or comp.get("industry") or "").strip()
         if dim == "company_state_code":
-            return str(d.get("company_state_code") or comp.get("state") or "").strip().upper()
+            return str(d.get("company_state_code") or comp.get("state_code") or comp.get("state") or "").strip().upper()
         return str(d.get(dim) or "").strip()
 
     def _agg(w_start: date, w_end: date) -> tuple[dict[tuple[str, str], dict[str, Any]], Decimal, int]:
