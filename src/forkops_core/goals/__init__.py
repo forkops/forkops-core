@@ -1,5 +1,6 @@
 """Unified Versioned Dimensional Goals service and providers (zero Google Sheets OAuth)."""
 
+from .drawer import build_goals_drawer
 from .file_provider import FileGoalsProvider, parse_goals_csv, parse_goals_yaml
 from .runtime_provider import HubSpotNativeGoalsProvider, RuntimeGoalsProvider
 from .service import (
@@ -26,6 +27,7 @@ __all__ = [
     "GoalValidationError",
     "HubSpotNativeGoalsProvider",
     "RuntimeGoalsProvider",
+    "build_goals_drawer",
     "capture_snapshot_goals",
     "compute_goal_changes",
     "get_metric_spec",

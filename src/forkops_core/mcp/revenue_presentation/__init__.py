@@ -100,6 +100,8 @@ def build_base_dashboard(
         base_dash["theme"] = dict(resolved_theme)
     if isinstance(base_dash.get("header"), dict):
         base_dash["header"]["title"] = effective_title
+    if isinstance(dash_result.get("goals_entry_points"), Mapping):
+        base_dash["goals_entry_points"] = dict(dash_result["goals_entry_points"])
     return base_dash
 
 

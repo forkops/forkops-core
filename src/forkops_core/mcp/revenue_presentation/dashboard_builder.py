@@ -314,6 +314,36 @@ def build_revenue_pulse_bundle(
 
         assumption_overrides = diff_config_from_defaults(resolved_cfg)
         all_deal_ids = {str(d["hubspot_id"]) for d in deals if d.get("hubspot_id")}
+        fc_sum_ep = (forward_raw.get("summary") or {}) if isinstance(forward_raw, Mapping) else {}
+        fc_target_period = str(forward_raw.get("target_period") or "") if isinstance(forward_raw, Mapping) else ""
+        missing_q1_goal = bool(
+            isinstance(forward_raw, Mapping)
+            and fc_target_period
+            and (fc_sum_ep.get("target_goal") is None or forward_raw.get("goal_basis") == "missing")
+        )
+        if isinstance(forward_raw, dict):
+            forward_raw["missing_q1_goal"] = missing_q1_goal
+        ov_goal_ep = overview.get("goal") if isinstance(overview, Mapping) else None
+        ov_reps_ep = overview.get("reps") if isinstance(overview, Mapping) else ()
+        team_only_no_rep_quotas = bool(
+            isinstance(ov_goal_ep, Mapping)
+            and ov_goal_ep.get("goal_basis") == "explicit_team"
+            and not any(r.get("quota") is not None for r in (ov_reps_ep or ()))
+        )
+        if isinstance(overview, dict):
+            overview["team_only_no_rep_quotas"] = team_only_no_rep_quotas
+        goals_entry_points = {
+            "period": period_str,
+            "pipeline_id": pipe_id,
+            "pipeline_label": pipe_label,
+            "metric": "closed_won",
+            "goal_basis": goal_basis,
+            "is_sample": goal_basis == "sample",
+            "team_only_no_rep_quotas": team_only_no_rep_quotas,
+            "missing_q1_goal": missing_q1_goal,
+            "target_period": fc_target_period or None,
+            "missing_q1_callout": f"No {fc_target_period} goal configured" if missing_q1_goal else None,
+        }
         raw_dash: dict[str, Any] = {
             "definition_version": citation,
             "citation": citation,
@@ -328,6 +358,7 @@ def build_revenue_pulse_bundle(
             "is_owner": is_owner,
             "deal_count": len(all_deal_ids),
             "goal_basis": goal_basis,
+            "goals_entry_points": goals_entry_points,
             "freshness": eff_freshness,
             "owner_labels": owner_labels,
             "semantic_profile": {

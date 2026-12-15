@@ -1,4 +1,4 @@
-"""Universal Lean MCP Server for ForkOps Core (21 model-visible + 7 app-only tools).
+"""Universal Lean MCP Server for ForkOps Core (21 model-visible + 9 app-only tools).
 
 Accepts injected `AuthScopeProvider`, `GoalsProvider`s, `NotificationChannelAdapter`s,
 and optional `VisualAuditClient` (`None` by default) so both self-hosted Core and
@@ -21,11 +21,15 @@ from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from forkops_core.auth.local import LocalSingleTenantAuthProvider
 from forkops_core.db.reader import QueryError
 from forkops_core.db.sql_query import execute_query
+from forkops_core.goals.drawer import build_goals_drawer
 from forkops_core.goals.service import (
     GoalValidationError,
     normalize_goal_amount,
     resolve_goal_metric,
-    save_goals_slice,
+    restore_goal_version,
+)
+from forkops_core.goals.service import (
+    save_goals_slice as save_goals_slice_service,
 )
 from forkops_core.mcp import (
     app_shell,
@@ -486,6 +490,157 @@ def create_server(
         except Exception as exc:
             _raise_tool_error(exc)
 
+    @apps.tool(
+        name="get_goals_drawer",
+        title="Get Goals Drawer",
+        description="Load server-computed Goals Drawer state with strict non-owner redaction.",
+        resource_uri=app_shell.URI,
+        visibility=["app"],
+        annotations=READ_ONLY,
+    )
+    def get_goals_drawer(
+        period: str | None = None,
+        pipeline_id: str | None = None,
+        metric: str = "closed_won",
+        package_name: str = "revenue_pulse",
+        include_all_owners: bool = False,
+    ) -> CallToolResult:
+        try:
+            actor = _current_actor()
+            _require_cap(actor, "run")
+            with provider.open_reader(actor) as reader:
+                res = build_goals_drawer(
+                    reader,
+                    period=period,
+                    pipeline_id=pipeline_id,
+                    metric=metric,
+                    package_name=package_name,
+                    include_all_owners=bool(include_all_owners),
+                )
+            return _ok_result(res)
+        except Exception as exc:
+            _raise_tool_error(exc)
+
+    @apps.tool(
+        name="save_goals_slice",
+        title="Save Goals Slice",
+        description="Save a partial Goals Drawer slice or restore a prior plan version (Owner-only).",
+        resource_uri=app_shell.URI,
+        visibility=["app"],
+        annotations=WRITE,
+    )
+    def save_goals_slice(
+        action: str = "save",
+        changes: list[dict[str, Any]] | None = None,
+        restore_version: int | None = None,
+        note: str | None = None,
+        active_context: dict[str, Any] | None = None,
+    ) -> CallToolResult:
+        try:
+            actor = _current_actor()
+            _require_cap(actor, "publish")
+            require_writable(actor, action="save workspace goals")
+            act = str(action or "save").strip().lower()
+            if act not in {"save", "restore"}:
+                raise GoalValidationError(f"Unsupported action: {action!r}; use 'save' or 'restore'.")
+
+            parsed_changes: list[GoalSliceChange] = []
+            target_restore: int | None = None
+            if act == "save":
+                if not isinstance(changes, list) or not changes:
+                    raise GoalValidationError("Provide at least one goal change in 'changes'.")
+                for idx, item in enumerate(changes):
+                    if not isinstance(item, Mapping):
+                        raise GoalValidationError(f"changes[{idx}] must be an object.")
+                    dim_type = str(item.get("dimension_type") or "team").strip().lower()
+                    raw_metric = str(item.get("metric") or "closed_won")
+                    canonical_metric, _ = resolve_goal_metric(raw_metric)
+                    raw_amount = item.get("amount")
+                    has_non_empty_amount = raw_amount is not None and not (
+                        isinstance(raw_amount, str) and not raw_amount.strip()
+                    )
+                    explicit_deleted = bool(item.get("is_deleted", False))
+                    if explicit_deleted and has_non_empty_amount:
+                        raise GoalValidationError("Deleted goal tombstone cannot specify an amount")
+                    is_clear = explicit_deleted or not has_non_empty_amount
+                    dim_val = str(item.get("dimension_value") or "").strip()
+                    if dim_type == "team" and not dim_val:
+                        dim_val = "team"
+                    parsed_changes.append(
+                        GoalSliceChange(
+                            period=str(item.get("period") or ""),
+                            dimension_type=dim_type,  # type: ignore[arg-type]
+                            dimension_value=dim_val,
+                            amount=None if is_clear else normalize_goal_amount(raw_amount, metric=canonical_metric),
+                            metric=raw_metric,
+                            dimension_key=str(item.get("dimension_key") or ""),
+                            pipeline_id=(str(item["pipeline_id"]).strip() or None) if item.get("pipeline_id") else None,
+                            source="runtime",
+                            citation_note=str(item["citation_note"]) if item.get("citation_note") else None,
+                            clear_mode=str(item.get("clear_mode") or "auto"),  # type: ignore[arg-type]
+                        )
+                    )
+            else:
+                if isinstance(restore_version, bool) or restore_version is None:
+                    raise GoalValidationError("Provide a valid positive integer 'restore_version'.")
+                try:
+                    target_restore = int(restore_version)
+                except (TypeError, ValueError):
+                    raise GoalValidationError("Provide a valid positive integer 'restore_version'.") from None
+                if target_restore <= 0:
+                    raise GoalValidationError("Provide a valid positive integer 'restore_version'.")
+
+            ctx = dict(active_context) if isinstance(active_context, Mapping) else {}
+            with provider.open_writer(actor) as writer:
+                live_actor = getattr(writer, "actor", None) or actor
+                _require_cap(live_actor, "publish")
+                require_writable(live_actor, action="save workspace goals")
+                if getattr(writer, "conn", None) is None:
+                    raise QueryError("PostgreSQL connection is required to persist goals.")
+                if act == "save":
+                    eff_note = note if (isinstance(note, str) and note.strip()) else "Updated via Goals drawer"
+                    receipt = save_goals_slice_service(
+                        writer.conn,
+                        live_actor.team_id,
+                        parsed_changes,
+                        source="runtime",
+                        actor_email=live_actor.actor_email,
+                        note=eff_note,
+                    )
+                else:
+                    assert target_restore is not None
+                    eff_note = (
+                        note
+                        if (isinstance(note, str) and note.strip())
+                        else f"Restored from v{target_restore} via Goals drawer"
+                    )
+                    receipt = restore_goal_version(
+                        writer.conn,
+                        live_actor.team_id,
+                        target_restore,
+                        actor_email=live_actor.actor_email,
+                        note=eff_note,
+                    )
+                drawer_payload = build_goals_drawer(
+                    writer,
+                    period=(str(ctx["period"]).strip() or None) if ctx.get("period") else None,
+                    pipeline_id=(str(ctx["pipeline_id"]).strip() or None) if ctx.get("pipeline_id") else None,
+                    metric=str(ctx.get("metric") or "closed_won"),
+                    package_name=str(ctx.get("package_name") or "revenue_pulse"),
+                    include_all_owners=bool(ctx.get("include_all_owners", False)),
+                )
+            out: dict[str, Any] = {
+                "ok": True,
+                "version": receipt["version"],
+                "version_id": receipt["version_id"],
+                "drawer": drawer_payload,
+            }
+            if act == "restore" and target_restore is not None:
+                out["restored_from"] = target_restore
+            return _ok_result(out)
+        except Exception as exc:
+            _raise_tool_error(exc)
+
     # =========================================================================
     # CREATE SERVER & REGISTER REMAINING 19 MODEL-VISIBLE TOOLS + RESOURCES
     # =========================================================================
@@ -931,7 +1086,7 @@ def create_server(
                 require_writable(live_actor, action="set workspace goals")
                 if getattr(writer, "conn", None) is None:
                     raise QueryError("PostgreSQL connection is required to persist goals.")
-                receipt = save_goals_slice(
+                receipt = save_goals_slice_service(
                     writer.conn,
                     live_actor.team_id,
                     parsed_changes,
