@@ -13,6 +13,7 @@ import {
   buildSandboxSrcdoc,
   escapeStyleCss,
   innerCsp,
+  mountGoalsHost,
   renderPackageV2,
   safeHubSpotUrl,
   safeInviteUrl,
@@ -4999,6 +5000,7 @@ test('PR A2: Day-1 official Revenue Pulse restores Customize & Share for Owners,
       App,
       document,
       unpackPackageV2Payload,
+      mountGoalsHost,
       renderPackageV2,
       renderDashboard: renderDashboardCore,
       openCustomizeDrawer,
@@ -5074,9 +5076,13 @@ test('PR A2: Day-1 official Revenue Pulse restores Customize & Share for Owners,
 
   const custBtn = root.querySelector('.customize-button');
   const shareBtn = root.querySelector('.share-button');
+  const goalsBtn = root.querySelector('.goals-toolbar-button');
   assert.ok(custBtn, 'Owner must see Customize on Day-1 official Revenue Pulse');
   assert.ok(shareBtn, 'Owner must see Share on Day-1 official Revenue Pulse');
-  assert.equal(root.querySelector('.goals-toolbar-button'), null, 'Google Sheets goals button is retired in Core v1');
+  assert.ok(goalsBtn, 'Owner must see native Goals Drawer button on Day-1 official Revenue Pulse');
+  assert.equal(goalsBtn.tagName, 'BUTTON');
+  assert.equal(goalsBtn.textContent.trim(), 'Add goals');
+  assert.equal(/docs\.google\.com|spreadsheets/i.test(root.outerHTML), false, 'Zero external Google Sheets URLs');
 
   // Neutral Day-1 sample hero: neutral fill class and no status badge
   assert.ok(root.querySelector('.fo-pace__fill--neutral'));
@@ -5109,13 +5115,15 @@ test('PR A2: Day-1 official Revenue Pulse restores Customize & Share for Owners,
   assert.equal(ownerCalls[0].name, 'customize_package');
   assert.equal(ownerCalls[0].arguments.package, undefined);
 
-  // 2. Non-owner (Member/Viewer) does NOT see Customize, Share, or Goals
+  // 2. Non-owner (Member/Viewer) does NOT see Customize or Share, and gets native read-only Goals Drawer button (zero Google Sheets URL)
   const memberEnv = mountOfficialEntry({ isOwner: false });
   await memberEnv.appInstance.ontoolresult(memberEnv.event);
   const memberRoot = memberEnv.document.getElementById('package-root');
   assert.equal(memberRoot.querySelector('.customize-button'), null);
   assert.equal(memberRoot.querySelector('.share-button'), null);
-  assert.equal(memberRoot.querySelector('.goals-toolbar-button'), null);
+  const memberGoalsBtn = memberRoot.querySelector('.goals-toolbar-button');
+  assert.ok(memberGoalsBtn, 'Member/Viewer must see native Goals button (opens restricted personal quota sheet)');
+  assert.equal(/docs\.google\.com|spreadsheets/i.test(memberRoot.outerHTML), false);
 });
 
 test('PR A2: sendChatPrompt confirms Sent to chat, honest refresh notices replace false refresh message, and CSS tokens/modals are hardened', async () => {
@@ -5833,6 +5841,7 @@ test('package-v2 entry auto-rehydrates stripped _meta once and renders actionabl
       App,
       document,
       unpackPackageV2Payload,
+      mountGoalsHost,
       renderPackageV2,
       renderDashboard,
       openCustomizeDrawer,
@@ -6673,7 +6682,7 @@ test('AC-PLT-32: package-v2-entry standalone revenue_pulse wires Owner-only Edit
       }
     }
     vm.runInNewContext(entrySource, {
-      App, document, unpackPackageV2Payload, renderPackageV2, renderDashboard: renderDashboardCore,
+      App, document, unpackPackageV2Payload, mountGoalsHost, renderPackageV2, renderDashboard: renderDashboardCore,
       openCustomizeDrawer, openShareDrawer, createEditController, mountStandaloneEditor,
       extractPackagesFromToolResult, renderPackageLibrary, unpackPayload, createLayoutContextMenu,
       tweakPrompt, createHostMessenger, extractToolError, extractToolJson, formatRefreshNotice,
@@ -7081,4 +7090,483 @@ test('Revenue Pulse Visual Polish (P0 #1/#5/#7, P1 #8/#9, P2 #13/#14): toolbar/d
   });
   assert.equal(focusCalls, 2, 'Focus must still run normally during active user activation');
 });
+
+function sampleGoalsDrawerPayload(overrides = {}) {
+  return {
+    ok: true,
+    package_name: 'revenue_pulse',
+    package_label: 'Revenue Pulse',
+    can_edit: true,
+    demo_public: false,
+    supports_hierarchy: false,
+    active: {
+      period: 'FY27-Q4', period_label: 'FY27 Q4',
+      pipeline_id: 'default', pipeline_label: 'Sales Pipeline',
+      metric: 'closed_won', metric_label: 'Closed Won', unit: '$', is_additive: true,
+      next_period: 'FY28-Q1', next_period_label: 'FY28 Q1',
+    },
+    hero: {
+      explicit_target: 5000000, effective_target: 5000000, is_sample: false,
+      provenance: { kind: 'confirmed', label: 'Confirmed', is_confirmed: true },
+      actual: { value: 2100000, verb: 'won' },
+    },
+    next_quarter: { period: 'FY28-Q1', period_label: 'FY28 Q1', explicit_target: null },
+    owners: [
+      { owner_id: '101', email: 'maya@acme.io', display_name: 'Maya Lin', quota: null, effective_quota: null, prior_q_actual: 980000, is_active_default: true, source: 'none', has_hubspot_default: false },
+      { owner_id: '102', email: 'alex@acme.io', display_name: 'Alex Rivera', quota: null, effective_quota: null, prior_q_actual: 840000, is_active_default: true, source: 'none', has_hubspot_default: false },
+    ],
+    other_slices: { dimensions: [], other_metrics: [] },
+    catalogs: {
+      periods: [{ period: 'FY27-Q4', label: 'FY27 Q4' }, { period: 'FY28-Q1', label: 'FY28 Q1' }],
+      pipelines: [{ pipeline_id: 'default', label: 'Sales Pipeline' }],
+      metrics: [{ metric: 'closed_won', label: 'Closed Won', unit: '$', is_additive: true }],
+      dimensions: [{ dimension_type: 'custom', dimension_key: 'segment', label: 'Segment', values: ['Enterprise', 'Mid-Market'] }],
+    },
+    versions: [{ version: 1, saved_at: '2026-10-01T12:00:00Z', saved_by: 'owner@acme.io', summary: 'Initial targets' }],
+    ...overrides,
+  };
+}
+
+function mountPr4Shell(payload, actions = {}) {
+  const { document } = parseHTML('<!doctype html><html><body><main><div id="package-root"></div></main></body></html>');
+  const root = document.getElementById('package-root');
+  renderPackageV2(document, root, payload, actions);
+  return { document, root };
+}
+
+test('Core PR 4: Revenue Pulse entry points open Native Goals Drawer with exact focus targets and safe Escape unwind', async () => {
+  const toolCalls = [];
+  const baseDash = sampleBaseDashboard();
+  baseDash.goals_entry_points = {
+    period: 'FY27-Q4', pipeline_id: 'default', pipeline_label: 'Sales Pipeline',
+    metric: 'closed_won', goal_basis: 'sample', is_sample: true,
+    team_only_no_rep_quotas: true, missing_q1_goal: true,
+    target_period: 'FY28-Q1', missing_q1_callout: 'No FY28-Q1 goal configured',
+  };
+  baseDash.hero = {
+    eyebrow: 'FY27 Q4 · Bookings',
+    label_role: 'Bookings pace',
+    label_subject: 'Sales Pipeline',
+    sample: { label: 'Placeholder goals', text: 'Sample $5M target in use.' },
+    primary_stat: { value: '$2.10M', label: 'won of $5.00M sample target' },
+    ledger: [{ label: 'Target', value: '$5.00M' }],
+    action: 'goals',
+    note: 'Add goals to track attainment, pace to plan, and coverage.',
+    drill: {
+      reps: [
+        { name: 'Maya Lin', won_disp: '$1.2M', quota_disp: '—', pace_disp: '—', status: 'neutral' },
+        { name: 'Alex Rivera', won_disp: '$900K', quota_disp: '—', pace_disp: '—', status: 'neutral' },
+      ],
+    },
+  };
+  const covCard = {
+    title: 'Pipeline coverage', headline: 'Add goals to unlock coverage.', state: 'no_goals', chart_state: 'ready',
+    empty_heading: 'Add goals to unlock quota coverage', empty: 'Set a team target to compute remaining coverage.',
+    charts: [], stats: [], table: { columns: [], rows: [] },
+  };
+  baseDash.cards.coverage = covCard;
+  baseDash.contract.metrics.coverage = { definition_version: 'revenue_pulse@v1:coverage' };
+  baseDash.template.slots = [...baseDash.template.slots, { metric: 'coverage', display: 'both' }];
+  baseDash.template.html = baseDash.template.html.replace('</main>', '<section data-metric="coverage" data-display="both"></section></main>');
+
+  const p = samplePayload({
+    extends: 'revenue_pulse@v1',
+    base_dashboard: baseDash,
+    views: [],
+  });
+  const { document, root } = mountPr4Shell(p, {
+    callServerTool: async (req) => {
+      toolCalls.push(req);
+      if (req.name === 'get_goals_drawer') {
+        return { isError: false, structuredContent: sampleGoalsDrawerPayload({ hero: { explicit_target: null, effective_target: null, is_sample: true, sample_target: 5000000, actual: { value: 2100000, verb: 'won' } } }) };
+      }
+      return { isError: false, structuredContent: {} };
+    },
+  });
+
+  // Header shows Add goals (not Goals) when sample/missing
+  const hdrGoals = root.querySelector('.goals-toolbar-button');
+  assert.ok(hdrGoals);
+  assert.equal(hdrGoals.textContent.trim(), 'Add goals');
+
+  // 1) Interactive sample badge keeps exact textContent 'placeholder goals' and focuses Team target input
+  const smpBtn = root.querySelector('button.fo-sample-flag');
+  assert.ok(smpBtn, 'Sample badge must be interactive button when openGoals is active');
+  assert.equal(smpBtn.textContent.trim(), 'placeholder goals');
+  let focusedEl = null;
+  const origFocus = document.defaultView.HTMLElement?.prototype?.focus;
+  const trackFocus = (container) => {
+    for (const inp of container.querySelectorAll('input')) {
+      inp.focus = () => { focusedEl = inp; };
+    }
+  };
+  smpBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(toolCalls.at(-1).name, 'get_goals_drawer');
+  assert.equal(toolCalls.at(-1).arguments.period, 'FY27-Q4');
+  assert.equal(toolCalls.at(-1).arguments.pipeline_id, 'default');
+  assert.equal(toolCalls.at(-1).arguments.package_name, 'enterprise_pipeline');
+  assert.equal(root.classList.contains('is-open'), true);
+  assert.equal(hdrGoals.getAttribute('aria-expanded'), 'true');
+  assert.equal(root.querySelector('.fo-gd-side').inert, true);
+
+  // Escape inside History unwinds to Main without closing drawer (regression guard against double-Escape)
+  root.querySelector('.fo-gd .history').click();
+  assert.match(root.querySelector('.fo-gd .title')?.textContent || '', /History/i);
+  document.dispatchEvent(Object.assign(new document.defaultView.Event('keydown', { bubbles: true, cancelable: true }), { key: 'Escape' }));
+  assert.equal(root.classList.contains('is-open'), true, 'Escape from History must return to Main, not close drawer');
+  assert.ok(root.querySelector('.fo-gd .num.big'), 'Back on Main sheet');
+  document.dispatchEvent(Object.assign(new document.defaultView.Event('keydown', { bubbles: true, cancelable: true }), { key: 'Escape' }));
+  assert.equal(root.classList.contains('is-open'), false, 'Escape on clean Main closes drawer');
+  assert.equal(hdrGoals.getAttribute('aria-expanded'), 'false');
+  assert.equal(root.querySelector('.fo-gd-side').inert, false);
+
+  // 2) Hero Add goals CTA & coverage no_goals CTA both exist (no retired .goals-action)
+  assert.ok(root.querySelector('.fo-story .fo-goals-cta'));
+  assert.ok(root.querySelector('.goals-empty-card .fo-goals-cta'));
+  assert.equal(root.querySelector('.goals-empty-card .goals-action'), null);
+
+  // 3) Team-only rep pacing renders + Add rep quotas -> opens drawer with Reps expanded
+  const heroTrigger = root.querySelector('.fo-hero');
+  assert.ok(heroTrigger);
+  heroTrigger.click();
+  const addRepBtn = root.querySelector('.fo-add-rep-quotas');
+  assert.ok(addRepBtn, 'Team-only rep drill must render + Add rep quotas button');
+  addRepBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(root.classList.contains('is-open'), true);
+  const firstRepInp = root.querySelector('.fo-gd .replist input.cell');
+  assert.ok(firstRepInp, 'Reps section must auto-expand on + Add rep quotas');
+  assert.match(firstRepInp.dataset.key || '', /maya@acme\.io/);
+  root.querySelector('.fo-gd [aria-label="Close goals"]').click();
+
+  // 4) Missing Q+1 Forward Coverage callout -> opens drawer targeting Next Quarter input
+  const q1Callout = root.querySelector('.fo-q1-goal-callout');
+  assert.ok(q1Callout);
+  assert.match(q1Callout.textContent, /No FY28-Q1 goal configured/);
+  const q1Btn = root.querySelector('.fo-q1-goal-btn');
+  assert.equal(q1Btn.textContent.trim(), 'Set FY28-Q1 target →');
+  // Patch HTMLElement focus check via createElement hook on next open
+  const origCreate = document.createElement.bind(document);
+  focusedEl = null;
+  document.createElement = (...args) => {
+    const node = origCreate(...args);
+    if (args[0] === 'input') node.focus = () => { focusedEl = node; };
+    return node;
+  };
+  try {
+    q1Btn.click();
+    await new Promise(r => setTimeout(r, 15));
+  } finally {
+    document.createElement = origCreate;
+    if (origFocus) trackFocus(root);
+  }
+  assert.ok(focusedEl, 'Set FY28-Q1 target button must focus Next Quarter input');
+  assert.match(focusedEl.dataset.key || '', /^FY28-Q1\u001f/);
+});
+
+test('Core PR 4: Save & Restore preserve active view/params/selection on refresh and keep draft intact on error', async () => {
+  const calls = [];
+  let failSaveOnce = true;
+  let currentVersions = [{ version: 1, saved_at: '2026-10-01T12:00:00Z', saved_by: 'owner@acme.io', summary: 'Initial targets' }];
+  const p = samplePayload({
+    extends: 'revenue_pulse@v1',
+    base_dashboard: sampleBaseDashboard(),
+    package: { name: 'acme_pulse', title: 'Acme Pulse', version: 'v2', citation: 'acme_pulse@v2', role: 'owner', preview: false, manage_enabled: true, active_view: 'exec_tab' },
+    params: { period: 'FY27-Q4', pipeline_id: 'enterprise' },
+    selection: { compare: 'year' },
+    scenarios: [{ id: 'upside', label: 'Upside' }],
+    active_scenario: 'upside',
+    views: [
+      { id: 'overview', title: 'Overview', mode: 'blocks', blocks: [{ id: 'c1', kind: 'callout', title: 'Overview', body: 'hi', span: 12 }] },
+      { id: 'exec_tab', title: 'Exec Tab', mode: 'blocks', blocks: [{ id: 'c2', kind: 'callout', title: 'Exec', body: 'hi', span: 12 }] },
+    ],
+  });
+  const { document, root } = mountPr4Shell(p, {
+    callServerTool: async (req) => {
+      calls.push(req);
+      if (req.name === 'get_goals_drawer') {
+        return { isError: false, structuredContent: sampleGoalsDrawerPayload({ package_name: 'acme_pulse', package_label: 'Acme Pulse', versions: currentVersions, active: { period: 'FY27-Q4', period_label: 'FY27 Q4', pipeline_id: 'enterprise', pipeline_label: 'Enterprise', metric: 'closed_won', metric_label: 'Closed Won', unit: '$', is_additive: true } }) };
+      }
+      if (req.name === 'save_goals_slice') {
+        if (failSaveOnce) {
+          failSaveOnce = false;
+          return { isError: true, structuredContent: { ok: false, error: 'HubSpotPermissionGateError: reconnect HubSpot' } };
+        }
+        const ver = req.arguments.action === 'restore' ? 3 : 2;
+        currentVersions = [{ version: ver, saved_at: '2026-10-02T00:00:00Z', saved_by: 'owner@acme.io', summary: 'Saved' }, ...currentVersions];
+        return { isError: false, structuredContent: { ok: true, version: ver, drawer: sampleGoalsDrawerPayload({ package_name: 'acme_pulse', versions: currentVersions }) } };
+      }
+      if (req.name === 'run_package') {
+        return { isError: false, _meta: packMeta(p), structuredContent: {} };
+      }
+      return { isError: false, structuredContent: {} };
+    },
+  });
+
+  // Open drawer and edit team target to $6.5M
+  root.querySelector('.goals-toolbar-button').click();
+  await new Promise(r => setTimeout(r, 15));
+  const teamInp = root.querySelector('.fo-gd .num.big');
+  teamInp.value = '6.5M';
+  teamInp.dispatchEvent(new document.defaultView.Event('input', { bubbles: true }));
+  teamInp.dispatchEvent(new document.defaultView.Event('blur', { bubbles: true }));
+
+  // First Save fails -> draft MUST stay intact with clear error banner
+  root.querySelector('.fo-gd .save').click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(root.classList.contains('is-open'), true, 'Drawer must remain open on save failure');
+  assert.match(root.querySelector('.fo-gd .errbar')?.textContent || '', /HubSpotPermissionGateError/);
+  assert.equal(root.querySelector('.fo-gd .num.big').value, '$6,500,000', 'Draft value must be preserved after save error');
+
+  // Retry Save succeeds -> calls run_package preserving active view, params, and scenario selection
+  root.querySelector('.fo-gd .save').click();
+  await new Promise(r => setTimeout(r, 25));
+  const saveCall = calls.filter(c => c.name === 'save_goals_slice').at(-1);
+  assert.equal(saveCall.arguments.action, 'save');
+  assert.equal(saveCall.arguments.changes[0].amount, 6500000);
+  const rerunCall = calls.find(c => c.name === 'run_package');
+  assert.ok(rerunCall, 'Successful save must refresh dashboard via run_package');
+  assert.equal(rerunCall.arguments.view, 'exec_tab');
+  assert.deepEqual(rerunCall.arguments.params, { period: 'FY27-Q4', pipeline_id: 'enterprise' });
+  assert.equal(rerunCall.arguments.scenario, 'upside');
+  assert.equal(rerunCall.arguments.selection?.compare, 'year');
+  assert.equal(root.classList.contains('is-open'), false, 'Drawer closes after save + refresh');
+
+  // Restore from History -> calls save_goals_slice(action='restore') and refreshes preserving context
+  root.querySelector('.goals-toolbar-button').click();
+  await new Promise(r => setTimeout(r, 15));
+  root.querySelector('.fo-gd .history').click();
+  const restoreBtn = [...root.querySelectorAll('.fo-gd button')].find(b => /Restore/i.test(b.textContent));
+  assert.ok(restoreBtn);
+  restoreBtn.click();
+  await new Promise(r => setTimeout(r, 25));
+  const restCall = calls.filter(c => c.name === 'save_goals_slice').at(-1);
+  assert.equal(restCall.arguments.action, 'restore');
+  assert.equal(restCall.arguments.restore_version, 1);
+  assert.equal(calls.filter(c => c.name === 'run_package').length, 2, 'Restore must also refresh dashboard');
+});
+
+test('Core PR 4: ML Forecast, Human Forecast, and Forecast Call wire Goals button + Options menu with hierarchy context & refresh', async () => {
+  const makeFcPayload = (engine, title, viewId) => ({
+    schema_version: 2,
+    package: { name: engine, title, version: 'v1', citation: `${engine}@v1`, role: 'owner', preview: false, manage_enabled: false, active_view: viewId },
+    as_of: '2026-11-18',
+    period: 'FY27-Q4',
+    pipeline_id: 'enterprise',
+    params: { period: 'FY27-Q4', pipeline_id: 'enterprise' },
+    summary: { engine, fiscal_period: 'FY27-Q4', pipeline_id: 'enterprise', cycle_key: '2026-W46', program_slug: 'default', total_quota: 5000000, closed_won: 2100000 },
+    outputs: [
+      { id: 'forecast_summary', rows: [{ fiscal_period: 'FY27-Q4', pipeline_id: 'enterprise', p50: 4600000, p10: 3800000, p90: 5400000, quota: 5000000, closed_won: 2100000, expected_from_open: 2500000 }] },
+      { id: 'rollup_summary', rows: [{ fiscal_period: 'FY27-Q4', pipeline_id: 'enterprise', total_quota: 5000000, closed_won: 2100000, commit: 4400000, most_likely: 4800000, best_case: 5100000 }] },
+      { id: 'call_brief', rows: [{ fiscal_period: 'FY27-Q4', pipeline_id: 'enterprise', total_quota: 5000000, closed_won: 2100000, commit: 4400000, most_likely: 4800000, best_case: 5100000 }] },
+      { id: 'agenda_queue', rows: [] },
+      { id: 'hierarchy_rollup', rows: [{ node_key: 'org_root', display_name: 'CRO Org', role_label: 'CRO', node_type: 'org', level: 0, closed_won: 2100000, commit: 4400000, most_likely: 4800000, best_case: 5100000, quota: 5000000 }] },
+    ],
+    views: [{ id: viewId, title: 'Overview', mode: 'blocks', blocks: [] }],
+  });
+
+  for (const [engine, title, viewId, supportsHier] of [
+    ['ml_forecast', 'ML Forecast', 'forecast_overview', false],
+    ['human_forecast', 'Human Forecast', 'rollup_overview', true],
+    ['forecast_call', 'Weekly Forecast Call', 'call_command_center', true],
+  ]) {
+    const calls = [];
+    const payload = makeFcPayload(engine, title, viewId);
+    const { document, root } = mountPr4Shell(payload, {
+      callServerTool: async (req) => {
+        calls.push(req);
+        if (req.name === 'get_goals_drawer') {
+          return {
+            isError: false,
+            structuredContent: sampleGoalsDrawerPayload({
+              package_name: engine, package_label: title, supports_hierarchy: supportsHier,
+              active: { period: 'FY27-Q4', period_label: 'FY27 Q4', pipeline_id: 'enterprise', pipeline_label: 'Enterprise', metric: 'closed_won', metric_label: 'Closed Won', unit: '$', is_additive: true },
+              hierarchy: supportsHier ? {
+                program_slug: 'default',
+                nodes: [
+                  { node_key: 'east', display_name: 'East VP', role_label: 'VP', node_type: 'manager', explicit_target: 3000000, children: [
+                    { node_key: 'maya', display_name: 'Maya Lin', role_label: 'AE', node_type: 'rep', owner_email: 'maya@acme.io', explicit_target: 1500000 },
+                  ] },
+                ],
+              } : null,
+            }),
+          };
+        }
+        if (req.name === 'save_goals_slice') {
+          return { isError: false, structuredContent: { ok: true, version: 2, drawer: sampleGoalsDrawerPayload({ package_name: engine, package_label: title }) } };
+        }
+        if (req.name === 'run_package') {
+          return { isError: false, _meta: packMeta(payload), structuredContent: {} };
+        }
+        return { isError: false, structuredContent: {} };
+      },
+    });
+
+    // Masthead Goals button opens drawer with active period, pipeline_id, metric, and engine package_name
+    const fcGoalsBtn = root.querySelector('.fo-fc .goals-toolbar-button');
+    assert.ok(fcGoalsBtn, `${engine} must render Goals button in masthead`);
+    fcGoalsBtn.click();
+    await new Promise(r => setTimeout(r, 15));
+    const req = calls.find(c => c.name === 'get_goals_drawer');
+    assert.ok(req);
+    assert.equal(req.arguments.period, 'FY27-Q4');
+    assert.equal(req.arguments.pipeline_id, 'enterprise');
+    assert.equal(req.arguments.metric, 'closed_won');
+    assert.equal(req.arguments.package_name, engine);
+    if (supportsHier) {
+      assert.ok(root.querySelector('.fo-gd .treeline'), `${engine} must render org hierarchy tree when supports_hierarchy is true`);
+    }
+
+    // Escape closes Goals Drawer without disturbing underlying Forecast Surface screen
+    document.dispatchEvent(Object.assign(new document.defaultView.Event('keydown', { bubbles: true, cancelable: true }), { key: 'Escape' }));
+    assert.equal(root.classList.contains('is-open'), false);
+
+    // Options menu also exposes Goals & quotas and Save triggers Forecast Surface refresh
+    root.querySelector('.fo-fc [data-go="options"]').click();
+    const optGoals = root.querySelector('.fo-fc [data-go="goals"]');
+    assert.ok(optGoals, `${engine} Options menu must include Goals & quotas`);
+    optGoals.click();
+    await new Promise(r => setTimeout(r, 15));
+    const inp = root.querySelector('.fo-gd .num.big');
+    inp.value = '5.5M';
+    inp.dispatchEvent(new document.defaultView.Event('input', { bubbles: true }));
+    root.querySelector('.fo-gd .save').click();
+    await new Promise(r => setTimeout(r, 25));
+    assert.ok(calls.some(c => c.name === 'run_package'), `${engine} must refresh forecast payload after saving goals`);
+  }
+});
+
+test('Core PR 4: Standalone Revenue Pulse wires ResizeObserver height sync, MUTATING_TOOLS invalidation, Bulk Edit ui/message, Viewer isolation, /demo guardrails, and bundle security', async () => {
+  // Static security & CSS asset checks
+  const builtCss = readFileSync(new URL('./dist/forkops.css', import.meta.url), 'utf8');
+  assert.match(builtCss, /\.fo-gd-split/, 'goals-drawer.css must be compiled into dist/forkops.css');
+  assert.match(entrySource, /MUTATING_TOOLS[\s\S]*set_goals[\s\S]*save_goals_slice/, 'set_goals and save_goals_slice must be in MUTATING_TOOLS');
+  for (const forbidden of ['forkops:open_goals', 'goals_worksheet_url', 'docs.google.com/spreadsheets']) {
+    assert.equal(builtBundle.includes(forbidden), false, `dist/forkops-app.js must not contain ${forbidden}`);
+  }
+
+  const runStandaloneGoals = async ({ isOwner, demoPublic, drawerPayload }) => {
+    const { document } = parseHTML('<html><body><p id="status"></p><div id="package-root" hidden></div></body></html>');
+    const calls = [], sizes = [], sentMsgs = [];
+    let roCb = null;
+    document.defaultView.ResizeObserver = class {
+      constructor(cb) { roCb = cb; }
+      observe() {}
+      disconnect() {}
+    };
+    const rootNode = document.getElementById('package-root');
+    Object.defineProperty(rootNode, 'scrollHeight', { value: 640, configurable: true });
+    let appInstance;
+    class App {
+      constructor() { appInstance = this; }
+      connect() { return Promise.resolve(); }
+      sendSizeChanged(sz) { sizes.push(sz); }
+      sendMessage(m) { sentMsgs.push(m); return Promise.resolve({ isError: false }); }
+      callServerTool(req) {
+        calls.push(req);
+        if (req.name === 'get_goals_drawer') {
+          return Promise.resolve({ isError: false, structuredContent: drawerPayload });
+        }
+        if (req.name === 'save_goals_slice') {
+          return Promise.resolve({ isError: false, structuredContent: { ok: true, version: 2, drawer: drawerPayload } });
+        }
+        if (req.name === 'run_package') {
+          const bd = sampleBaseDashboard();
+          bd.is_owner = isOwner;
+          bd.demo_public = demoPublic;
+          return Promise.resolve({
+            isError: false,
+            structuredContent: { is_owner: isOwner, demo_public: demoPublic, compare: 'year', saved_package: { name: 'revenue_pulse', display_name: 'Revenue Pulse' } },
+            _meta: { dashboard_payload: { encoding: 'gzip+base64', data: gzipSync(JSON.stringify({ dashboard_data: bd })).toString('base64') } },
+          });
+        }
+        return Promise.resolve({ isError: false, structuredContent: {} });
+      }
+    }
+    vm.runInNewContext(entrySource, {
+      App, document, unpackPackageV2Payload, mountGoalsHost, renderPackageV2, renderDashboard: renderDashboardCore,
+      openCustomizeDrawer, openShareDrawer, extractPackagesFromToolResult, renderPackageLibrary, unpackPayload,
+      createLayoutContextMenu, tweakPrompt, createHostMessenger, extractToolError, extractToolJson, formatRefreshNotice,
+      baseSectionFlips, showPromptCopyBox,
+    });
+    const bd = sampleBaseDashboard();
+    bd.is_owner = isOwner;
+    bd.demo_public = demoPublic;
+    bd.goals_entry_points = { period: 'FY27-Q4', pipeline_id: 'default', metric: 'closed_won', goal_basis: 'explicit_team', is_sample: false };
+    appInstance.ontoolinput?.({ arguments: { package: 'revenue_pulse', params: { period: 'FY27-Q4', pipeline_id: 'default' }, selection: { compare: 'year' } } });
+    await appInstance.ontoolresult({
+      isError: false,
+      structuredContent: { is_owner: isOwner, demo_public: demoPublic, compare: 'year', saved_package: { name: 'revenue_pulse', display_name: 'Revenue Pulse' } },
+      _meta: { dashboard_payload: { encoding: 'gzip+base64', data: gzipSync(JSON.stringify({ dashboard_data: bd })).toString('base64') } },
+    });
+    return { document, root: document.getElementById('package-root'), calls, sizes, sentMsgs, triggerRo: () => roCb?.() };
+  };
+
+  // 1) Owner standalone: ResizeObserver notifies host, Bulk Edit sends scoped ui/message, Save reloads preserving params+compare
+  const owner = await runStandaloneGoals({ isOwner: true, demoPublic: false, drawerPayload: sampleGoalsDrawerPayload() });
+  owner.root.querySelector('.goals-toolbar-button').click();
+  await new Promise(r => setTimeout(r, 15));
+  owner.triggerRo();
+  assert.ok(owner.sizes.length >= 1, 'ResizeObserver height sync must notify app.sendSizeChanged');
+
+  // Bulk Edit in Claude sends scoped ui/message
+  const bulkBtn = [...owner.root.querySelectorAll('.fo-gd button')].find(b => /Bulk edit/i.test(b.textContent));
+  assert.ok(bulkBtn);
+  bulkBtn.click();
+  const sendBtn = [...owner.root.querySelectorAll('.fo-gd button')].find(b => /Send to Claude/i.test(b.textContent));
+  assert.ok(sendBtn);
+  sendBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(owner.sentMsgs.length, 1);
+  assert.match(owner.sentMsgs[0].content[0].text, /FY27 Q4/);
+  owner.root.querySelector('.fo-gd .back').click();
+
+  // Save reloads preserving lastToolInput.params and compare='year'
+  const teamInp = owner.root.querySelector('.fo-gd .num.big');
+  teamInp.value = '5.2M';
+  teamInp.dispatchEvent(new owner.document.defaultView.Event('input', { bubbles: true }));
+  owner.root.querySelector('.fo-gd .save').click();
+  await new Promise(r => setTimeout(r, 25));
+  const rerun = owner.calls.find(c => c.name === 'run_package');
+  assert.ok(rerun, 'Save in standalone Revenue Pulse must reload via run_package');
+  assert.deepEqual(rerun.arguments.params, { period: 'FY27-Q4', pipeline_id: 'default' });
+  assert.equal(rerun.arguments.selection?.compare, 'year');
+
+  // 2) Strict Viewer: compact personal quota sheet, NOT inert on side, zero footer/History/peer data
+  const viewer = await runStandaloneGoals({
+    isOwner: false, demoPublic: false,
+    drawerPayload: {
+      ok: true, package_name: 'revenue_pulse', package_label: 'Revenue Pulse', can_edit: false, demo_public: false,
+      active: { period: 'FY27-Q4', period_label: 'FY27 Q4', pipeline_id: 'default', pipeline_label: 'Sales Pipeline', metric: 'closed_won', metric_label: 'Closed Won', unit: '$' },
+      team_target: { effective: 5000000, formatted: '$5,000,000' },
+      viewer_quota: { amount: 1200000, formatted: '$1,200,000' },
+      viewer_name: 'Maya Lin',
+    },
+  });
+  viewer.root.querySelector('.goals-toolbar-button').click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(viewer.root.classList.contains('is-viewer'), true);
+  assert.equal(viewer.root.querySelector('.fo-gd-side').inert, false);
+  assert.equal(viewer.root.querySelector('.fo-gd .footer'), null);
+  assert.equal(viewer.root.querySelector('.fo-gd .history'), null);
+  assert.match(viewer.root.querySelector('.fo-gd').textContent, /\$1,200,000/);
+  assert.doesNotMatch(viewer.root.querySelector('.fo-gd').textContent, /Alex Rivera/);
+
+  // 3) Public /demo: full read-only showcase with Demo · View only badge and zero writes
+  const demo = await runStandaloneGoals({
+    isOwner: false, demoPublic: true,
+    drawerPayload: sampleGoalsDrawerPayload({ can_edit: false, demo_public: true }),
+  });
+  demo.root.querySelector('.goals-toolbar-button').click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(demo.root.classList.contains('is-viewer'), false);
+  assert.match(demo.root.querySelector('.fo-gd').textContent, /Demo · View only/);
+  const demoBulk = [...demo.root.querySelectorAll('.fo-gd button')].find(b => /Bulk edit/i.test(b.textContent));
+  demoBulk?.click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(demo.calls.filter(c => c.name === 'save_goals_slice').length, 0);
+  assert.equal(demo.sentMsgs.length, 0);
+});
+
 

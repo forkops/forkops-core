@@ -81,6 +81,7 @@ writeFileSync(`${assetsDir}forkops-wordmark.txt`, wordmarkUri, 'utf8');
 const rawTokens = stripFontFaces(readFileSync(`${dsDir}tokens.css`, 'utf8'));
 const rawComponents = readFileSync(`${dsDir}components.css`, 'utf8');
 const rawForecastSurface = readFileSync(`${dsDir}forecast-surface.css`, 'utf8');
+const rawGoalsDrawer = readFileSync(`${dsDir}goals-drawer.css`, 'utf8');
 const rawApp = readFileSync(`${uiDir}forkops-app.css`, 'utf8');
 const rawInnerBase = readFileSync(`${uiDir}package-v2-inner-base.css`, 'utf8');
 
@@ -94,7 +95,7 @@ const dsCss = minifyCss(
   + '\n:root{color-scheme:light;--border:var(--line)}\n'
   + innerComponents,
 );
-const pkgChromeCss = minifyCss(appChrome + '\n' + rawApp + '\n' + rawForecastSurface);
+const pkgChromeCss = minifyCss(appChrome + '\n' + rawApp + '\n' + rawForecastSurface + '\n' + rawGoalsDrawer);
 const pkgVizCss = minifyCss(cleanVizCss);
 const innerBaseCss = minifyCss(rawInnerBase);
 

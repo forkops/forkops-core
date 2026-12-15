@@ -483,7 +483,7 @@ export function createGoalsDrawer(doc, mountEl, o = {}) {
     async open(p = {}) {
       open = 1; view = p.view || TM; exp = p.focus === RPS ? RPS : p.expanded || ''; lErr = q = ''; clr(); seeded = 0; branches.clear();
       if (p.period != Z) req.period = p.period;
-      if ('pipelineId' in p) req.pipeline_id = p.pipelineId;
+      if (p.pipelineId !== undefined) req.pipeline_id = p.pipelineId;
       if (p.metric) req.metric = p.metric;
       if (p.packageName) req.package_name = p.packageName;
       req.include_all_owners = showAll = !!(p.includeAllOwners ?? showAll);

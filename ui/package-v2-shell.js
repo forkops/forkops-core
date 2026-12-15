@@ -42,6 +42,7 @@ import { inferTweakControls, renderRelevantTweaks } from './editor/edit-tweaks.j
 import { createEditButton, createFeedbackItem, createFullscreenButton, createMoreMenu, createRefreshButton, normalizeDisplayModeControl, readWordmarkUri, renderCustomOrForkOpsBrand } from './shared/header.js';
 import { createSyncPoller, renderRefreshNotice } from './shared/sync-poller.js';
 import { renderForecastSurface, shouldUseForecastSurface } from './shared/forecast-surface.js';
+import { createGoalsDrawer } from './shared/goals-drawer.js';
 import { setDefaultCurrency } from './viz/format.js';
 import { applyCrossFilter, applyLocalControls, ensureVizStyles, initControlState, renderBlocksGrid, renderCrossFilterPill, renderLocalControls } from './viz/index.js';
 
@@ -50,8 +51,45 @@ const MIN_INLINE_IFRAME_HEIGHT = 50;
 const MAX_IFRAME_HEIGHT = 12000;
 const VERSION_RE = /^v[1-9]\d*$/;
 const cleanups = new WeakMap();
+const [AL, AH, AE, CLK] = 'aria-label|aria-hidden|aria-expanded|click'.split('|');
 
 export { THEME_PRESETS, safeHubSpotUrl, safeInviteUrl, safeLogoDataUri };
+
+export function mountGoalsHost(document, root, sideNodes, cfg) {
+  const side = makeEl(document, 'div', '', 'fo-gd-side'), mount = makeEl(document, 'div', '', 'fo-gd');
+  mount.hidden = true;
+  if (sideNodes?.length) side.append(...sideNodes);
+  root.classList.add('fo-gd-split');
+  root.append(side, mount);
+  let rf = null, ro = null;
+  const setExp = (v) => { for (const b of root.querySelectorAll('.goals-toolbar-button')) b.setAttribute(AE, String(v)); };
+  const call = async (name, args) => {
+    const d = extractToolJson(await cfg.callServerTool({ name, arguments: args }));
+    if (d?.ok === false) throw new Error(d.error || d.message);
+    return d;
+  };
+  const drawer = createGoalsDrawer(document, mount, {
+    ...cfg, splitContainer: root, sideEl: side, returnFocusEl: () => rf,
+    onClose: () => setExp(false),
+    fetchDrawer: (r) => call('get_goals_drawer', r),
+    saveSlice: (b) => call('save_goals_slice', b),
+  });
+  const win = document.defaultView;
+  if (typeof win?.ResizeObserver === 'function' && cfg.onHeightChange) {
+    ro = new win.ResizeObserver(() => drawer.isOpen() && cfg.onHeightChange());
+    ro.observe(mount);
+  }
+  return {
+    side, isOpen: drawer.isOpen, close: drawer.close,
+    open(opts = {}) {
+      const m = { ...(cfg.getDefaults?.() || {}), ...opts };
+      rf = m.returnFocusEl || document.activeElement || null;
+      setExp(true);
+      return drawer.open(m);
+    },
+    destroy() { ro?.disconnect?.(); drawer.destroy(); root.classList.remove('fo-gd-split', 'is-open', 'is-viewer'); },
+  };
+}
 
 export function innerCsp(bootstrapHash = INNER_BOOTSTRAP_HASH, vizHash = VIZ_BUNDLE_HASH) {
   const hashes = vizHash ? `'sha256-${vizHash}' 'sha256-${bootstrapHash}'` : `'sha256-${bootstrapHash}'`;
@@ -283,32 +321,48 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
   const editTopbarHost = div('edit-topbar');
   editTopbarHost.hidden = true;
   const draftBanner = mkSec('draft-banner', { role: 'status' });
-  const workflowsBar = mkSec('workflows-bar', { 'aria-label': 'Package workflows' });
-  const scenariosBar = mkSec('scenarios-bar', { 'aria-label': 'What-if scenarios' });
+  const workflowsBar = mkSec('workflows-bar', { [AL]: 'Package workflows' });
+  const scenariosBar = mkSec('scenarios-bar', { [AL]: 'What-if scenarios' });
   const refreshErrorEl = pEl('', 'refresh-error', { role: 'alert' });
   refreshErrorEl.hidden = true;
   const refreshNoticeEl = pEl('', 'refresh-notice', { role: 'status' });
   refreshNoticeEl.hidden = true;
-  const tabsHost = el('nav', '', 'pkg-tabs', { role: 'tablist', 'aria-label': 'Package views' });
+  const tabsHost = el('nav', '', 'pkg-tabs', { role: 'tablist', [AL]: 'Package views' });
   const filterHost = el('section', '', 'pkg-filters');
   const driftBanner = mkSec('drift-banner', { role: 'status' });
   const errorBanner = mkSec('runtime-error-banner', { role: 'alert' });
   const rawDataHost = mkSec('governed-raw-data');
   const promptCopyHost = div('prompt-copy-host');
-  const recentEditBar = mkSec('recent-edit-bar', { role: 'region', 'aria-label': 'Recent edit tweaks' });
+  const recentEditBar = mkSec('recent-edit-bar', { role: 'region', [AL]: 'Recent edit tweaks' });
   const stageHost = div('sandbox-stage');
   const dealsDrawer = mkSec('evidence');
   const editWorkspaceHost = div('edit-workspace');
   const editCanvasCol = div('edit-canvas-col');
-  const editInspectorHost = el('aside', '', 'edit-inspector', { role: 'complementary', 'aria-label': 'Package editor' });
+  const editInspectorHost = el('aside', '', 'edit-inspector', { role: 'complementary', [AL]: 'Package editor' });
   editInspectorHost.hidden = true;
   editCanvasCol.append(tabsHost, filterHost, driftBanner, errorBanner, rawDataHost, promptCopyHost, recentEditBar, stageHost, dealsDrawer);
   editWorkspaceHost.append(editCanvasCol, editInspectorHost);
-  const shellTip = pEl('', 'tooltip ui-tooltip', { role: 'tooltip', 'aria-hidden': 'true' });
+  const shellTip = pEl('', 'tooltip ui-tooltip', { role: 'tooltip', [AH]: 'true' });
+  const shellNodes = [headerHost, editTopbarHost, draftBanner, workflowsBar, scenariosBar, refreshErrorEl, refreshNoticeEl, editWorkspaceHost];
+  const goalsHost = hasTool() && payload.package.preview !== true ? mountGoalsHost(document, root, shellNodes, {
+    callServerTool: actions.callServerTool, sendMessage: hasMsg() ? actions.sendMessage : undefined,
+    onHeightChange: actions.onHeightChange, currencyCode: payload.semantic_profile?.currency_code,
+    packageName: payload.package?.name || 'revenue_pulse', packageLabel: payload.package?.title,
+    getDefaults: () => {
+      const ep = payload.base_dashboard?.goals_entry_points || {}, pm = payload.params || {};
+      return { period: ep.period ?? pm.period ?? payload.period, pipelineId: ep.pipeline_id ?? pm.pipeline_id ?? payload.pipeline_id, metric: ep.metric || 'closed_won', packageName: payload.package?.name || 'revenue_pulse' };
+    },
+    onAfterSave: async () => {
+      if (isForecastSurfaceActive(payload)) {
+        try { const np = await refreshForecastPayload({ force: false }); if (np) activeForecastCtrl?.updatePayload(np); } catch {}
+      } else await runHeaderRefresh(false, { silentAutoReload: true });
+    },
+  }) : null;
+  if (!goalsHost) root.append(...shellNodes);
+  root.append(shellTip, announce);
+  const openGoals = goalsHost ? (o) => goalsHost.open(o) : undefined;
 
-  root.append(headerHost, editTopbarHost, draftBanner, workflowsBar, scenariosBar, refreshErrorEl, refreshNoticeEl, editWorkspaceHost, shellTip, announce);
-
-  const hideShellTip = () => { shellTip.classList.remove('is-visible'); shellTip.setAttribute('aria-hidden', 'true'); };
+  const hideShellTip = () => { shellTip.classList.remove('is-visible'); shellTip.setAttribute(AH, 'true'); };
   const showShellTip = (anchor, text) => {
     if (!anchor?.isConnected || !text) return;
     shellTip.textContent = text;
@@ -326,7 +380,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       shellTip.style.maxHeight = pos.height + 'px';
     }
     shellTip.classList.add('is-visible');
-    shellTip.setAttribute('aria-hidden', 'false');
+    shellTip.setAttribute(AH, 'false');
   };
   const cleanupOverflowTips = bindOverflowTooltips(root, {
     skipSelector: '.native-dashboard-host',
@@ -355,7 +409,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     const head = div('recent-edit-head');
     const info = div('recent-edit-info');
     info.append(
-      sp('', 'recent-edit-dot', { 'aria-hidden': 'true' }),
+      sp('', 'recent-edit-dot', { [AH]: 'true' }),
       el('strong', rec.summary || 'Updated view', 'recent-edit-summary'),
       sp(rec.source === 'claude' ? 'Updated by Claude' : 'Just updated', 'recent-edit-meta'),
     );
@@ -363,14 +417,14 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     if (edSt?.undoStack?.length) {
       const ub = button('Undo', 'recent-edit-link', { 'data-recent-action': 'undo' });
       ub.disabled = busy;
-      on(ub, 'click', () => { void editCtrl.undo(); });
+      on(ub, CLK, () => { void editCtrl.undo(); });
       headActs.append(ub);
     }
     const allB = button('All controls', 'recent-edit-link', { 'data-recent-action': 'all-controls' });
     allB.disabled = busy;
-    on(allB, 'click', () => { void editCtrl.enter({ uiMode: 'all', blockId: rec.block_id || '' }); });
-    const disB = button('×', 'recent-edit-dismiss', { 'data-recent-action': 'dismiss', 'aria-label': 'Dismiss edit tweaks' });
-    on(disB, 'click', () => { dismissedRecentEditId = rec.id; renderRecentEditBar(); });
+    on(allB, CLK, () => { void editCtrl.enter({ uiMode: 'all', blockId: rec.block_id || '' }); });
+    const disB = button('×', 'recent-edit-dismiss', { 'data-recent-action': 'dismiss', [AL]: 'Dismiss edit tweaks' });
+    on(disB, CLK, () => { dismissedRecentEditId = rec.id; renderRecentEditBar(); });
     headActs.append(allB, disB);
     head.append(info, headActs);
     recentEditBar.append(head);
@@ -386,7 +440,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       type: 'text',
       disabled: busy,
       placeholder: 'Refine this… e.g. switch to table, half width, 25/30/45 pacing',
-    }, { 'data-recent-refine-input': 'true', 'aria-label': 'Refine this change with AI', maxlength: '1000' });
+    }, { 'data-recent-refine-input': 'true', [AL]: 'Refine this change with AI', maxlength: '1000' });
     const rSub = button(edSt?.prompting ? 'Updating…' : 'Apply ↵', 'recent-edit-submit', { type: 'submit', 'data-recent-refine-submit': 'true' });
     rSub.disabled = busy;
     const submitRefine = (e) => {
@@ -400,7 +454,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
         triggerBtn: rSub,
       });
     };
-    on(rSub, 'click', submitRefine);
+    on(rSub, CLK, submitRefine);
     on(rForm, 'submit', submitRefine);
     rForm.append(rInp, rSub);
     recentEditBar.append(rForm);
@@ -683,16 +737,16 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       el('span', d.diff?.summary || d.note || 'Unpublished owner edits (Viewers still see active version).', 'draft-banner-summary'),
     );
     const acts = el('div', '', 'draft-banner-actions');
-    const mk = (lbl, cls, fn, attrs) => { const b = button(lbl, cls, attrs); b.disabled = draftBusy; on(b, 'click', fn); acts.append(b); };
+    const mk = (lbl, cls, fn, attrs) => { const b = button(lbl, cls, attrs); b.disabled = draftBusy; on(b, CLK, fn); acts.append(b); };
     if (typeof actions.callServerTool === 'function') {
       mk(draftBusy ? 'Publishing…' : 'Publish', 'draft-publish-btn', () => { void runDraftAction('publish_package'); });
-      mk('Diff', 'draft-diff-btn', () => { diffOpen = !diffOpen; renderDraftBanner(); }, { 'aria-expanded': String(diffOpen) });
+      mk('Diff', 'draft-diff-btn', () => { diffOpen = !diffOpen; renderDraftBanner(); }, { [AE]: String(diffOpen) });
       mk('Discard', 'draft-discard-btn', () => { void runDraftAction('discard_draft'); });
     }
     if (typeof actions.sendMessage === 'function') {
       const refineBtn = button('Refine with Claude', 'draft-refine-btn');
       refineBtn.disabled = draftBusy;
-      on(refineBtn, 'click', () => {
+      on(refineBtn, CLK, () => {
         void sendChatPrompt(
           `Using ForkOps package '${payload.package.name}' (currently viewing draft tab '${activeViewId || 'overview'}'), help me refine this draft before publishing.`,
           refineBtn,
@@ -722,7 +776,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     const list = el('div', '', 'workflows-list');
     for (const wf of wfs) {
       const b = button(wf.title, 'workflow-btn', { title: wf.description || `Run workflow ${wf.title}`, 'data-workflow-id': wf.id });
-      on(b, 'click', () => {
+      on(b, CLK, () => {
         const pNote = payload.params && Object.keys(payload.params).length ? ` with params ${JSON.stringify(payload.params)}` : '';
         void sendChatPrompt(`Run the ForkOps workflow '${wf.id}' on package '${payload.package.name}'${pNote} using run_workflow and deliver the governed result.`, b);
       });
@@ -757,7 +811,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       const isCur = sc.id === activeId;
       const b = button(sc.title, 'scenario-pill', { 'aria-pressed': String(isCur), 'data-scenario-id': sc.id, title: sc.description || sc.title });
       b.disabled = scenarioBusy || !canSwitch;
-      on(b, 'click', () => { if (!isCur && !scenarioBusy) void runScenarioSwitch(sc.id); });
+      on(b, CLK, () => { if (!isCur && !scenarioBusy) void runScenarioSwitch(sc.id); });
       list.append(b);
     }
     scenariosBar.append(list);
@@ -839,7 +893,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       viewsMenuEl.hidden = true;
       viewsMenuEl.style.left = viewsMenuEl.style.right = viewsMenuEl.style.maxWidth = '';
     }
-    viewsMenuBtnEl?.setAttribute('aria-expanded', 'false');
+    viewsMenuBtnEl?.setAttribute(AE, 'false');
     if (restoreFocus) safeFocus(viewsMenuBtnEl);
   }
 
@@ -877,7 +931,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     refreshBtnEl.disabled = headerRefreshing;
     if (busy) refreshBtnEl.setAttribute('aria-busy', 'true');
     else refreshBtnEl.removeAttribute('aria-busy');
-    refreshBtnEl.setAttribute('aria-label', headerRefreshing ? 'Refreshing…' : bgSyncing ? 'Syncing in background…' : 'Refresh');
+    refreshBtnEl.setAttribute(AL, headerRefreshing ? 'Refreshing…' : bgSyncing ? 'Syncing in background…' : 'Refresh');
   }
 
   const syncPoller = createSyncPoller({
@@ -941,7 +995,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     const brandRow = div('fo-masthead'), brandLeft = div('fo-masthead__left brand-row');
     if (!isDemoPublic || logoUri || brandName) {
       renderCustomOrForkOpsBrand(document, brandLeft, { logoUri, brandName, wordmarkUri: readWordmarkUri(document), logoAlt: brandName || pkg.title });
-      brandLeft.append(sp('/', 'fo-masthead__sep', { 'aria-hidden': 'true' }));
+      brandLeft.append(sp('/', 'fo-masthead__sep', { [AH]: 'true' }));
     }
     if (!pkg.preview && typeof actions.listPackages === 'function' && typeof actions.selectPackage === 'function') {
       brandLeft.append(mountPackageSwitcher(document, {
@@ -967,10 +1021,17 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       headerActions.append(editBtnCtrl.button);
     }
 
+    if (openGoals) {
+      const bd = payload.base_dashboard, ep = bd?.goals_entry_points || {}, gb = ep.goal_basis || payload.goal_basis;
+      const gBtn = button(ep.is_sample || gb === 'sample' || gb === 'missing' || bd?.header?.sample_goals || bd?.hero?.sample || bd?.hero?.action === 'goals' ? 'Add goals' : 'Goals', 'ghost-action goals-toolbar-button', { 'aria-haspopup': 'dialog', [AE]: String(goalsHost.isOpen()) });
+      on(gBtn, CLK, () => { void openGoals({ focus: 'team', returnFocusEl: gBtn }); });
+      headerActions.append(gBtn);
+    }
+
     manageBtnEl = null;
     if (canManagePackage(pkg)) {
-      manageBtnEl = button('Manage', 'ghost-action manage-button', { 'aria-haspopup': 'dialog', 'aria-expanded': String(manageOpen) });
-      on(manageBtnEl, 'click', () => { openManageDrawer(); actions.onManage?.(payload); });
+      manageBtnEl = button('Manage', 'ghost-action manage-button', { 'aria-haspopup': 'dialog', [AE]: String(manageOpen) });
+      on(manageBtnEl, CLK, () => { openManageDrawer(); actions.onManage?.(payload); });
       headerActions.append(manageBtnEl);
     }
 
@@ -1030,7 +1091,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
   const makeFixBtn = (prompt, cls = 'fix-with-claude-btn') => {
     if (!hasMsg() || !isOwnerLive()) return null;
     const b = button('Fix with Claude', cls);
-    on(b, 'click', () => { void sendChatPrompt(prompt, b); });
+    on(b, CLK, () => { void sendChatPrompt(prompt, b); });
     return b;
   };
   const buildAlertBox = ({ cls = 'runtime-error-banner', msg, msgCls, actsCls = 'runtime-error-actions', btns = [], detailsMsg = '' }) => {
@@ -1070,7 +1131,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       if (tok !== viewLoadToken || activeViewId !== tabId) return;
       const msg = errDetail(err, `Could not load view ${title}.`);
       const retryBtn = button('Retry', 'show-governed-toggle');
-      on(retryBtn, 'click', () => { void loadActiveLazyView(tabId, title); });
+      on(retryBtn, CLK, () => { void loadActiveLazyView(tabId, title); });
       stageHost.replaceChildren(buildAlertBox({
         msg: `Could not load view '${title}': ${msg}`, msgCls: 'runtime-error-message',
         btns: [retryBtn, makeFixBtn(`Fix the view '${tabId}' in ForkOps package '${payload.package.name}' using patch_package. Error: ${msg}`)],
@@ -1123,14 +1184,14 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
         tab.title = badge.title;
         tab.append(badge);
       }
-      on(tab, 'click', () => { void selectTab(t); });
+      on(tab, CLK, () => { void selectTab(t); });
       rail.append(tab);
     }
     tabsHost.append(rail);
 
     if (tabs.length > 6) {
-      const wrap = div('views-menu-wrap'), menuBtn = button('Views ▾', 'views-menu-btn', { 'aria-haspopup': 'menu', 'aria-expanded': 'false' });
-      const menu = div('views-menu', { role: 'menu', 'aria-label': 'All views' });
+      const wrap = div('views-menu-wrap'), menuBtn = button('Views ▾', 'views-menu-btn', { 'aria-haspopup': 'menu', [AE]: 'false' });
+      const menu = div('views-menu', { role: 'menu', [AL]: 'All views' });
       menu.hidden = true;
       for (const t of tabs) {
         const isCur = t.id === activeViewId;
@@ -1141,13 +1202,13 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
         const mBadge = makeDriftBadge(viewHealth(t.id));
         if (mBadge) item.append(mBadge);
         if (isCur) item.append(sp('✓', 'sr-only'));
-        on(item, 'click', () => { closeViewsMenu(); void selectTab(t); });
+        on(item, CLK, () => { closeViewsMenu(); void selectTab(t); });
         menu.append(item);
       }
-      on(menuBtn, 'click', e => {
+      on(menuBtn, CLK, e => {
         e.stopPropagation();
         menu.hidden = !(viewsMenuOpen = !viewsMenuOpen);
-        menuBtn.setAttribute('aria-expanded', String(viewsMenuOpen));
+        menuBtn.setAttribute(AE, String(viewsMenuOpen));
         if (viewsMenuOpen) positionPopover(menuBtn, menu, { preferAlign: 'right' });
         else menu.style.left = menu.style.right = menu.style.maxWidth = '';
       });
@@ -1156,7 +1217,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
         e.preventDefault();
         if (!viewsMenuOpen) {
           viewsMenuOpen = true; menu.hidden = false;
-          menuBtn.setAttribute('aria-expanded', 'true');
+          menuBtn.setAttribute(AE, 'true');
           positionPopover(menuBtn, menu, { preferAlign: 'right' });
         }
         const items = [...menu.querySelectorAll('.views-menu-item')];
@@ -1178,7 +1239,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     const activeCustom = !isNativeActive() ? currentView() : null;
     if (activeCustom && (activeCustom.mode === 'blocks' || activeCustom.mode === 'editorial') && payload.package.role === 'owner' && !payload.package.preview && hasMsg()) {
       const editBtn = button('Edit with Claude', 'edit-with-claude-btn');
-      on(editBtn, 'click', () => { void sendChatPrompt(`Edit view '${activeCustom.id}' in ForkOps package '${payload.package.name}' using patch_package.`, editBtn); });
+      on(editBtn, CLK, () => { void sendChatPrompt(`Edit view '${activeCustom.id}' in ForkOps package '${payload.package.name}' using patch_package.`, editBtn); });
       tabsHost.append(editBtn);
     }
   }
@@ -1228,7 +1289,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
         for (const opt of param.options) addOpt(opt.label, opt.value, cur != null && String(cur) === opt.value);
       } else if (param.type === 'boolean') input = mkInp('filter-checkbox', { type: 'checkbox', checked: Boolean(cur) });
       else input = mkInp('filter-input', { type: param.type === 'date' ? 'date' : param.type === 'number' ? 'number' : 'text', value: cur == null ? '' : String(cur), ...(param.type === 'number' ? { step: 'any' } : {}) });
-      input.name = param.name; input.setAttribute('aria-label', param.label);
+      input.name = param.name; input.setAttribute(AL, param.label);
       if (isPreview) { input.disabled = true; input.title = previewNote; } else if (filterLoading) input.disabled = true;
       field.append(input); (param.scope === 'view' ? viewGroup : fields).append(field); controls.push({ param, input });
     }
@@ -1267,9 +1328,9 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       if (param.options?.length || param.type === 'boolean') on(input, 'change', submitFilters);
       else on(input, 'keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submitFilters(); } });
     }
-    on(applyBtn, 'click', submitFilters);
+    on(applyBtn, CLK, submitFilters);
     on(form, 'submit', e => { e.preventDefault(); submitFilters(); });
-    on(resetBtn, 'click', () => { if (!isPreview && !filterLoading) { const d = {}; for (const p of payload.params_schema) d[p.name] = p.default; void runFilterRefresh(d); } });
+    on(resetBtn, CLK, () => { if (!isPreview && !filterLoading) { const d = {}; for (const p of payload.params_schema) d[p.name] = p.default; void runFilterRefresh(d); } });
     form.append(fields, actionsWrap); filterHost.append(form);
     if (filterError) filterHost.append(pEl(filterError, 'filter-error', { role: 'alert' }));
   }
@@ -1316,11 +1377,11 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     lastRuntimeError = typeof message === 'string' ? message : '';
     syncModelContext(lastRuntimeError);
     errorBanner.hidden = false;
-    const toggle = button(rawDataVisible ? 'Hide governed data' : 'Show governed data', 'show-governed-toggle', { 'aria-expanded': String(rawDataVisible) });
-    on(toggle, 'click', () => {
+    const toggle = button(rawDataVisible ? 'Hide governed data' : 'Show governed data', 'show-governed-toggle', { [AE]: String(rawDataVisible) });
+    on(toggle, CLK, () => {
       rawDataVisible = !rawDataVisible;
       toggle.textContent = rawDataVisible ? 'Hide governed data' : 'Show governed data';
-      toggle.setAttribute('aria-expanded', String(rawDataVisible));
+      toggle.setAttribute(AE, String(rawDataVisible));
       rawDataHost.hidden = !rawDataVisible;
       if (rawDataVisible) renderRawGovernedData();
     });
@@ -1450,7 +1511,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     manageBackdrop?.remove();
     manageBackdrop = manageTitleEl = manageSubEl = manageRenameInEl = manageTabBtns = manageBodyEl = null;
     applyThemeVars(root, payload.theme);
-    manageBtnEl?.setAttribute('aria-expanded', 'false');
+    manageBtnEl?.setAttribute(AE, 'false');
     const target = manageReturnFocus?.isConnected ? manageReturnFocus : manageBtnEl;
     manageReturnFocus = null;
     safeFocus(target, { preventScroll: true });
@@ -1566,7 +1627,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     });
     if (appearLogo) logoCtrl.row.prepend(el('img', '', 'appear-logo-preview', { src: appearLogo, alt: 'Current logo' }));
     const mkTextField = (lbl, name, maxLength, placeholder, value, onCh) => {
-      const f = el('label', '', 'appear-text-field'), i = mkInp('filter-input', { type: 'text', name, maxLength, placeholder, value, disabled: manageBusy }, { 'aria-label': lbl });
+      const f = el('label', '', 'appear-text-field'), i = mkInp('filter-input', { type: 'text', name, maxLength, placeholder, value, disabled: manageBusy }, { [AL]: lbl });
       on(i, 'input', () => onCh(i.value));
       on(i, 'keydown', e => { if (e.key === 'Enter') { e.preventDefault(); void runSaveAppearance(); } });
       f.append(sp(lbl + ' (optional)', 'filter-label'), i);
@@ -1574,7 +1635,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     };
     const saveBtn = button(manageBusy ? 'Saving…' : 'Save appearance', 'filter-apply manage-save-appearance');
     saveBtn.disabled = manageBusy;
-    on(saveBtn, 'click', () => { void runSaveAppearance(); });
+    on(saveBtn, CLK, () => { void runSaveAppearance(); });
     on(form, 'submit', e => { e.preventDefault(); void runSaveAppearance(); });
     form.append(
       paletteWrap, colorWrap, pEl('Logo (PNG, JPEG, or WebP, max 48 KB)', 'appear-label'), logoCtrl.row,
@@ -1715,12 +1776,12 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     const saveBtn = button(manageBusy ? 'Saving…' : 'Save layout', 'filter-apply manage-save-layout');
     saveBtn.disabled = manageBusy || layoutBusy || !pending.length || !validVis;
     const submitSave = () => { if (!saveBtn.disabled) void runLayoutUpdate({ changes: pending, fromManage: true }); };
-    on(saveBtn, 'click', submitSave); on(form, 'submit', e => { e.preventDefault(); submitSave(); });
+    on(saveBtn, CLK, submitSave); on(form, 'submit', e => { e.preventDefault(); submitSave(); });
     acts.append(saveBtn);
     if (hiddenLayoutSummary().hasCustomLayout) {
       const resetBtn = button('Restore defaults', 'filter-reset manage-reset-layout');
       resetBtn.disabled = manageBusy || layoutBusy;
-      on(resetBtn, 'click', () => { if (!resetBtn.disabled) void runLayoutUpdate({ reset: true, fromManage: true }); });
+      on(resetBtn, CLK, () => { if (!resetBtn.disabled) void runLayoutUpdate({ reset: true, fromManage: true }); });
       acts.append(resetBtn);
     }
     form.append(acts, pEl('Tip: Right-click any metric, section, block, or tab to hide or tweak it directly.', 'muted layout-tip'));
@@ -1741,15 +1802,15 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     const mBtn = (label, cls, attrs, locked, tip, fn) => {
       const b = button(label, cls, attrs); b.disabled = manageBusy || locked;
       if (locked && tip) b.title = tip;
-      on(b, 'click', fn);
+      on(b, CLK, fn);
       return b;
     };
 
     if (manageTab === 'people') {
       const form = el('form', '', 'manage-add-form'); form.noValidate = true;
-      const emailIn = mkInp('filter-input', { type: 'email', name: 'email', placeholder: 'name@company.com', autocomplete: 'off', value: manageDraftEmail, disabled: manageBusy }, { 'aria-label': 'Email address' });
+      const emailIn = mkInp('filter-input', { type: 'email', name: 'email', placeholder: 'name@company.com', autocomplete: 'off', value: manageDraftEmail, disabled: manageBusy }, { [AL]: 'Email address' });
       on(emailIn, 'input', () => { manageDraftEmail = emailIn.value; });
-      const roleSel = el('select', '', 'filter-input', { 'aria-label': 'Role' });
+      const roleSel = el('select', '', 'filter-input', { [AL]: 'Role' });
       roleSel.name = 'role'; roleSel.disabled = manageBusy;
       for (const [val, label] of [['viewer', 'Viewer'], ['owner', 'Owner']]) {
         const opt = el('option', label); opt.value = val; opt.selected = manageDraftRole === val; roleSel.append(opt);
@@ -1774,13 +1835,13 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
         head.append(el('strong', inv.emailSent ? 'Invite sent' : 'Invite link ready'));
         if (inv.email) head.append(sp(inv.email, 'muted'));
         const copyBtn = button(inv.copied ? 'Copied' : 'Copy invite link', 'manage-copy-btn');
-        on(copyBtn, 'click', () => copyToClipboardOrFallback(
+        on(copyBtn, CLK, () => copyToClipboardOrFallback(
           view, inv.url,
           () => { if (manageOpen && manageInvite === inv) { inv.copied = true; inv.fallback = false; announce.textContent = 'Invite link copied.'; renderManageBody(); } },
           () => { if (manageOpen && manageInvite === inv) { inv.copied = false; inv.fallback = true; renderManageBody(); const box = manageBodyEl?.querySelector('.manage-copy-input'); safeFocus(box, { preventScroll: true }); box?.select?.(); } },
         ));
         strip.append(head, copyBtn);
-        if (inv.fallback) strip.append(pEl('Copy link below:', 'muted'), mkInp('manage-copy-input', { type: 'text', readOnly: true, value: inv.url }, { 'aria-label': 'Invite link' }));
+        if (inv.fallback) strip.append(pEl('Copy link below:', 'muted'), mkInp('manage-copy-input', { type: 'text', readOnly: true, value: inv.url }, { [AL]: 'Invite link' }));
         manageBodyEl.append(strip);
       }
 
@@ -1797,8 +1858,8 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
         if (isCreator) badges.append(sp('Creator', 'badge'));
         meta.append(sp(email, 'manage-email'), badges);
         acts.append(
-          mBtn(isOwner ? 'Make viewer' : 'Make owner', 'manage-role-toggle', { 'data-email': email, 'data-next-role': nextRole, 'aria-label': 'Change ' + email + ' to ' + nextRole }, locked, tip, () => { if (!manageBusy && !locked && email) void runManageAccess('update_role', { email, role: nextRole }); }),
-          mBtn('Remove', 'is-danger manage-remove-btn', { 'data-email': email, 'aria-label': 'Remove ' + email }, locked, tip, () => { if (!manageBusy && !locked && email) void runManageAccess('remove', { email }); }),
+          mBtn(isOwner ? 'Make viewer' : 'Make owner', 'manage-role-toggle', { 'data-email': email, 'data-next-role': nextRole, [AL]: 'Change ' + email + ' to ' + nextRole }, locked, tip, () => { if (!manageBusy && !locked && email) void runManageAccess('update_role', { email, role: nextRole }); }),
+          mBtn('Remove', 'is-danger manage-remove-btn', { 'data-email': email, [AL]: 'Remove ' + email }, locked, tip, () => { if (!manageBusy && !locked && email) void runManageAccess('remove', { email }); }),
         );
         row.append(meta, acts); list.append(row);
       }
@@ -1844,16 +1905,16 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     });
 
     const renameForm = el('form', '', 'manage-rename-form'); renameForm.noValidate = true;
-    const renameIn = mkInp('filter-input manage-rename-input', { type: 'text', name: 'title', maxLength: 128, value: manageDraftTitle }, { 'aria-label': 'Package title' });
+    const renameIn = mkInp('filter-input manage-rename-input', { type: 'text', name: 'title', maxLength: 128, value: manageDraftTitle }, { [AL]: 'Package title' });
     on(renameIn, 'input', () => { manageDraftTitle = renameIn.value; });
     const renameBtn = button('Rename', 'manage-rename-btn');
     const submitRename = () => { void runRename(renameIn.value); };
     on(renameIn, 'keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submitRename(); } });
-    on(renameBtn, 'click', submitRename);
+    on(renameBtn, CLK, submitRename);
     on(renameForm, 'submit', e => { e.preventDefault(); submitRename(); });
     renameForm.append(renameIn, renameBtn);
 
-    const tabs = el('nav', '', '', { role: 'tablist', 'aria-label': 'Manage sections' });
+    const tabs = el('nav', '', '', { role: 'tablist', [AL]: 'Manage sections' });
     const hidCount = hiddenLayoutSummary().count;
     const tabBtns = [
       ['people', 'People'],
@@ -1862,7 +1923,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       ['versions', 'Versions'],
     ].map(([id, label]) => {
       const tb = button(label, 'view-tab manage-tab', { role: 'tab', 'data-manage-tab': id, 'aria-selected': String(id === manageTab) });
-      on(tb, 'click', () => {
+      on(tb, CLK, () => {
         if (manageTab !== id) {
           manageTab = id; manageError = manageNotice = '';
           if (id === 'layout') syncLayoutDraftFromPayload();
@@ -1878,7 +1939,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     manageBackdrop = backdrop; manageTitleEl = heading; manageSubEl = sub;
     manageRenameInEl = renameIn; manageTabBtns = tabBtns; manageBodyEl = body;
     manageOpen = true; root.append(backdrop);
-    manageBtnEl?.setAttribute('aria-expanded', 'true');
+    manageBtnEl?.setAttribute(AE, 'true');
     renderManageBody();
     safeFocus(heading, { preventScroll: true });
     void runManageAccess('list');
@@ -1909,8 +1970,8 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     renderDashboardCore(document, h, {
       schema_version: 1, contract: { schema_version: 1, metrics: {} },
       template: { language: 'forkops-slots@v1', layout: 'pulse-grid', slots: [] },
-      cards: {}, header: undefined, theme: resolvedNativeTheme(), ...extraData,
-    }, { embedded: true, singleCard: true, openLink: actions.openLink, ...extraActions });
+      cards: {}, header: undefined, theme: resolvedNativeTheme(), goals_entry_points: payload.base_dashboard?.goals_entry_points, ...extraData,
+    }, { embedded: true, singleCard: true, openLink: actions.openLink, openGoals, ...extraActions });
   };
 
   function mountNativeStoryBlock(containerEl, block, viewData) {
@@ -2063,7 +2124,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     const viewData = activeViewData();
     if (tabsHost.hidden && payload.package.role === 'owner' && !payload.package.preview && !canEditPackage(payload) && hasMsg()) {
       const bar = div('view-toolbar-row'), editBtn = button('Edit with Claude', 'edit-with-claude-btn');
-      on(editBtn, 'click', () => { void sendChatPrompt(`Edit view '${viewDef.id}' in ForkOps package '${payload.package.name}' using patch_package.`, editBtn); });
+      on(editBtn, CLK, () => { void sendChatPrompt(`Edit view '${viewDef.id}' in ForkOps package '${payload.package.name}' using patch_package.`, editBtn); });
       bar.append(editBtn); stageHost.append(bar);
     }
     const gridHost = div('blocks-grid-host', { 'data-view-id': viewDef.id });
@@ -2073,7 +2134,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       empty.append(sp('All blocks on this view are hidden. '));
       if (canManagePackage(payload.package)) {
         const mb = button('Manage layout', 'fv-btn');
-        on(mb, 'click', () => openManageDrawer('layout'));
+        on(mb, CLK, () => openManageDrawer('layout'));
         empty.append(mb);
       }
       gridHost.append(empty);
@@ -2143,7 +2204,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     activeFrameId = viewDef.id || 'editorial';
     if (tabsHost.hidden && payload.package.role === 'owner' && !payload.package.preview && !canEditPackage(payload) && hasMsg()) {
       const bar = div('view-toolbar-row'), editBtn = button('Edit with Claude', 'edit-with-claude-btn');
-      on(editBtn, 'click', () => { void sendChatPrompt(`Edit view '${viewDef.id}' in ForkOps package '${payload.package.name}' using patch_package.`, editBtn); });
+      on(editBtn, CLK, () => { void sendChatPrompt(`Edit view '${viewDef.id}' in ForkOps package '${payload.package.name}' using patch_package.`, editBtn); });
       bar.append(editBtn); stageHost.append(bar);
     }
     const controls = Array.isArray(viewDef.local_controls) ? viewDef.local_controls : [];
@@ -2221,6 +2282,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
         openLibrary: typeof actions.openLibrary === 'function' ? actions.openLibrary : undefined,
         openManage: canManagePackage(payload.package) ? () => openManageDrawer('people') : undefined,
         openEdit: canEditPackage(payload) ? () => { void editCtrl?.enter(); } : undefined,
+        openGoals,
       });
       return;
     }
@@ -2245,6 +2307,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
         ...(!payload.package.preview && hasTool() ? { refresh: () => runHeaderRefresh(true) } : {}),
         ...(isOwnerLive() && hasTool() ? { saveCalibration: async (patch) => { await callJsonTool('save_workspace_profile', { ...patch, confirm: true }, 'Could not save calibration.'); await runHeaderRefresh(false); } } : {}),
         ...(loadNativeMovementRange ? { loadMovementRange: loadNativeMovementRange } : {}),
+        ...(openGoals ? { openGoals } : {}),
       });
       editInspector?.syncCanvas();
       return;
@@ -2377,7 +2440,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
   };
 
   const layoutCtxMenu = createLayoutContextMenu(document, root, {
-    isDisabled: () => !isOwnerLive() || layoutBusy || manageOpen || Boolean(editCtrl?.getState?.().active),
+    isDisabled: () => !isOwnerLive() || layoutBusy || manageOpen || Boolean(goalsHost?.isOpen()) || Boolean(editCtrl?.getState?.().active),
     canHideTarget: canHideLayoutTarget,
     getQuickFlips,
     onHide: (target) => {
@@ -2401,6 +2464,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       else if (headerMore && !headerMore.menu.hidden) { e.preventDefault(); headerMore.close(true); }
       else if (viewsMenuOpen) { e.preventDefault(); closeViewsMenu(true); }
       else if (manageOpen) { e.preventDefault(); closeManageDrawer(); }
+      else if (goalsHost?.isOpen()) { return; }
       else if (!dealsDrawer.hidden) { e.preventDefault(); closeDealsDrawer(); }
       else if (editInspector?.handleEscape?.()) { e.preventDefault(); }
       else if (activeEditorialSetCf && perViewCrossFilter.get(activeViewId)) { e.preventDefault(); activeEditorialSetCf(null); }
@@ -2439,7 +2503,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
   view?.addEventListener?.('message', onMessage);
   view?.addEventListener?.('resize', onResize);
   view?.addEventListener?.('scroll', hideShellTip, true);
-  document.addEventListener('click', onDocClick);
+  document.addEventListener(CLK, onDocClick);
   document.addEventListener('keydown', onKeydown);
 
   cleanups.set(root, () => {
@@ -2461,6 +2525,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     manageBackdrop?.remove();
     manageBackdrop = null;
     manageOpen = false;
+    goalsHost?.destroy();
     inlineIframes.clear();
     activeForecastCtrl?.destroy();
     activeForecastCtrl = null;
@@ -2471,7 +2536,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     view?.removeEventListener?.('message', onMessage);
     view?.removeEventListener?.('resize', onResize);
     view?.removeEventListener?.('scroll', hideShellTip, true);
-    document.removeEventListener('click', onDocClick);
+    document.removeEventListener(CLK, onDocClick);
     document.removeEventListener('keydown', onKeydown);
     activeIframe = null;
     activeFrameId = null;

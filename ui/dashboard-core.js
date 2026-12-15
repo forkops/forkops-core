@@ -19,6 +19,7 @@ import { createEditButton, createFeedbackItem, createFullscreenButton, createMor
 import { createSyncPoller, renderRefreshNotice } from './shared/sync-poller.js';
 
 const NS = 'http://www.w3.org/2000/svg';
+const [AL, AH, AP, AE, CLK] = 'aria-label|aria-hidden|aria-pressed|aria-expanded|click'.split('|');
 const cleanups = new WeakMap();
 const S = s => new Set(s.split(' '));
 export const TAGS = S('rect circle line text polyline path');
@@ -99,8 +100,8 @@ export function renderDashboardCore(document, root, data, actions = {}) {
 
   let focusedTooltip, visibleTooltip, activeHighlight, activeTouchMark = null, activePopoverClose = null, activePopoverReposition = null, pinnedUiTipTrigger = null;
 
-  const uiTip = el('p', '', 'tooltip ui-tooltip', { role: 'tooltip', 'aria-hidden': 'true' });
-  const hideUiTip = () => { uiTip.classList.remove('is-visible'); uiTip.setAttribute('aria-hidden', 'true'); pinnedUiTipTrigger = null; };
+  const uiTip = el('p', '', 'tooltip ui-tooltip', { role: 'tooltip', [AH]: 'true' });
+  const hideUiTip = () => { uiTip.classList.remove('is-visible'); uiTip.setAttribute(AH, 'true'); pinnedUiTipTrigger = null; };
   const hideTooltips = () => {
     visibleTooltip?.classList.remove('is-visible'); activeHighlight?.classList.remove('is-active');
     visibleTooltip = activeHighlight = undefined; activeTouchMark = null; hideUiTip();
@@ -141,7 +142,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     hideTooltips();
     setTooltipLines(uiTip, content);
     placeTooltip(uiTip, root, trigger, true, 360);
-    uiTip.classList.add('is-visible'); uiTip.setAttribute('aria-hidden', 'false');
+    uiTip.classList.add('is-visible'); uiTip.setAttribute(AH, 'false');
     pinnedUiTipTrigger = pin ? trigger : null;
   };
 
@@ -152,7 +153,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     on(trigger, 'mouseleave', () => { if (pinnedUiTipTrigger !== trigger && document.activeElement !== trigger) hideUiTip(); });
     on(trigger, 'focus', () => { const show = () => showUiTip(trigger, getText()); focusedTooltip = show; show(); });
     on(trigger, 'blur', () => { focusedTooltip = undefined; if (pinnedUiTipTrigger !== trigger) hideUiTip(); });
-    on(trigger, 'click', e => {
+    on(trigger, CLK, e => {
       if (tapToggle) {
         e.stopPropagation();
         if (pinnedUiTipTrigger === trigger) hideUiTip(); else showUiTip(trigger, getText(), { pin: true });
@@ -183,7 +184,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
   const ensureHatchDefs = () => {
     if (hatchMounted) return;
     hatchMounted = true;
-    const svg = svgEl('svg', { 'aria-hidden': 'true', width: 0, height: 0 });
+    const svg = svgEl('svg', { [AH]: 'true', width: 0, height: 0 });
     svg.style.position = 'absolute';
     const defs = svgEl('defs');
     for (const [id, stroke] of [['fo-hatch', 'var(--muted)'], ['fo-hatch-na', 'var(--ghost)']]) {
@@ -210,6 +211,11 @@ export function renderDashboardCore(document, root, data, actions = {}) {
   }
 
   const isStoryBlock = Boolean(data.hero && Array.isArray(data.hero.ledger));
+  const gBtn = typeof actions.openGoals === 'function' ? (lbl, cls, f = 'team') => {
+    const b = button(lbl, cls, { 'aria-haspopup': 'dialog' }), ep = data.goals_entry_points;
+    on(b, CLK, () => actions.openGoals({ period: ep?.period, pipelineId: ep?.pipeline_id, metric: ep?.metric || 'closed_won', focus: f, ...(f === 'reps' ? { expanded: 'reps' } : {}), returnFocusEl: b }));
+    return b;
+  } : null;
   function applyThemeVisuals(themeState, titleOverride) {
     if (themeStateObj.hasThemeApplied || themeState !== themeStateObj.activeTheme) {
       const isDef = isDefaultForkopsColors(themeState.colors);
@@ -229,7 +235,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
         brandName: themeState.brand_name, wordmarkUri: readWordmarkUri(document, actions.wordmarkUri),
         logoClass: 'brand-logo', brandClass: 'brand-custom-name', wordmarkAlt: 'forkops',
       });
-      headerBrandRow.append(sp('/', 'fo-masthead__sep', { 'aria-hidden': 'true' }));
+      headerBrandRow.append(sp('/', 'fo-masthead__sep', { [AH]: 'true' }));
       if (pkgSwitcher) headerBrandRow.append(pkgSwitcher.element);
       else if (headerTitleEl) { headerTitleEl.className = 'fo-masthead__title'; headerBrandRow.append(headerTitleEl); }
       const h = data.header;
@@ -237,8 +243,8 @@ export function renderDashboardCore(document, root, data, actions = {}) {
       if (h?.stale) headerBrandRow.append(sp('Stale', 'badge is-stale freshness-note', { title: h.updated ? 'Source data is stale · ' + h.updated : 'Source data is stale' }));
       if (h?.run_label) headerBrandRow.append(sp(h.run_label, 'badge is-run'));
       if (h?.sample_goals && !isStoryBlock) {
-        const sb = sp(h.sample_goals.label, 'badge is-sample', { tabindex: '0' });
-        attachTooltip(sb, () => h.sample_goals.tooltip, { tapToggle: true });
+        const sb = gBtn ? gBtn(h.sample_goals.label, 'badge is-sample') : sp(h.sample_goals.label, 'badge is-sample', { tabindex: '0' });
+        attachTooltip(sb, () => h.sample_goals.tooltip, { tapToggle: !gBtn });
         headerBrandRow.append(sb);
       }
     }
@@ -335,7 +341,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
         const busy = refreshInFlight || Boolean(nextState.syncing);
         if (busy) refreshBtn.setAttribute('aria-busy', 'true');
         else refreshBtn.removeAttribute('aria-busy');
-        refreshBtn.setAttribute('aria-label', refreshInFlight ? 'Refreshing…' : nextState.syncing ? 'Syncing in background…' : 'Refresh');
+        refreshBtn.setAttribute(AL, refreshInFlight ? 'Refreshing…' : nextState.syncing ? 'Syncing in background…' : 'Refresh');
       }
       if (nextState.text) announce.textContent = nextState.text;
     },
@@ -366,8 +372,8 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     root.append(header);
   }
 
-  const toolbar = el('div', '', 'dashboard-toolbar'), nav = el('nav', '', 'view-nav', { 'aria-label': actions.hasParentTabs ? 'Revenue Pulse views' : 'Dashboard views' });
-  const overview = button('Overview', 'view-button', { 'aria-pressed': 'true' }); nav.append(overview);
+  const toolbar = el('div', '', 'dashboard-toolbar'), nav = el('nav', '', 'view-nav', { [AL]: actions.hasParentTabs ? 'Revenue Pulse views' : 'Dashboard views' });
+  const overview = button('Overview', 'view-button', { [AP]: 'true' }); nav.append(overview);
   const reset = button('Reset view', 'reset-button');
   const controls = mastRight || el('div', '', 'view-actions');
 
@@ -380,20 +386,25 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     actions.onRegisterEditBtn?.(editBtnCtrl);
   }
 
+  if (!actions.embedded && !actions.singleCard && gBtn) {
+    const ep = data.goals_entry_points;
+    controls.append(gBtn(ep?.is_sample || ep?.goal_basis === 'sample' || ep?.goal_basis === 'missing' || data.header?.sample_goals || data.hero?.sample || data.hero?.action === 'goals' ? 'Add goals' : 'Goals', 'ghost-action goals-toolbar-button'));
+  }
+
   if (!actions.embedded && typeof actions.refresh === 'function') {
     const refreshTip = data.header?.updated ? 'Refresh · ' + data.header.updated : 'Sync latest HubSpot changes';
     refreshBtn = createRefreshButton(document, 'Refresh', false, refreshTip, async () => {
       if (refreshBtn.disabled) return;
       syncPoller.cancel({ clearNotice: true });
       refreshInFlight = true;
-      refreshBtn.disabled = true; refreshBtn.setAttribute('aria-busy', 'true'); refreshBtn.setAttribute('aria-label', 'Refreshing…');
+      refreshBtn.disabled = true; refreshBtn.setAttribute('aria-busy', 'true'); refreshBtn.setAttribute(AL, 'Refreshing…');
       refreshError.hidden = true; refreshError.textContent = '';
       announce.textContent = 'Refreshing Revenue Pulse with latest synced data…';
       try {
         const res = await actions.refresh();
         refreshInFlight = false;
         if (refreshBtn.isConnected) {
-          refreshBtn.disabled = false; refreshBtn.removeAttribute('aria-busy'); refreshBtn.setAttribute('aria-label', 'Refresh');
+          refreshBtn.disabled = false; refreshBtn.removeAttribute('aria-busy'); refreshBtn.setAttribute(AL, 'Refresh');
           const outcome = res && typeof res === 'object' ? (res.refresh_outcome ?? (typeof res.status === 'string' ? res : null)) : null;
           if (outcome) {
             syncPoller.startFromOutcome(outcome);
@@ -408,7 +419,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
       catch (err) {
         refreshInFlight = false;
         if (refreshBtn.isConnected) {
-          refreshBtn.disabled = false; refreshBtn.removeAttribute('aria-busy'); refreshBtn.setAttribute('aria-label', 'Refresh');
+          refreshBtn.disabled = false; refreshBtn.removeAttribute('aria-busy'); refreshBtn.setAttribute(AL, 'Refresh');
           const msg = typeof err?.message === 'string' && err.message ? err.message : 'Could not refresh Revenue Pulse. Ask Claude to run it again.';
           refreshError.textContent = msg; refreshError.hidden = false; announce.textContent = msg;
         }
@@ -430,7 +441,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
   });
   const makeChromeBtn = (label, cls, fn) => {
     const b = button(label, 'toolbar-action ' + cls, { 'aria-haspopup': 'dialog' });
-    on(b, 'click', () => fn(chromeCtx(b)));
+    on(b, CLK, () => fn(chromeCtx(b)));
     return b;
   };
   const customizeBtn = (!actions.singleCard && typeof actions.customize === 'function' && actions.chrome?.openCustomizeDrawer)
@@ -498,7 +509,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
   } else root.append(announce);
 
   if (data.calibration?.show_banner === true && data.calibration.summary) {
-    const cal = data.calibration, calBar = el('section', '', 'fo-calibration-bar', { role: 'status', 'aria-label': 'Workspace calibration' });
+    const cal = data.calibration, calBar = el('section', '', 'fo-calibration-bar', { role: 'status', [AL]: 'Workspace calibration' });
     const copy = div('fo-calibration-bar__copy');
     copy.append(sp('Assumptions', 'fo-calibration-bar__eyebrow'), sp(cal.summary, 'fo-calibration-bar__summary'));
     if (Array.isArray(cal.assumptions) && cal.assumptions.length) {
@@ -517,10 +528,10 @@ export function renderDashboardCore(document, root, data, actions = {}) {
       const fyOpts = [[1, 'Jan 1'], [2, 'Feb 1'], [4, 'Apr 1']];
       if (!fyOpts.some(([m]) => m === curFy)) fyOpts.push([curFy, 'M' + curFy]);
       const fyBtns = fyOpts.map(([m, lbl]) => {
-        const b = button(lbl, 'fo-cal-pill' + (m === curFy ? ' is-active' : ''), { 'aria-pressed': String(m === curFy) });
-        on(b, 'click', () => {
+        const b = button(lbl, 'fo-cal-pill' + (m === curFy ? ' is-active' : ''), { [AP]: String(m === curFy) });
+        on(b, CLK, () => {
           pending.fiscal_year_start_month = m;
-          for (const x of fyBtns) { x.classList.toggle('is-active', x === b); x.setAttribute('aria-pressed', String(x === b)); }
+          for (const x of fyBtns) { x.classList.toggle('is-active', x === b); x.setAttribute(AP, String(x === b)); }
         });
         fyGrp.append(b);
         return b;
@@ -531,10 +542,10 @@ export function renderDashboardCore(document, root, data, actions = {}) {
         const qGrp = div('fo-cal-grp');
         qGrp.append(sp(topQ.topic + ':', 'fo-cal-lbl'));
         const qBtns = topQ.options.slice(0, 2).map((o) => {
-          const b = button(o.label, 'fo-cal-pill', { 'aria-pressed': 'false' });
-          on(b, 'click', () => {
+          const b = button(o.label, 'fo-cal-pill', { [AP]: 'false' });
+          on(b, CLK, () => {
             Object.assign(pending, o.patch);
-            for (const x of qBtns) { x.classList.toggle('is-active', x === b); x.setAttribute('aria-pressed', String(x === b)); }
+            for (const x of qBtns) { x.classList.toggle('is-active', x === b); x.setAttribute(AP, String(x === b)); }
           });
           qGrp.append(b);
           return b;
@@ -542,7 +553,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
         quick.append(qGrp);
       }
       const confirmBtn = button('Confirm', 'fo-cal-confirm');
-      on(confirmBtn, 'click', async () => {
+      on(confirmBtn, CLK, async () => {
         if (confirmBtn.disabled) return;
         confirmBtn.disabled = true; confirmBtn.textContent = 'Saving…';
         try {
@@ -559,7 +570,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     if (typeof actions.sendMessage === 'function' && cal.prompt) {
       const btnText = canSave ? 'Tailor further with Claude →' : 'Calibrate with Claude';
       const calBtn = button(btnText, 'fo-calibrate-btn');
-      on(calBtn, 'click', () => dispatchChatPrompt({
+      on(calBtn, CLK, () => dispatchChatPrompt({
         doc: document, sendMessage: actions.sendMessage, prompt: cal.prompt, triggerBtn: calBtn,
         busyLabel: 'Opening in Claude…', origLabel: btnText, sentLabel: 'Sent to chat ↓',
         copyHost: calBar, announce, errNotice: 'Could not send calibration request. Ask Claude to calibrate your workspace.',
@@ -567,8 +578,8 @@ export function renderDashboardCore(document, root, data, actions = {}) {
       }));
       calActions.append(calBtn);
     }
-    const dismissBtn = button('×', 'fo-calibrate-dismiss', { 'aria-label': 'Dismiss calibration note' });
-    on(dismissBtn, 'click', () => { calBar.hidden = true; announce.textContent = 'Calibration note dismissed for this view.'; });
+    const dismissBtn = button('×', 'fo-calibrate-dismiss', { [AL]: 'Dismiss calibration note' });
+    on(dismissBtn, CLK, () => { calBar.hidden = true; announce.textContent = 'Calibration note dismissed for this view.'; });
     calActions.append(dismissBtn); calBar.append(copy, calActions); root.append(calBar);
   }
 
@@ -598,13 +609,14 @@ export function renderDashboardCore(document, root, data, actions = {}) {
   let heroCard = null;
   if (data.hero && isStoryBlock) {
     const hero = data.hero;
-    heroCard = el('section', '', 'fo-story', { 'aria-label': hero.eyebrow });
+    heroCard = el('section', '', 'fo-story', { [AL]: hero.eyebrow });
     const top = div('fo-story__top');
     top.append(buildRoleLabel(hero.label_role || hero.context || hero.eyebrow || '', hero.label_subject || ''));
     for (const [f, c] of [[hero.assumptions, 'fo-assumptions-flag'], [hero.sample, 'fo-sample-flag']]) {
       if (!f) continue;
-      const n = sp(f.label.toLowerCase(), c, { tabindex: '0' });
-      attachTooltip(n, () => f.text, { tapToggle: true });
+      const isSmp = c === 'fo-sample-flag' && gBtn;
+      const n = isSmp ? gBtn(f.label.toLowerCase(), c + ' is-sample') : sp(f.label.toLowerCase(), c, { tabindex: '0' });
+      attachTooltip(n, () => f.text, { tapToggle: !isSmp });
       top.append(n);
     }
     heroCard.append(top);
@@ -633,7 +645,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
         main.append(sp(ps.value, 'fo-hero__value'), sp(ps.label, 'fo-hero__of'));
         pair.append(main);
         if (ps.elapsed_value) {
-          pair.append(sp('', 'fo-hero__div', { 'aria-hidden': 'true' }));
+          pair.append(sp('', 'fo-hero__div', { [AH]: 'true' }));
           const elap = sp('', 'fo-hero__elapsed');
           elap.append(sp(ps.elapsed_value, 'fo-hero__elapsed-val'));
           if (ps.elapsed_label) elap.append(sp(ps.elapsed_label, 'fo-hero__elapsed-lbl'));
@@ -644,14 +656,14 @@ export function renderDashboardCore(document, root, data, actions = {}) {
           const booked = sp('', 'fo-hero__booked');
           if (ps.booked_value) booked.append(sp(ps.booked_value, 'fo-hero__booked-val'));
           if (ps.booked_context) booked.append(sp(ps.booked_context, 'fo-hero__booked-ctx'));
-          if (isInteractive) booked.append(sp('›', 'fo-hero__chev', { 'aria-hidden': 'true' }));
+          if (isInteractive) booked.append(sp('›', 'fo-hero__chev', { [AH]: 'true' }));
           container.append(booked);
         } else if (isInteractive) {
-          pair.append(sp('›', 'fo-hero__chev', { 'aria-hidden': 'true' }));
+          pair.append(sp('›', 'fo-hero__chev', { [AH]: 'true' }));
         }
       } else {
         container.append(sp(hero.value, 'fo-hero__value'), sp(hero.context, 'fo-hero__of'));
-        if (isInteractive) container.append(sp('›', 'fo-hero__chev', { 'aria-hidden': 'true' }));
+        if (isInteractive) container.append(sp('›', 'fo-hero__chev', { [AH]: 'true' }));
       }
     };
 
@@ -660,7 +672,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
       ? (hero.primary_stat.value + ' ' + hero.primary_stat.label + ', ' + hero.value + ' ' + hero.context + ': show the reps behind it')
       : (hero.value + ' ' + hero.context + ': show the reps behind it');
     if (hero.drill) {
-      drillTrigger = button('', hero.primary_stat ? 'fo-hero fo-hero--primary' : 'fo-hero', { 'aria-expanded': 'false', 'aria-label': heroAriaLabel });
+      drillTrigger = button('', hero.primary_stat ? 'fo-hero fo-hero--primary' : 'fo-hero', { [AE]: 'false', [AL]: heroAriaLabel });
       fillHeroContent(drillTrigger, true);
       if (hero.tooltip) attachTooltip(drillTrigger, () => hero.tooltip, { tapToggle: false });
       leftCol.append(drillTrigger);
@@ -677,12 +689,12 @@ export function renderDashboardCore(document, root, data, actions = {}) {
       const cls = !line.cant_compute && (line.verdict === 'good' ? 't-good' : line.verdict === 'bad' ? 't-bad' : line.verdict === 'moderate' ? 't-moderate' : '');
       const dd = el('dd', '', cls || '');
       if (line.action === 'drill' && drillTrigger) {
-        const lbtn = button('', 'fo-ledger__btn' + (cls ? ' ' + cls : ''), { 'aria-label': line.label + ': ' + line.value + ' — open rep breakdown' });
+        const lbtn = button('', 'fo-ledger__btn' + (cls ? ' ' + cls : ''), { [AL]: line.label + ': ' + line.value + ' — open rep breakdown' });
         lbtn.append(string(line.value));
         if (line.sub) lbtn.append(el('small', line.sub));
-        lbtn.append(sp('›', 'fo-ledger__chev', { 'aria-hidden': 'true' }));
+        lbtn.append(sp('›', 'fo-ledger__chev', { [AH]: 'true' }));
         if (line.tooltip) attachTooltip(lbtn, () => line.tooltip, { tapToggle: false });
-        on(lbtn, 'click', () => drillTrigger.click());
+        on(lbtn, CLK, () => drillTrigger.click());
         dd.append(lbtn);
       } else {
         dd.append(line.cant_compute ? sp(line.value, 'fo-cc') : string(line.value));
@@ -695,32 +707,34 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     }
     storyGrid.append(leftCol, ledger); heroCard.append(storyGrid);
 
+    const addRepBtn = gBtn && (data.goals_entry_points?.team_only_no_rep_quotas || (hero.drill?.reps?.length && hero.drill.reps.every(r => r.quota_disp === '—')))
+      ? () => gBtn('+ Add rep quotas', 'fo-add-rep-quotas', 'reps') : undefined;
     if (hero.drill && drillTrigger) {
       const drillHost = div('fo-story__drill'); drillHost.hidden = true; heroCard.append(drillHost);
       storyDrillCtrl = mountStoryDrill({
         document, view, triggerBtn: drillTrigger, panelHost: drillHost, drillData: hero.drill,
         periodLabel: data.header?.period || 'qtd', openLink: actions.openLink,
-        openFullView: spec => openFullView(spec), announce, initialDrill,
+        openFullView: spec => openFullView(spec), addRepBtn, announce, initialDrill,
       });
-    }
+    } else if (addRepBtn) heroCard.append(addRepBtn());
 
     if (hero.progress) {
       const p = hero.progress;
       const isInteractivePace = Boolean(p.fill_tooltip || p.marker_tooltip || p.gap || p.projection || p.remaining_tooltip);
       const pace = div('fo-pace' + (isInteractivePace ? ' fo-pace--interactive' : ''), {
         role: isInteractivePace ? 'group' : 'img',
-        'aria-label': p.aria_label || hero.summary || hero.context,
+        [AL]: p.aria_label || hero.summary || hero.context,
       });
       const track = div('fo-pace__track');
       for (const qPct of [25, 50, 75]) {
-        const qt = div('fo-pace__qtick', { 'aria-hidden': 'true' });
+        const qt = div('fo-pace__qtick', { [AH]: 'true' });
         qt.style.left = qPct + '%';
         track.append(qt);
       }
 
       const remStart = Math.max(p.fill_pct, p.marker_pct);
       if (p.remaining_tooltip && remStart < 99.5) {
-        const rem = div('fo-pace__rem', { tabindex: '0', 'aria-label': p.remaining_tooltip });
+        const rem = div('fo-pace__rem', { tabindex: '0', [AL]: p.remaining_tooltip });
         rem.style.left = remStart + '%';
         rem.style.width = (100 - remStart) + '%';
         attachTooltip(rem, () => p.remaining_tooltip, { tapToggle: true });
@@ -730,16 +744,16 @@ export function renderDashboardCore(document, root, data, actions = {}) {
       const nearMark = Math.abs(p.fill_pct - p.marker_pct) < 1.8;
       const fillMod = (p.verdict === 'moderate' ? ' fo-pace__fill--moderate' : p.verdict === 'bad' ? ' fo-pace__fill--bad' : p.verdict === null ? ' fo-pace__fill--neutral' : '') + (nearMark ? ' is-near-mark' : '');
       const fill = (drillTrigger && p.fill_tooltip)
-        ? button('', 'fo-pace__fill fo-pace__fill--btn' + fillMod, { 'aria-label': p.fill_tooltip })
-        : div('fo-pace__fill' + fillMod, p.fill_tooltip ? { tabindex: '0', 'aria-label': p.fill_tooltip } : undefined);
+        ? button('', 'fo-pace__fill fo-pace__fill--btn' + fillMod, { [AL]: p.fill_tooltip })
+        : div('fo-pace__fill' + fillMod, p.fill_tooltip ? { tabindex: '0', [AL]: p.fill_tooltip } : undefined);
       fill.style.width = p.fill_pct + '%';
       if (p.fill_tooltip) attachTooltip(fill, () => p.fill_tooltip, { tapToggle: !drillTrigger });
-      if (drillTrigger && p.fill_tooltip) on(fill, 'click', () => drillTrigger.click());
+      if (drillTrigger && p.fill_tooltip) on(fill, CLK, () => drillTrigger.click());
       track.append(fill);
 
       if (p.gap) {
         const gapCls = 'fo-pace__gap fo-pace__gap--' + p.gap.kind + (p.verdict === 'bad' ? ' is-bad' : p.verdict === 'moderate' ? ' is-moderate' : p.verdict === null ? ' is-neutral' : '');
-        const gapEl = div(gapCls, p.gap.tooltip ? { tabindex: '0', 'aria-label': p.gap.tooltip } : { 'aria-hidden': 'true' });
+        const gapEl = div(gapCls, p.gap.tooltip ? { tabindex: '0', [AL]: p.gap.tooltip } : { [AH]: 'true' });
         gapEl.style.left = p.gap.left_pct + '%';
         gapEl.style.width = p.gap.width_pct + '%';
         if (p.gap.tooltip) attachTooltip(gapEl, () => p.gap.tooltip, { tapToggle: true });
@@ -748,9 +762,9 @@ export function renderDashboardCore(document, root, data, actions = {}) {
 
       let projLbl = null;
       if (p.projection) {
-        const proj = div('fo-pace__proj' + (p.projection.over_target ? ' is-over' : ''), p.projection.tooltip ? { tabindex: '0', 'aria-label': p.projection.tooltip } : { 'aria-hidden': 'true' });
+        const proj = div('fo-pace__proj' + (p.projection.over_target ? ' is-over' : ''), p.projection.tooltip ? { tabindex: '0', [AL]: p.projection.tooltip } : { [AH]: 'true' });
         proj.style.left = 'clamp(6px, ' + p.projection.pct + '%, calc(100% - 6px))';
-        proj.append(sp('', 'fo-pace__proj-line', { 'aria-hidden': 'true' }), sp('', 'fo-pace__proj-pip', { 'aria-hidden': 'true' }));
+        proj.append(sp('', 'fo-pace__proj-line', { [AH]: 'true' }), sp('', 'fo-pace__proj-pip', { [AH]: 'true' }));
         if (p.projection.tooltip) attachTooltip(proj, () => p.projection.tooltip, { tapToggle: true });
         track.append(proj);
         const projText = p.projection.label || (() => {
@@ -764,9 +778,9 @@ export function renderDashboardCore(document, root, data, actions = {}) {
         }
       }
 
-      const markHit = div('fo-pace__mark-hit', p.marker_tooltip ? { tabindex: '0', 'aria-label': p.marker_tooltip } : undefined);
+      const markHit = div('fo-pace__mark-hit', p.marker_tooltip ? { tabindex: '0', [AL]: p.marker_tooltip } : undefined);
       markHit.style.left = p.marker_pct + '%';
-      markHit.append(div('fo-pace__mark', { 'aria-hidden': 'true' }));
+      markHit.append(div('fo-pace__mark', { [AH]: 'true' }));
       if (p.marker_tooltip) attachTooltip(markHit, () => p.marker_tooltip, { tapToggle: true });
       const markLbl = sp(p.marker_label, 'fo-prov fo-pace__marklabel'); markLbl.style.left = p.marker_pct + '%';
       if (p.marker_tooltip) attachTooltip(markLbl, () => p.marker_tooltip, { tapToggle: true });
@@ -817,6 +831,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     } else if (hero.action === 'goals') {
       const cc = div('fo-cc-field');
       cc.append(sp('can’t compute', 'fo-cc'), pEl(hero.note || 'Add goals to track attainment, pace to plan, and coverage.'));
+      if (gBtn) cc.append(gBtn('Add goals →', 'fo-goals-cta'));
       heroCard.append(cc);
     }
     if (hero.provenance) heroCard.append(el('div', hero.provenance, 'fo-prov'));
@@ -830,7 +845,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
   if (Array.isArray(data.executive_kpis) && data.executive_kpis.length) {
     const isFlatKpis = Boolean(data.executive_kpis[0]?.label_role);
     if (isFlatKpis) {
-      execStrip = el('section', '', 'fo-kpis', { 'aria-label': 'Key metrics', 'data-count': String(data.executive_kpis.length) });
+      execStrip = el('section', '', 'fo-kpis', { [AL]: 'Key metrics', 'data-count': String(data.executive_kpis.length) });
       for (const kpi of data.executive_kpis) {
         const canFocus = Boolean(kpi.metric && (data.cards[kpi.metric] || (actions.onFocusMetric && (!actions.canFocusMetric || actions.canFocusMetric(kpi.metric)))));
         const tile = canFocus ? button('', 'fo-kpi fo-kpi-btn', { 'data-kpi-id': kpi.id }) : div('fo-kpi', { 'data-kpi-id': kpi.id });
@@ -840,7 +855,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
         if (kpi.value_suffix) valRow.append(sp(kpi.value_suffix, 'fo-kpi__suffix'));
         tile.append(valRow);
         if (kpi.bar) {
-          const bar = div('fo-kpi__bar', { 'aria-hidden': 'true' });
+          const bar = div('fo-kpi__bar', { [AH]: 'true' });
           const fillMod = kpi.bar.verdict === 'good' ? ' is-good' : kpi.bar.verdict === 'moderate' ? ' is-moderate' : kpi.bar.verdict === 'bad' ? ' is-bad' : '';
           const barFill = div('fo-kpi__bar-fill' + fillMod);
           barFill.style.width = kpi.bar.fill_pct + '%';
@@ -865,11 +880,11 @@ export function renderDashboardCore(document, root, data, actions = {}) {
         if (kpi.meta_text) meta.append(sp(kpi.meta_text));
         tile.append(meta);
         if (kpi.context) attachTooltip(tile, () => kpi.context, { tapToggle: !canFocus });
-        if (canFocus) on(tile, 'click', () => (actions.onFocusMetric ? actions.onFocusMetric(kpi.metric) : focusView(kpi.metric)));
+        if (canFocus) on(tile, CLK, () => (actions.onFocusMetric ? actions.onFocusMetric(kpi.metric) : focusView(kpi.metric)));
         execStrip.append(tile);
       }
     } else {
-      execStrip = el('section', '', 'exec-kpi-strip', { 'aria-label': 'Executive KPIs', 'data-count': String(data.executive_kpis.length) });
+      execStrip = el('section', '', 'exec-kpi-strip', { [AL]: 'Executive KPIs', 'data-count': String(data.executive_kpis.length) });
       for (const kpi of data.executive_kpis) {
         const canFocus = Boolean(kpi.metric && data.cards[kpi.metric]), tone = kpi.tone || 'neutral';
         const item = button('', canFocus ? 'exec-kpi is-interactive' : 'exec-kpi', { 'data-kpi-id': kpi.id, 'data-tone': tone });
@@ -881,7 +896,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
         if (detailed) actions.legacy?.renderDetailedKpi?.(legacyCtx, item, kpi);
         const kpiTip = (detailed ? [kpi.detail, kpi.spark?.tooltip] : [kpi.context, kpi.detail]).filter(Boolean).join('\n');
         if (kpiTip) attachTooltip(item, () => kpiTip, { tapToggle: !canFocus });
-        if (canFocus) on(item, 'click', () => focusView(kpi.metric));
+        if (canFocus) on(item, CLK, () => focusView(kpi.metric));
         execStrip.append(item);
       }
     }
@@ -891,20 +906,20 @@ export function renderDashboardCore(document, root, data, actions = {}) {
   let attentionStrip = null;
   if (Array.isArray(data.attention_signals) && data.attention_signals.length) {
     if (isStoryBlock) {
-      attentionStrip = el('section', '', 'fo-signals', { 'aria-label': 'Watchouts' });
+      attentionStrip = el('section', '', 'fo-signals', { [AL]: 'Watchouts' });
       attentionStrip.append(sp('Watchouts', 'fo-signals__lead'));
       const sigRow = div('fo-signals__list');
       for (const sig of data.attention_signals.slice(0, 3)) {
         const count = sig.records.length;
         const chip = button('', 'fo-signal is-' + sig.severity, { 'data-signal-id': sig.id });
         chip.append(
-          sp('', 'fo-signal__dot', { 'aria-hidden': 'true' }),
+          sp('', 'fo-signal__dot', { [AH]: 'true' }),
           sp(sig.title, 'fo-signal__title'),
-          sp('›', 'fo-signal__chev', { 'aria-hidden': 'true' }),
+          sp('›', 'fo-signal__chev', { [AH]: 'true' }),
         );
         const sigTip = sig.label + ' · ' + sig.detail + '\n' + count + (count === 1 ? ' deal · Click to inspect' : ' deals · Click to inspect');
         attachTooltip(chip, () => sigTip, { tapToggle: false });
-        on(chip, 'click', () => openEvidenceDrawer({
+        on(chip, CLK, () => openEvidenceDrawer({
           mountAfter: attentionStrip, ariaLabel: sig.label + ' source deals', eyebrow: sig.label,
           selectedPairs: [['Signal', sig.title], ['Summary', sig.detail]],
           groups: [{ title: sig.title, records: sig.records }], recordsMap: {}, trigger: chip,
@@ -913,14 +928,14 @@ export function renderDashboardCore(document, root, data, actions = {}) {
       }
       attentionStrip.append(sigRow);
     } else {
-      attentionStrip = el('section', '', 'attention-strip', { 'aria-label': 'Attention needed' });
+      attentionStrip = el('section', '', 'attention-strip', { [AL]: 'Attention needed' });
       const sigGrid = div('attention-grid');
       for (const sig of data.attention_signals) {
         const cardBtn = button('', 'attention-card is-' + sig.severity, { 'data-signal-id': sig.id }), count = sig.records.length;
         cardBtn.append(sp(sig.label, 'attention-pill is-' + sig.severity), el('strong', sig.title, 'attention-title'));
         const sigTip = sig.detail + '\n' + count + (count === 1 ? ' deal · Click to inspect' : ' deals · Click to inspect');
         attachTooltip(cardBtn, () => sigTip, { tapToggle: false });
-        on(cardBtn, 'click', () => openEvidenceDrawer({
+        on(cardBtn, CLK, () => openEvidenceDrawer({
           mountAfter: attentionStrip, ariaLabel: sig.label + ' source deals', eyebrow: sig.label,
           selectedPairs: [['Signal', sig.title], ['Summary', sig.detail]],
           groups: [{ title: sig.title, records: sig.records }], recordsMap: {}, trigger: cardBtn,
@@ -937,7 +952,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
       && Array.isArray(data.recommended_views) && data.recommended_views.length) {
     const recTone = { forecast_risk: 'risk', deal_rescue: 'risk', next_quarter_cliff: 'watch', operating_leverage: 'good', strategic_shift: 'shift' };
     const tr = v => v?.trim() || '';
-    recStrip = el('section', '', 'fo-recs', { 'aria-label': 'Outlook and levers' });
+    recStrip = el('section', '', 'fo-recs', { [AL]: 'Outlook and levers' });
     const recHead = div('fo-recs__bar');
     recHead.append(sp('Outlook & levers', 'fo-recs__lead'));
     if (data.header?.sample_goals) recHead.append(sp('· Sample goals', 'fo-recs__note'));
@@ -949,17 +964,17 @@ export function renderDashboardCore(document, root, data, actions = {}) {
       const rawCta = tr(rec.cta_label) || 'Model levers';
       const ctaLabel = rawCta.endsWith('↗') ? rawCta : rawCta + ' ↗';
       const act = sp(ctaLabel, 'fo-rec__act');
-      btn.append(sp('', 'fo-rec__dot', { 'aria-hidden': 'true' }), sp(tr(rec.outlook) || rec.title, 'fo-rec__title'));
+      btn.append(sp('', 'fo-rec__dot', { [AH]: 'true' }), sp(tr(rec.outlook) || rec.title, 'fo-rec__title'));
       const lever = tr(rec.lever) || tr(rec.why_now);
       if (lever) {
         const sub = sp('', 'fo-rec__lever');
-        sub.append(sp('→', 'fo-rec__arr', { 'aria-hidden': 'true' }), string(lever));
+        sub.append(sp('→', 'fo-rec__arr', { [AH]: 'true' }), string(lever));
         btn.append(sub);
       }
       btn.append(act);
       const driver = tr(rec.driver), tipHead = [tr(rec.eyebrow), tr(rec.impact_label)].filter(Boolean).join(' · ');
       attachTooltip(btn, () => (tipHead ? tipHead + '\n' : '') + (driver ? 'Driver: ' + driver : rec.why_now) + '\nClick to build this decision view', { tapToggle: false });
-      on(btn, 'click', () => dispatchChatPrompt({
+      on(btn, CLK, () => dispatchChatPrompt({
         doc: document, sendMessage: actions.sendMessage, prompt: rec.prompt, triggerBtn: btn, labelEl: act,
         busyLabel: 'Sending…', origLabel: ctaLabel, sentLabel: 'Sent ✓', lockOnSent: true,
         copyHost: recStrip, announce, sentNotice: 'Requested view: ' + rec.title,
@@ -991,7 +1006,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     if (pinnedUiTipTrigger && target !== pinnedUiTipTrigger && !pinnedUiTipTrigger.contains?.(target)) hideUiTip();
     if (activeTouchMark && target !== activeTouchMark) hideTooltips();
   };
-  document.addEventListener?.('click', onOutsideClick);
+  document.addEventListener?.(CLK, onOutsideClick);
   const motion = view?.matchMedia?.('(prefers-reduced-motion: reduce)');
   motion?.addEventListener?.('change', motionChange);
   view?.addEventListener?.('scroll', resizeTooltip, true);
@@ -1001,7 +1016,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     closeActiveDrawer();
     for (const fn of extraCleanups) fn();
     observer?.disconnect();
-    document.removeEventListener?.('click', onOutsideClick);
+    document.removeEventListener?.(CLK, onOutsideClick);
     view?.removeEventListener?.('scroll', resizeTooltip, true);
     view?.removeEventListener?.('resize', resizeTooltip);
     motion?.removeEventListener?.('change', motionChange);
@@ -1024,14 +1039,14 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     hideTooltips(); closePopovers(); closeDetails(false);
     for (const s of states) {
       s.section.hidden = !!metric && s.metric !== metric;
-      s.nav.setAttribute('aria-pressed', String(s.metric === metric));
+      s.nav.setAttribute(AP, String(s.metric === metric));
       s.focus.textContent = s.metric === metric ? '← Overview' : 'Explore ↗';
-      s.focus.setAttribute('aria-label', s.metric === metric ? 'Back to overview' : 'Explore ' + s.card.title);
+      s.focus.setAttribute(AL, s.metric === metric ? 'Back to overview' : 'Explore ' + s.card.title);
     }
     hideOverview(!!metric);
     if (align) scrollTo(toolbar, 'start');
     reveal(grid);
-    overview.setAttribute('aria-pressed', String(!metric));
+    overview.setAttribute(AP, String(!metric));
     root.classList.toggle('is-focused', !!metric);
     announce.textContent = metric ? ('Exploring ' + data.cards[metric].title + '. Same saved run and metric definitions.') : 'Showing the complete dashboard.';
   }
@@ -1052,8 +1067,8 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     scrollTo(toolbar, 'start');
   };
 
-  on(overview, 'click', () => focusView(null));
-  on(reset, 'click', () => {
+  on(overview, CLK, () => focusView(null));
+  on(reset, CLK, () => {
     closePopovers(); closeActiveDrawer();
     if (fullViewActive) closeFullView(false);
     storyDrillCtrl?.reset();
@@ -1088,32 +1103,32 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     const hasCoverageLedger = Boolean(card.coverage_ledger && card.state !== 'no_goals' && card.chart_state === 'ready' && slot.display !== 'table');
     const hasWinLenses = Boolean(slot.metric === 'where_we_win' && slot.display !== 'table' && card.explorer?.choices?.some(c => c.lenses?.length));
     const section = el('section', '', 'pulse-card', { 'data-metric': slot.metric, 'data-state': card.state });
-    const navButton = button(card.title, 'view-button', { 'aria-pressed': 'false', 'data-nav-metric': slot.metric });
-    on(navButton, 'click', () => focusView(slot.metric)); nav.append(navButton);
+    const navButton = button(card.title, 'view-button', { [AP]: 'false', 'data-nav-metric': slot.metric });
+    on(navButton, CLK, () => focusView(slot.metric)); nav.append(navButton);
 
     const heading = div('section-top card-heading');
     let bridgeCrumbs = null, bridgeSeg = null, lensSeg = null, unitSeg = null, activeLensId = card.default_lens || 'momentum', activeChoice = null;
     const lensBtns = [], unitByLens = {};
-    if (hasBridge) heading.append(bridgeCrumbs = el('nav', '', 'fo-label fo-crumbs', { 'aria-label': 'Pipeline movement path' }));
+    if (hasBridge) heading.append(bridgeCrumbs = el('nav', '', 'fo-label fo-crumbs', { [AL]: 'Pipeline movement path' }));
     else if (card.label_role) heading.append(buildRoleLabel(card.label_role, card.label_subject || ''));
     else { const lbl = div('card-labels'); lbl.append(pEl(card.title, 'card-label')); heading.append(lbl); }
 
     const topRight = div('section-top__right');
-    if (hasBridge) topRight.append(bridgeSeg = div('fo-seg', { role: 'radiogroup', 'aria-label': 'Timeframe' }));
-    else if (hasWinLenses) topRight.append(lensSeg = div('fo-seg fo-win-seg', { role: 'radiogroup', 'aria-label': 'Analyst lens' }));
-    const focus = button('Explore ↗', 'focus-button', { 'aria-label': 'Explore ' + card.title });
-    on(focus, 'click', () => focusView(navButton.getAttribute('aria-pressed') === 'true' ? null : slot.metric));
+    if (hasBridge) topRight.append(bridgeSeg = div('fo-seg', { role: 'radiogroup', [AL]: 'Timeframe' }));
+    else if (hasWinLenses) topRight.append(lensSeg = div('fo-seg fo-win-seg', { role: 'radiogroup', [AL]: 'Analyst lens' }));
+    const focus = button('Explore ↗', 'focus-button', { [AL]: 'Explore ' + card.title });
+    on(focus, CLK, () => focusView(navButton.getAttribute(AP) === 'true' ? null : slot.metric));
     if (!actions.singleCard) topRight.append(focus);
     heading.append(topRight); section.append(heading);
 
     const headlineRow = div('headline-row'), headline = el('h2', card.headline);
     const infoWrap = div('info-wrap'), popoverId = 'info-popover-' + slot.metric;
-    const infoBtn = button('ⓘ', 'info-trigger', { 'aria-label': 'About ' + card.title, 'aria-expanded': 'false', 'aria-haspopup': 'dialog', 'aria-controls': popoverId });
-    const popover = div('info-popover', { id: popoverId, role: 'dialog', 'aria-label': 'About ' + card.title }); popover.hidden = true;
+    const infoBtn = button('ⓘ', 'info-trigger', { [AL]: 'About ' + card.title, [AE]: 'false', 'aria-haspopup': 'dialog', 'aria-controls': popoverId });
+    const popover = div('info-popover', { id: popoverId, role: 'dialog', [AL]: 'About ' + card.title }); popover.hidden = true;
     let popoverPinned = false, suppressFocusOpen = false, infoPtrType = '';
     const closeThisPopover = (restore = false) => {
       popover.hidden = true; popover.style.left = popover.style.right = popover.style.maxWidth = '';
-      popoverPinned = false; infoBtn.setAttribute('aria-expanded', 'false');
+      popoverPinned = false; infoBtn.setAttribute(AE, 'false');
       if (activePopoverClose === closeThisPopover) { activePopoverClose = null; activePopoverReposition = null; }
       if (restore) { suppressFocusOpen = true; safeFocus(infoBtn, { preventScroll: true }); suppressFocusOpen = false; }
     };
@@ -1124,7 +1139,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
       const align = () => positionPopover(infoBtn, popover, { preferAlign: 'right' });
       align();
       if (pin) popoverPinned = true;
-      infoBtn.setAttribute('aria-expanded', 'true');
+      infoBtn.setAttribute(AE, 'true');
       activePopoverClose = closeThisPopover;
       activePopoverReposition = align;
     };
@@ -1133,7 +1148,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     on(infoWrap, 'mouseleave', () => { if (!popoverPinned && document.activeElement !== infoBtn) closeThisPopover(); });
     on(infoBtn, 'focus', () => { if (!suppressFocusOpen) openThisPopover(false); });
     on(infoBtn, 'blur', () => { if (!popoverPinned) closeThisPopover(); });
-    on(infoBtn, 'click', e => { e.stopPropagation(); popoverPinned && !popover.hidden ? closeThisPopover() : openThisPopover(true); });
+    on(infoBtn, CLK, e => { e.stopPropagation(); popoverPinned && !popover.hidden ? closeThisPopover() : openThisPopover(true); });
     const fillPopover = (meta) => {
       popover.replaceChildren();
       const dl = el('dl', '', 'info-dl');
@@ -1157,7 +1172,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
         const chip = button('', 'kpi-chip metric-stat' + (st.value === 'Unavailable' || st.value === '—' ? ' unavailable-value' : ''));
         chip.append(sp(st.label, 'stat-label'), el('strong', st.value, 'stat-value'));
         const tip = st.tooltip || [st.context, st.detail].filter(Boolean).join('\n');
-        if (tip) { chip.setAttribute('aria-label', st.label + ' ' + st.value + ' — ' + tip.replace(/\n/g, ' · ')); attachTooltip(chip, () => tip, { tapToggle: true }); }
+        if (tip) { chip.setAttribute(AL, st.label + ' ' + st.value + ' — ' + tip.replace(/\n/g, ' · ')); attachTooltip(chip, () => tip, { tapToggle: true }); }
         stats.append(chip);
       }
       stats.hidden = !stats.childElementCount;
@@ -1170,14 +1185,14 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     if (card.explorer && !hasBridge) {
       if (card.explorer.control === 'toggle') {
         if (card.explorer.choices.length > 1) {
-          const toggle = div('alignment-toggle', { role: 'group', 'aria-label': card.explorer.label || 'View options' });
+          const toggle = div('alignment-toggle', { role: 'group', [AL]: card.explorer.label || 'View options' });
           for (const choice of card.explorer.choices) {
-            const opt = button(choice.label, '', { 'aria-pressed': String(choice.id === card.explorer.default) });
+            const opt = button(choice.label, '', { [AP]: String(choice.id === card.explorer.default) });
             const tip = choice.tooltip || choice.scope || '';
             if (tip) attachTooltip(opt, () => tip, { tapToggle: false });
-            on(opt, 'click', () => {
+            on(opt, CLK, () => {
               choose(choice);
-              for (const x of toggles) x.button.setAttribute('aria-pressed', String(x.id === choice.id));
+              for (const x of toggles) x.button.setAttribute(AP, String(x.id === choice.id));
               announce.textContent = card.title + ': ' + choice.label + '. Server-computed view and headline selected.';
             });
             toggles.push({ id: choice.id, button: opt }); toggle.append(opt);
@@ -1186,18 +1201,18 @@ export function renderDashboardCore(document, root, data, actions = {}) {
         }
       } else {
         const wrap = div('breakdown-control');
-        selector = el('select', '', '', { 'aria-label': card.title + ': ' + card.explorer.label });
+        selector = el('select', '', '', { [AL]: card.title + ': ' + card.explorer.label });
         for (const c of card.explorer.choices) { const o = el('option', c.label); o.value = c.id; o.selected = c.id === card.explorer.default; selector.append(o); }
         wrap.append(selector); barLeft.append(wrap);
       }
     }
     if (hasWinLenses) {
-      unitSeg = div('fo-seg fo-unit-seg', { role: 'radiogroup', 'aria-label': 'Measure by' });
+      unitSeg = div('fo-seg fo-unit-seg', { role: 'radiogroup', [AL]: 'Measure by' });
       unitSeg.hidden = true;
       barLeft.append(unitSeg);
     }
     let currentDealsTooltip = card.table_label || '';
-    const dealsBtn = button('Table', 'deals-toggle', { 'aria-expanded': 'false' });
+    const dealsBtn = button('Table', 'deals-toggle', { [AE]: 'false' });
     dealsBtn.hidden = slot.display !== 'both' || hasBridge || hasCoverageLedger;
     attachTooltip(dealsBtn, () => currentDealsTooltip, { tapToggle: false });
     if (barLeft.childElementCount > 0) {
@@ -1221,11 +1236,12 @@ export function renderDashboardCore(document, root, data, actions = {}) {
       const box = el('div', '', 'goals-empty-card fo-cc-field');
       box.append(el('span', 'can’t compute', 'fo-cc'), el('h3', card.empty_heading && card.empty_heading !== card.headline ? card.empty_heading : 'Set goals with set_goals or goals.yaml to unlock quota coverage', 'empty-heading'));
       if (card.empty) box.append(el('p', card.empty, 'empty-state'));
+      if (gBtn) box.append(gBtn('Add goals →', 'fo-goals-cta'));
       section.append(box);
     } else if (!hasBridge && card.chart_state === 'syncing' && !card.charts.length) {
       const box = el('div', '', 'fo-syncing-field', { role: 'status', 'aria-live': 'polite' });
       const lbl = el('span', '', 'fo-syncing-label');
-      lbl.append(el('span', '', 'fo-syncing-dot', { 'aria-hidden': 'true' }), el('span', 'Building pipeline history…'));
+      lbl.append(el('span', '', 'fo-syncing-dot', { [AH]: 'true' }), el('span', 'Building pipeline history…'));
       box.append(lbl, el('p', card.empty || card.support || 'Deal property history is finishing its initial backfill. Refresh shortly for the full bridge.'));
       section.append(box);
     } else if (!hasBridge && card.chart_state === 'cant_compute' && !card.charts.length) {
@@ -1288,8 +1304,8 @@ export function renderDashboardCore(document, root, data, actions = {}) {
       for (const r of card.coverage_ledger.rows) {
         const tr = el('tr', '', r.is_team ? 'fo-total is-team' : ''), nameTd = el('td'), boundRow = rowsById.get(r.row_id);
         if (boundRow?.evidence?.length) {
-          const rbtn = button(r.name, 'row-button', { 'aria-label': 'Source deals for ' + r.name });
-          on(rbtn, 'click', () => showDetails(boundRow, rbtn)); nameTd.append(rbtn);
+          const rbtn = button(r.name, 'row-button', { [AL]: 'Source deals for ' + r.name });
+          on(rbtn, CLK, () => showDetails(boundRow, rbtn)); nameTd.append(rbtn);
         } else nameTd.textContent = r.name;
         const deltaTd = el('td', '', 'n'), statusTd = el('td');
         deltaTd.append(r.delta_disp ? sp(r.delta_disp, 'fo-delta fo-delta--bare' + (r.delta_material && r.delta_verdict ? ' t-' + r.delta_verdict : '')) : sp('can’t compute', 'fo-cc'));
@@ -1321,29 +1337,29 @@ export function renderDashboardCore(document, root, data, actions = {}) {
           stat.append(el('strong', chart.value)); if (chart.comparison) stat.append(sp(chart.comparison)); figure.append(stat);
         }
         if (chart.empty) { figure.append(pEl(chart.empty, 'chart-empty')); charts.append(figure); continue; }
-        const tooltip = pEl('', 'tooltip', { role: 'tooltip', 'aria-hidden': 'true' });
+        const tooltip = pEl('', 'tooltip', { role: 'tooltip', [AH]: 'true' });
         const drawSvg = (layout, className) => {
           if (layout.hatch) ensureHatchDefs();
           const svgCls = [layout.svg_class, className].filter(Boolean).join(' ');
-          const svg = svgEl('svg', { viewBox: `0 0 ${layout.width} ${layout.height}`, ...(svgCls ? { class: svgCls } : {}), role: 'group', 'aria-label': card.title });
+          const svg = svgEl('svg', { viewBox: `0 0 ${layout.width} ${layout.height}`, ...(svgCls ? { class: svgCls } : {}), role: 'group', [AL]: card.title });
           const interactive = [], hiddenSeries = new Set(), seriesMarks = new Map(), legendMarks = new Map();
           const track = (map, key, node) => { if (key) (map.get(key) || map.set(key, []).get(key)).push(node); };
           const toggleSeriesById = (id, label, triggerEl) => {
             const hidden = !hiddenSeries.has(id);
             if (hidden) hiddenSeries.add(id); else hiddenSeries.delete(id);
-            triggerEl?.setAttribute('aria-pressed', String(!hidden));
+            triggerEl?.setAttribute(AP, String(!hidden));
             for (const n of seriesMarks.get(id) || []) n.classList.toggle('is-series-hidden', hidden);
             for (const n of legendMarks.get(id) || []) n.classList.toggle('is-legend-hidden', hidden);
             announce.textContent = label + (hidden ? ' hidden.' : ' shown.');
           };
           if (layout.legend_items?.length) {
-            const bar = div('fo-legend-bar', { role: 'group', 'aria-label': 'Chart series' });
+            const bar = div('fo-legend-bar', { role: 'group', [AL]: 'Chart series' });
             for (const item of layout.legend_items) {
-              const lbtn = button('', 'fo-legend-btn', { 'aria-pressed': 'true', 'data-legend-series': item.series });
-              const sw = svgEl('svg', { viewBox: '0 0 18 8', 'aria-hidden': 'true', class: 'fo-chart' });
+              const lbtn = button('', 'fo-legend-btn', { [AP]: 'true', 'data-legend-series': item.series });
+              const sw = svgEl('svg', { viewBox: '0 0 18 8', [AH]: 'true', class: 'fo-chart' });
               const cls = item.kind === 'current' ? 's' : item.kind === 'compare' ? 's-compare' : item.kind === 'compare2' ? 's-compare2' : 'goal';
               sw.append(svgEl('line', { x1: 0, x2: 18, y1: 4, y2: 4, class: cls }));
-              lbtn.append(sw, sp(item.label)); on(lbtn, 'click', () => toggleSeriesById(item.series, item.label, lbtn)); bar.append(lbtn);
+              lbtn.append(sw, sp(item.label)); on(lbtn, CLK, () => toggleSeriesById(item.series, item.label, lbtn)); bar.append(lbtn);
             }
             figure.append(bar);
           }
@@ -1354,19 +1370,19 @@ export function renderDashboardCore(document, root, data, actions = {}) {
             let highlight, anchor = mark;
             if (shape.interaction) {
               mark.setAttribute('class', 'hit-target ' + shape.interaction + '-target');
-              highlight = svgEl('g', { class: `chart-highlight ${shape.interaction}-highlight`, 'aria-hidden': 'true' });
+              highlight = svgEl('g', { class: `chart-highlight ${shape.interaction}-highlight`, [AH]: 'true' });
               for (const item of shape.highlight) { const hMark = chartMark(item); track(seriesMarks, item.series, hMark); highlight.append(hMark); }
               if (shape.interaction === 'row' || shape.interaction === 'column') svg.prepend(highlight); else svg.append(highlight);
               if (shape.anchor) { anchor = chartMark({ kind: 'rect', attrs: shape.anchor }); anchor.setAttribute('class', 'tooltip-anchor'); svg.append(anchor); }
             }
             if (shape.toggle_series) {
               const id = shape.toggle_series, label = shape.toggle_label || id;
-              for (const [k, v] of [['class', 'hit-target legend-toggle'], ['role', 'button'], ['tabindex', 0], ['aria-pressed', 'true'], ['aria-label', 'Toggle ' + label]]) mark.setAttribute(k, String(v));
-              on(mark, 'click', e => { e.stopPropagation(); toggleSeriesById(id, label, mark); });
+              for (const [k, v] of [['class', 'hit-target legend-toggle'], ['role', 'button'], ['tabindex', 0], [AP, 'true'], [AL, 'Toggle ' + label]]) mark.setAttribute(k, String(v));
+              on(mark, CLK, e => { e.stopPropagation(); toggleSeriesById(id, label, mark); });
               on(mark, 'keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleSeriesById(id, label, mark); } });
             }
             if (shape.tooltip) {
-              mark.setAttribute('tabindex', '0'); mark.setAttribute('aria-label', shape.tooltip);
+              mark.setAttribute('tabindex', '0'); mark.setAttribute(AL, shape.tooltip);
               let markPtrType = '';
               on(mark, 'pointerdown', e => { markPtrType = e.pointerType || ''; });
               const show = () => {
@@ -1387,7 +1403,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
               const row = rowsById.get(shape.row);
               if (row) {
                 mark.setAttribute('role', 'button');
-                on(mark, 'click', e => {
+                on(mark, CLK, e => {
                   if (markPtrType === 'touch') {
                     e.stopPropagation();
                     if (activeTouchMark !== mark) { show(); activeTouchMark = mark; return; }
@@ -1397,7 +1413,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
                 });
                 on(mark, 'keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showDetails(row, mark); } });
               } else {
-                on(mark, 'click', e => { e.stopPropagation(); if (activeTouchMark === mark) hide(); else { show(); activeTouchMark = mark; } });
+                on(mark, CLK, e => { e.stopPropagation(); if (activeTouchMark === mark) hide(); else { show(); activeTouchMark = mark; } });
               }
             }
             if (shape.interaction || shape.toggle_series) interactive.push(mark); else svg.append(mark);
@@ -1428,8 +1444,8 @@ export function renderDashboardCore(document, root, data, actions = {}) {
         const openIds = Array.isArray(r.open_ids) ? r.open_ids : [];
         const hasOpen = openIds.length > 0, hasClosed = Boolean(boundRow?.evidence?.length);
         if (!r.is_total && (hasOpen || hasClosed)) {
-          const rbtn = button(r.name, 'row-button', { 'aria-label': 'Source deals for ' + r.name });
-          on(rbtn, 'click', () => {
+          const rbtn = button(r.name, 'row-button', { [AL]: 'Source deals for ' + r.name });
+          on(rbtn, CLK, () => {
             const groups = [];
             if (hasOpen) groups.push({ title: 'Current open pipeline · ' + openIds.length + (openIds.length === 1 ? ' deal' : ' deals'), record_ids: openIds });
             if (hasClosed) groups.push(...boundRow.evidence);
@@ -1450,7 +1466,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
           else if (c.kind === 'delta') td.append(sp(c.text, 'fo-delta fo-delta--bare' + (c.verdict ? ' t-' + c.verdict : '')));
           else if (c.kind === 'status') td.append(sp(c.text, 'fo-status fo-status--' + (c.verdict || 'good')));
           else if (c.kind === 'spark' && c.points) {
-            const spSvg = svgEl('svg', { viewBox: '0 0 48 16', class: 'fo-chart fo-spark', 'aria-hidden': 'true' });
+            const spSvg = svgEl('svg', { viewBox: '0 0 48 16', class: 'fo-chart fo-spark', [AH]: 'true' });
             spSvg.append(svgEl('polyline', { points: c.points, class: 's' + (c.verdict === 'good' ? ' is-good' : c.verdict === 'bad' ? ' is-bad' : '') }));
             td.append(spSvg);
           } else {
@@ -1474,7 +1490,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     tableHeadBar.append(tableTitle, tableClose);
     disclosure.append(tableSummary);
     if (slot.display === 'both') disclosure.append(tableHeadBar);
-    const tableSearch = el('input', '', 'table-search', { 'aria-label': 'Search ' + card.title + ' rows' });
+    const tableSearch = el('input', '', 'table-search', { [AL]: 'Search ' + card.title + ' rows' });
     tableSearch.type = 'search'; tableSearch.placeholder = 'Find a row…';
     const wrapper = div('table-scroll'), table = el('table'), caption = el('caption', 'Select a row to inspect source deals.');
     const thead = el('thead'), tr = el('tr'), tbody = el('tbody'), noRows = pEl('No rows match this search.', 'search-empty');
@@ -1491,8 +1507,8 @@ export function renderDashboardCore(document, root, data, actions = {}) {
           const td = el('td');
           if (i === 0) {
             const disp = row.cells[col.key].display;
-            const show = button(disp, 'row-button', { 'aria-label': 'Source deals for ' + disp + (row.cells.value ? ' · ' + row.cells.value.display : '') });
-            on(show, 'click', () => showDetails(row, show)); td.append(show);
+            const show = button(disp, 'row-button', { [AL]: 'Source deals for ' + disp + (row.cells.value ? ' · ' + row.cells.value.display : '') });
+            on(show, CLK, () => showDetails(row, show)); td.append(show);
           } else td.textContent = string(row.cells[col.key].display);
           rowEl.append(td);
         }
@@ -1502,20 +1518,20 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     }
     const setDealsOpen = (isOpen) => {
       disclosure.open = isOpen; disclosure.hidden = slot.display === 'table' ? false : !isOpen;
-      dealsBtn.setAttribute('aria-expanded', String(isOpen));
+      dealsBtn.setAttribute(AE, String(isOpen));
       if (isOpen ? !tablePopulated : true) fillTable();
     };
-    on(dealsBtn, 'click', () => { hideUiTip(); setDealsOpen(!disclosure.open); if (disclosure.open) reveal(disclosure); });
-    on(tableClose, 'click', () => { setDealsOpen(false); safeFocus(dealsBtn, { preventScroll: true }); });
+    on(dealsBtn, CLK, () => { hideUiTip(); setDealsOpen(!disclosure.open); if (disclosure.open) reveal(disclosure); });
+    on(tableClose, CLK, () => { setDealsOpen(false); safeFocus(dealsBtn, { preventScroll: true }); });
     on(disclosure, 'toggle', () => {
       if (slot.display !== 'table') disclosure.hidden = !disclosure.open;
-      dealsBtn.setAttribute('aria-expanded', String(disclosure.open));
+      dealsBtn.setAttribute(AE, String(disclosure.open));
       if (disclosure.open && !tablePopulated) fillTable();
     });
     on(tableSearch, 'input', () => { searchTerm = tableSearch.value.trim().toLowerCase(); fillTable(); });
     for (const col of card.table.columns) {
-      const th = el('th', '', '', { 'aria-sort': 'none', scope: 'col' }), sort = button(col.label, '', { 'aria-label': col.label });
-      on(sort, 'click', () => {
+      const th = el('th', '', '', { 'aria-sort': 'none', scope: 'col' }), sort = button(col.label, '', { [AL]: col.label });
+      on(sort, CLK, () => {
         ascending = sortKey === col.key ? !ascending : true; sortKey = col.key;
         tableRows.sort((a, b) => {
           const l = a.cells[sortKey].value, r = b.cells[sortKey].value;
@@ -1528,6 +1544,11 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     }
     thead.append(tr); table.append(caption, thead, tbody); wrapper.append(table); disclosure.append(tableSearch, wrapper, noRows);
     if (slot.display !== 'chart') section.append(disclosure);
+    if (slot.metric === 'coverage' && gBtn && data.goals_entry_points?.missing_q1_goal) {
+      const ep = data.goals_entry_points, tp = ep.target_period || 'next quarter', q1 = div('fo-q1-goal-callout', { role: 'status' });
+      q1.append(sp(ep.missing_q1_callout || `No ${tp} goal configured`), gBtn(`Set ${tp} target →`, 'fo-q1-goal-btn', 'next'));
+      section.append(q1);
+    }
     if (sectionProv) section.append(sectionProv);
 
     const choose = (choice) => {
@@ -1538,7 +1559,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
         if (!lensBtns.length) {
           for (const l of choice.lenses) {
             const lb = button(l.label, '', { role: 'radio', 'data-lens': l.id, 'aria-checked': String(l.id === (lens?.id || activeLensId)) });
-            on(lb, 'click', () => {
+            on(lb, CLK, () => {
               if (activeLensId === l.id) return;
               activeLensId = l.id;
               choose(activeChoice);
@@ -1561,7 +1582,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
             const u = lens.units[key];
             if (!u) continue;
             const ub = button(u.label, '', { role: 'radio', 'data-unit': key, 'aria-checked': String(key === activeUnit) });
-            on(ub, 'click', () => {
+            on(ub, CLK, () => {
               if (activeUnit === key) return;
               unitByLens[lens.id] = key;
               choose(activeChoice);
@@ -1606,7 +1627,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     const resetCard = () => {
       activeLensId = card.default_lens || 'momentum';
       for (const k of Object.keys(unitByLens)) delete unitByLens[k];
-      for (const item of toggles) item.button.setAttribute('aria-pressed', String(item.id === card.explorer.default));
+      for (const item of toggles) item.button.setAttribute(AP, String(item.id === card.explorer.default));
       if (selector) {
         for (const o of selector.options) o.selected = false;
         [...selector.options].find(o => o.value === card.explorer.default).selected = true;

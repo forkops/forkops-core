@@ -68,6 +68,11 @@ html[data-theme="dark"] :is(.fo-gd, .fo-gd-toast-host),
 }
 
 @media (min-width: 1050px) {
+  body.is-forecast-surface.is-fullscreen main:has(.fo-gd-split.is-open:not(.is-viewer)),
+  body.is-forecast-surface main:has(.fo-gd-split.is-open:not(.is-viewer)),
+  main:has(.fo-gd-split.is-open:not(.is-viewer)) {
+    max-width: min(100%, 1280px);
+  }
   .fo-gd-split.is-open:not(.is-viewer):has(.fo-gd-side) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(540px, 52%);
@@ -77,6 +82,11 @@ html[data-theme="dark"] :is(.fo-gd, .fo-gd-toast-host),
     display: block;
     width: 100%;
     min-width: 0;
+  }
+  .fo-gd-split.is-open:not(.is-viewer) .fo-gd-side[inert] {
+    opacity: 0.55;
+    pointer-events: none;
+    transition: opacity 0.16s ease;
   }
   .fo-gd-split.is-open:not(.is-viewer) .fo-gd-side + .fo-gd {
     border-left: 1px solid var(--line);
@@ -92,6 +102,55 @@ html[data-theme="dark"] :is(.fo-gd, .fo-gd-toast-host),
   .fo-gd-split.is-open:not(.is-viewer) .fo-gd-side + .fo-gd .sheet .body {
     flex: 1;
   }
+}
+
+button.badge.is-sample,
+button.fo-sample-flag {
+  cursor: pointer;
+}
+button.badge.is-sample:hover,
+button.fo-sample-flag:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+button.fo-sample-flag::after {
+  content: " \203A";
+}
+.fo-goals-cta,
+.fo-add-rep-quotas,
+.fo-q1-goal-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: 550 13px/18px var(--font-sans, "Instrument Sans", sans-serif);
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+.fo-goals-cta:hover,
+.fo-add-rep-quotas:hover,
+.fo-q1-goal-btn:hover {
+  background: var(--stone, var(--grid));
+  border-color: var(--ink);
+}
+.fo-add-rep-quotas {
+  margin-top: 8px;
+}
+.fo-q1-goal-callout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 8px 12px;
+  border: 1px dashed var(--ghost);
+  border-radius: 6px;
+  font: 400 13px/18px var(--font-sans, "Instrument Sans", sans-serif);
+  color: var(--muted);
 }
 
 .fo-gd {
