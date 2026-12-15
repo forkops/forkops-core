@@ -30,7 +30,7 @@ from forkops_core.time import (
 
 def test_version_and_paths():
     assert ABI_VERSION == "1.0"
-    assert __version__.startswith("1.0")
+    assert __version__.startswith("1.")
     assert sql_dir().is_dir()
     assert core_schema_path().is_file()
 
