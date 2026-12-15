@@ -24,12 +24,6 @@ params:
   default: null
   options_query: null
   scope: global
-- name: quarter
-  label: Fiscal Quarter (e.g. FY27 Q3)
-  type: period
-  default: null
-  options_query: null
-  scope: global
 - name: review_cadence
   label: Review Cadence (qbr or mbr)
   type: string

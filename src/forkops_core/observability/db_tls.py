@@ -67,8 +67,23 @@ def resolve_postgres_tls(
     return make_conninfo(**params), tls_kwargs
 
 
+_TCP_KEEPALIVE_DEFAULTS: dict[str, int] = {
+    "keepalives": 1,
+    "keepalives_idle": 30,
+    "keepalives_interval": 10,
+    "keepalives_count": 3,
+}
+
+
 def connect_postgres(conninfo: str, **kwargs: Any) -> psycopg.Connection[Any]:
-    """Open a psycopg connection with safe vanilla Postgres TLS defaults."""
+    """Open a psycopg connection with safe vanilla Postgres TLS and TCP keepalive defaults."""
     clean_conninfo, tls_kwargs = resolve_postgres_tls(conninfo)
-    merged: dict[str, Any] = {**tls_kwargs, **kwargs}
+    params = conninfo_to_dict(clean_conninfo)
+    host = str(params.get("host") or "").strip()
+    keepalive_kwargs: dict[str, Any] = {}
+    if not host.startswith("/"):
+        for k, v in _TCP_KEEPALIVE_DEFAULTS.items():
+            if k not in params and k not in kwargs:
+                keepalive_kwargs[k] = v
+    merged: dict[str, Any] = {**keepalive_kwargs, **tls_kwargs, **kwargs}
     return psycopg.connect(clean_conninfo, **merged)

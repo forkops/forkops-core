@@ -155,7 +155,9 @@ export function table(containerEl, specOrBlock, ctxOrRows) {
     const cfField = block.cross_filter?.field || null, canRowCf = Boolean(cfField && typeof ctx.onCrossFilterChange === 'function');
     const canRowDrill = !canRowCf && block.drilldown !== false && typeof ctx.onOpenDeals === 'function';
     const numCls = (c, f) => (c.align === 'right' || NUM_FMTS.has(f)) ? 'fv-num' : undefined;
-    const txt = v => isUnavailable(v) ? 'Unavailable' : String(v);
+    const DASH = '\u2014', emp = v => v == null || v === '';
+    const txt = v => emp(v) ? DASH : isUnavailable(v) ? 'Unavailable' : String(v);
+    const cell = (v, f) => emp(v) ? DASH : formatMeasure(v, f);
     for (const row of visible) {
       const hasRowCf = Boolean(canRowCf && row && Object.hasOwn(row, cfField) && row[cfField] != null);
       const cfVal = hasRowCf ? row[cfField] : null;
@@ -185,7 +187,7 @@ export function table(containerEl, specOrBlock, ctxOrRows) {
               on: { click: e => (safeUrl ? ctx.onOpenLink && (e.preventDefault(), ctx.onOpenLink(safeUrl)) : ctx.onOpenDeals(dealIds, text)) },
             }));
           } else td.textContent = text;
-        } else if (fmt === 'badge') td.appendChild(el(doc, 'span', { className: 'fv-badge', text: txt(raw) }));
+        } else if (fmt === 'badge') emp(raw) ? (td.textContent = DASH) : td.appendChild(el(doc, 'span', { className: 'fv-badge', text: txt(raw) }));
         else if (fmt === 'sparkline') {
           const sp = renderCellSparkline(doc, raw);
           if (sp) { td.setAttribute('aria-label', 'Trend ' + sp.first + ' to ' + sp.last); td.appendChild(sp.svg); }
@@ -194,8 +196,8 @@ export function table(containerEl, specOrBlock, ctxOrRows) {
           const n = toFinite(raw), pct = n !== null ? Math.min(100, Math.max(0, (Math.abs(n) / (barMax.get(c.field) || 1)) * 100)) : 0;
           const fill = el(doc, 'div', 'fv-bar-fill');
           fill.style.width = pct.toFixed(1) + '%';
-          td.appendChild(el(doc, 'div', 'fv-bar-cell', el(doc, 'div', 'fv-bar-track', fill), el(doc, 'span', { className: 'fv-num', text: formatMeasure(raw, 'number') })));
-        } else td.textContent = formatMeasure(raw, fmt);
+          td.appendChild(el(doc, 'div', 'fv-bar-cell', el(doc, 'div', 'fv-bar-track', fill), el(doc, 'span', { className: 'fv-num', text: cell(raw, 'number') })));
+        } else td.textContent = cell(raw, fmt);
         if (baseCls === 'fv-cell-trunc' && td.textContent) td.setAttribute('data-full-text', td.textContent);
         tr.appendChild(td);
       }

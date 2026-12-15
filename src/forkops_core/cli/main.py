@@ -47,6 +47,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_pull = sub.add_parser("pull", help="Pull an official package or workspace fork into a Git directory.")
     p_pull.add_argument("package", help="Package slug (e.g. revenue_pulse, ml_forecast, or fork slug).")
     p_pull.add_argument("--version", default=None, help="Specific immutable version (e.g. v2).")
+    p_pull.add_argument(
+        "--fork",
+        default=None,
+        help="Scaffold a clean Cloud-pushable L1/L2 fork under this slug (omits engine/*.py).",
+    )
     p_pull.add_argument("--dir", default=".", help="Parent directory to place <package>/ into.")
     p_pull.add_argument("--database-url", default=None, help="Local PostgreSQL connection string.")
     p_pull.add_argument("--team-id", default=None, help="Workspace UUID.")
@@ -58,6 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_test.add_argument("--database-url", default=None, help="Optional PostgreSQL URL for live Gate-2 EXPLAIN.")
     p_test.add_argument("--team-id", default=None, help="Workspace UUID.")
     p_test.add_argument("--visual", action="store_true", help="Run optional Playwright visual check ([renderer] extra).")
+    p_test.add_argument("--pytest", action="store_true", help="Require pytest to be installed when <dir>/tests/ exists.")
     p_test.add_argument("--no-pytest", action="store_true", help="Skip pytest discovery inside <dir>/tests/.")
 
     # push
@@ -116,6 +122,7 @@ def main(argv: list[str] | None = None) -> int:
         return run_pull(
             package=args.package,
             version=args.version,
+            fork=args.fork,
             out_dir=args.dir,
             database_url=args.database_url,
             team_id=_opt_uuid(args.team_id),
@@ -128,6 +135,7 @@ def main(argv: list[str] | None = None) -> int:
             team_id=_opt_uuid(args.team_id),
             visual=bool(args.visual),
             run_pytest=not bool(args.no_pytest),
+            require_pytest=bool(args.pytest),
         )
     if args.command == "push":
         return run_push(

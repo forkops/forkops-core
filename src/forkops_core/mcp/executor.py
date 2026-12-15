@@ -10,7 +10,9 @@ from __future__ import annotations
 import base64
 import gzip
 import json
+import re
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import nullcontext
 from copy import deepcopy
 from datetime import date, datetime
 from decimal import Decimal
@@ -22,7 +24,7 @@ from forkops_core.db.reader import QueryError, Reader
 from forkops_core.db.sql_query import execute_datasets
 from forkops_core.mcp import app_shell, geo_packs, sync_refresh
 from forkops_core.mcp.revenue_presentation import dashboard_builder
-from forkops_core.packages import base_datasets
+from forkops_core.packages import base_datasets, config_hooks
 from forkops_core.packages.access import AccessDeniedError, PackageAccessStore, validate_row_scope
 from forkops_core.packages.compiler import classify_package_tier, compute_spec_sha256, dir_to_spec
 from forkops_core.packages.errors import PackageError, package_name
@@ -349,6 +351,39 @@ def _build_deals_index(reader: Reader, row_scope: Mapping[str, str]) -> tuple[di
     return index, total, truncated
 
 
+def _are_stock_views_modified(
+    rec: Mapping[str, Any],
+    engine_target: str,
+    views: Sequence[Mapping[str, Any]],
+) -> bool:
+    """Return True when a fork or draft customizes any stock view's blocks, layout, title, or code."""
+    if rec.get("is_official") and not rec.get("is_draft"):
+        return False
+    if engine_target not in OFFICIAL_PACKAGE_NAMES:
+        return False
+    try:
+        base_views = load_official_spec(engine_target).get("views") or []
+    except Exception:
+        return False
+
+    def _sig(vlist: Sequence[Mapping[str, Any]]) -> list[tuple[Any, ...]]:
+        return [
+            (
+                str(v.get("id") or ""),
+                str(v.get("title") or ""),
+                view_mode(v),
+                json.dumps(v.get("blocks") or [], sort_keys=True, default=str),
+                str(v.get("html") or ""),
+                str(v.get("css") or ""),
+                str(v.get("js") or ""),
+            )
+            for v in vlist
+            if isinstance(v, Mapping)
+        ]
+
+    return _sig(views) != _sig(base_views)
+
+
 def _resolve_active_scenario(
     spec: Mapping[str, Any],
     scenario_id: str | None,
@@ -504,6 +539,109 @@ def _strip_heavy_lineage(obj: Any, *, max_list: int = 30) -> Any:
     return obj
 
 
+_WATERFALL_OUTPUT_IDS: frozenset[str] = frozenset({
+    "revenue_bridge",
+    "call_movement_summary",
+    "wow_waterfall",
+})
+
+
+def _trim_waterfall_rows(rows: Sequence[Any], *, max_rows: int) -> list[Any]:
+    """Preserve start, closed_won/closed_lost, and end/total cap rows when compacting waterfall bridges."""
+    items = list(rows)
+    if len(items) <= max_rows:
+        return items
+    keep_idx: set[int] = {0, len(items) - 1}
+    for i, r in enumerate(items):
+        if isinstance(r, Mapping):
+            sid = str(r.get("step_id") or "").lower()
+            stype = str(r.get("step_type") or "").lower()
+            if stype in {"start", "total", "end"} or sid in {
+                "start_open", "starting_open", "closed_won", "closed_lost", "end_open", "ending_open"
+            }:
+                keep_idx.add(i)
+    for i in range(len(items)):
+        if len(keep_idx) >= max_rows:
+            break
+        keep_idx.add(i)
+    return [items[i] for i in sorted(keep_idx)]
+
+
+def _resolve_sql_hooks(
+    config: Mapping[str, Any] | None,
+    *,
+    extends: str | None,
+    sql_datasets: Mapping[str, Mapping[str, Any]],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Resolve Layer-3 SQL compute hooks (`config_hooks.py`) from executed `sql_datasets`.
+
+    Returns `(resolved_hooks, effective_config_overrides)` for both `revenue_pulse` and `BASE_ENGINE_NAMES`.
+    """
+    if not isinstance(config, Mapping) or not sql_datasets:
+        return {}, {}
+    bindings = config_hooks.extract_active_config_sql_hooks(config, extends=extends)
+    if not bindings:
+        return {}, {}
+
+    resolved: dict[str, Any] = {}
+    cfg_overrides: dict[str, Any] = {}
+    allowed_sets: list[frozenset[str]] = []
+    custom_play_batches: list[tuple[str, list[dict[str, Any]]]] = []
+
+    for binding in bindings:
+        ds = sql_datasets.get(binding.query_ref)
+        if not isinstance(ds, Mapping) or ds.get("error"):
+            continue
+        rows = list(ds.get("rows") or ())
+        if binding.hook_kind == config_hooks.HOOK_KIND_DEAL_FILTER:
+            allowed_sets.append(
+                config_hooks.parse_sql_deal_filter_rows(rows, query_ref=binding.query_ref)
+            )
+        elif binding.hook_kind == config_hooks.HOOK_KIND_CUSTOM_PLAY:
+            parsed_plays = config_hooks.parse_sql_custom_play_rows(rows, query_ref=binding.query_ref)
+            custom_play_batches.append((binding.query_ref, parsed_plays))
+        elif binding.hook_kind == config_hooks.HOOK_KIND_STAGE_WEIGHTS:
+            weights = config_hooks.parse_sql_stage_weights_rows(rows, query_ref=binding.query_ref)
+            if weights:
+                resolved["stage_weights"] = weights
+                cov_ov = dict(cfg_overrides.get("coverage") or {})
+                cov_ov["stage_weights"] = {str(k): float(v) for k, v in weights.items()}
+                cov_ov["weighting"] = "stage_weights"
+                cfg_overrides["coverage"] = cov_ov
+        elif binding.hook_kind == config_hooks.HOOK_KIND_PACING_CURVE:
+            parsed_curve = config_hooks.parse_sql_pacing_curve_rows(rows, query_ref=binding.query_ref)
+            resolved["pacing_curve"] = parsed_curve
+            resolved["pacing_curve_rows"] = rows
+            resolved["pacing_curve_query_ref"] = binding.query_ref
+            if parsed_curve.get("shape") == "monthly_weights":
+                pacing_ov = dict(cfg_overrides.get("pacing") or {})
+                pacing_ov["curve"] = {
+                    "type": "monthly_weights",
+                    "weights": [float(w) for w in parsed_curve["weights"]],
+                }
+                cfg_overrides["pacing"] = pacing_ov
+            elif parsed_curve.get("shape") == "day_points":
+                pacing_ov = dict(cfg_overrides.get("pacing") or {})
+                pacing_ov["curve"] = {
+                    "type": "day_points",
+                    "points": [
+                        {"day": int(pt["day"]), "cum_pct": float(pt["cum_pct"])}
+                        for pt in parsed_curve["points"]
+                    ],
+                }
+                cfg_overrides["pacing"] = pacing_ov
+
+    if allowed_sets:
+        combined_allowed = allowed_sets[0]
+        for s in allowed_sets[1:]:
+            combined_allowed = combined_allowed & s
+        resolved["allowed_deal_ids"] = combined_allowed
+    if custom_play_batches:
+        resolved["custom_play_rows"] = custom_play_batches
+
+    return resolved, cfg_overrides
+
+
 def _compact_narrative_outputs(outputs: Any, *, max_list: int = 6) -> Any:
     """Keep all declared outputs' key numbers/headlines while dropping bulky nested arrays & repeated boilerplate."""
     if not isinstance(outputs, list):
@@ -611,10 +749,15 @@ def _compact_narrative_outputs(outputs: Any, *, max_list: int = 6) -> Any:
     compacted: list[Any] = []
     for item in outputs:
         if isinstance(item, Mapping):
+            oid = str(item.get("id") or "")
             entry: dict[str, Any] = {}
             for k, v in item.items():
                 if k in {"id", "title", "columns", "row_count"}:
                     entry[k] = v
+                elif k == "rows" and isinstance(v, list) and oid in _WATERFALL_OUTPUT_IDS:
+                    cap_n = max(max_list, 9) if max_list >= 6 else max(max_list, 6)
+                    trimmed_rows = _strip_heavy_lineage(_trim_waterfall_rows(v, max_rows=cap_n), max_list=cap_n)
+                    entry[k] = [_prune(row) for row in trimmed_rows]
                 else:
                     entry[k] = _prune(_strip_heavy_lineage(v, max_list=max_list))
             compacted.append(entry)
@@ -760,13 +903,19 @@ def _build_ui_narrative(
                 })
             else:
                 rows = item.get("rows")
+                oid = str(item.get("id") or "")
+                kept_rows = (
+                    _trim_waterfall_rows(rows, max_rows=6)
+                    if isinstance(rows, list) and oid in _WATERFALL_OUTPUT_IDS
+                    else (list(rows)[:2] if isinstance(rows, list) else None)
+                )
                 summarized.append(
                     json_safe({
                         "id": item.get("id"),
                         "title": item.get("title"),
                         **({"columns": item["columns"]} if "columns" in item else {}),
                         **({"row_count": item["row_count"]} if "row_count" in item else {}),
-                        **({"rows": list(rows)[:2]} if isinstance(rows, list) else {}),
+                        **({"rows": kept_rows} if kept_rows is not None else {}),
                     })
                 )
         clean["outputs"] = summarized
@@ -841,19 +990,38 @@ def execute_package(
     spec_queries = all_spec_queries(spec)
     sql_datasets: dict[str, dict[str, Any]] = {}
     if spec_queries and getattr(reader, "conn", None) is not None:
-        query_list = [
-            {
-                "name": q["name"],
-                "sql": q["sql"],
-                "params": {**(q.get("defaults") or {}), **params_dict},
+        query_list = []
+        for q in spec_queries:
+            sql_text = str(q["sql"])
+            declared_params = set(re.findall(r"%\(([a-zA-Z_][a-zA-Z0-9_]*)\)s", sql_text))
+            query_defaults = q.get("defaults") or {}
+            bound_params = {
+                **{k: v for k, v in query_defaults.items() if k in declared_params},
+                **{k: v for k, v in params_dict.items() if k in declared_params},
             }
-            for q in spec_queries
-        ]
+            query_list.append(
+                {
+                    "name": q["name"],
+                    "sql": sql_text,
+                    "params": bound_params,
+                }
+            )
         sql_datasets = execute_datasets(reader, query_list, row_scope=row_scope)
 
-    # 2. Execute canonical server-side Python compute engine.
+    # 2. Resolve Layer-3 SQL compute hooks (`config_hooks.py`) and execute canonical Python engine.
     extends_slug = (rec["extends"] or "").split("@", 1)[0]
     engine_target = slug if slug in OFFICIAL_PACKAGE_NAMES else extends_slug
+    resolved_sql_hooks, hook_cfg_overrides = _resolve_sql_hooks(
+        merged_config,
+        extends=rec["extends"] or (f"{slug}@v1" if slug in OFFICIAL_PACKAGE_NAMES else None),
+        sql_datasets=sql_datasets,
+    )
+    effective_config = deepcopy(merged_config)
+    for hk, hv in hook_cfg_overrides.items():
+        if isinstance(hv, Mapping) and isinstance(effective_config.get(hk), Mapping):
+            effective_config[hk] = {**effective_config[hk], **hv}
+        else:
+            effective_config[hk] = deepcopy(hv)
     freshness = sync_refresh.check_refresh_status(reader)
 
     views = list(spec.get("views") or [])
@@ -891,7 +1059,8 @@ def execute_package(
             quarter=str(period_arg) if period_arg else None,
             as_of=as_of_arg,
             compare=compare_arg if compare_arg in {"month", "quarter", "year"} else "quarter",
-            config=merged_config,
+            config=effective_config,
+            sql_hook_results=resolved_sql_hooks or None,
         )
         as_of_str = str(rp_res.get("as_of") or as_of_str)
         pipeline_id_val = rp_res.get("pipeline_id") or pipeline_id_val
@@ -903,7 +1072,7 @@ def execute_package(
             rp_bundle = dashboard_builder.build_revenue_pulse_bundle(
                 reader,
                 rp_res,
-                config=merged_config,
+                config=effective_config,
                 resolved_theme=resolve_theme(spec.get("theme")),
                 effective_title=str(spec.get("title") or slug),
                 citation=rec["citation"],
@@ -944,11 +1113,11 @@ def execute_package(
                 as_of_arg = local_date(latest_snap["taken_at"], timezone_name=tz_name).isoformat()
         eng_res = eng.compute_fn(
             reader,
-            config=merged_config,
+            config=effective_config,
             params={**params_dict, **({"period": period_arg} if period_arg else {})},
             row_scope=row_scope,
             as_of=str(as_of_arg) if as_of_arg else None,
-            sql_hook_results=sql_datasets or None,
+            sql_hook_results=resolved_sql_hooks or None,
         )
         as_of_str = str(eng_res.get("as_of") or as_of_str)
         if isinstance(eng_res.get("headline"), str) and eng_res["headline"].strip():
@@ -1057,6 +1226,21 @@ def execute_package(
     active_view_obj = next((v for v in views if v.get("id") == active_view), views[0])
     loaded_geo = geo_packs.collect_view_geo_packs(active_view_obj)
 
+    # Deduplicate redundant payload blobs (`queries` aliases `datasets` in package-v2-payload.js;
+    # native Revenue Pulse renders strictly from `base_dashboard` when no sandbox/editorial view exists).
+    has_custom_sandbox = any(view_mode(v) in {"sandbox", "editorial"} for v in views)
+    native_rp_only = (
+        base_dashboard_data is not None
+        and engine_target == "revenue_pulse"
+        and not has_custom_sandbox
+    )
+    if base_dashboard_data is not None and isinstance(base_dashboard_data.get("cards"), Mapping):
+        base_card_keys = set(base_dashboard_data["cards"].keys())
+        dedup_starter_cards = {k: v for k, v in starter_cards_data.items() if k not in base_card_keys}
+    else:
+        dedup_starter_cards = starter_cards_data
+    stock_views_modified = _are_stock_views_modified(rec, engine_target, views)
+
     ui_payload = json_safe(
         {
             "schema_version": 2,
@@ -1097,11 +1281,11 @@ def execute_package(
                 if isinstance(p, Mapping) and p.get("name")
             ],
             "params": params_dict,
-            "starter_metrics": starter_metrics_data,
-            "starter_cards": starter_cards_data,
+            "starter_metrics": {} if native_rp_only else starter_metrics_data,
+            "starter_cards": dedup_starter_cards,
             "base_dashboard": base_dashboard_data,
             "datasets": combined_datasets,
-            "queries": combined_datasets,
+            "queries": {} if native_rp_only else combined_datasets,
             "deals_by_id": deals_index,
             "deals_truncated": deals_truncated,
             "deal_count": deal_count,
@@ -1126,6 +1310,7 @@ def execute_package(
             "headline": headline,
             "draft": rec["draft_info"],
             "extends": rec["extends"],
+            **({"stock_views_modified": True} if stock_views_modified else {}),
             "selection": sel_dict or None,
             "theme": resolve_theme(spec.get("theme")),
         }
@@ -1316,7 +1501,7 @@ def get_pipeline_movement_range(
 
 
 def get_recorded_run(reader: Reader, run_id: str) -> dict[str, Any]:
-    """Fetch a persisted `package_runs` row strictly scoped to the caller's tenant and row_scope."""
+    """Fetch a persisted `package_runs` row strictly scoped to the caller's tenant, RLS, and row_scope."""
     try:
         rid = UUID(str(run_id).strip())
     except ValueError:
@@ -1324,24 +1509,69 @@ def get_recorded_run(reader: Reader, run_id: str) -> dict[str, Any]:
     if getattr(reader, "conn", None) is None:
         raise QueryError("Persisted run history requires a PostgreSQL-backed workspace.")
 
-    row = reader.conn.execute(
-        """
-        SELECT run_id, package_name, package_version, scenario_name, params, selection,
-               row_scope, executed_by_user_id, executed_by_email, snapshot_id,
-               status, headline, outputs, payload_bytes, started_at, completed_at
-        FROM public.package_runs
-        WHERE team_id = %s AND run_id = %s
-        """,
-        (reader.team_id, rid),
-    ).fetchone()
+    rls_ctx = reader.rls_scope() if hasattr(reader, "rls_scope") else nullcontext()
+    with rls_ctx:
+        row = reader.conn.execute(
+            """
+            SELECT run_id, package_name, package_version, scenario_name, params, selection,
+                   row_scope, executed_by_user_id, executed_by_email, snapshot_id,
+                   status, headline, outputs, payload_bytes, started_at, completed_at
+            FROM public.package_runs
+            WHERE team_id = %s AND run_id = %s
+            """,
+            (reader.team_id, rid),
+        ).fetchone()
     if row is None:
         raise QueryError(f"Package run '{rid}' was not found in this workspace.")
 
-    # Non-owners cannot inspect runs executed under a different row_scope or by another owner.
-    if reader.actor_role != "owner":
-        run_scope = dict(row.get("row_scope") or {})
-        caller_scope = validate_row_scope(reader.actor.row_scope)
-        if run_scope != caller_scope:
-            raise AccessDeniedError("Cannot access a package run executed under a different row_scope.")
+    actor = getattr(reader, "actor", None)
+    actor_uid = getattr(actor, "actor_user_id", None) if actor is not None else getattr(reader, "user_id", None)
+    run_uid = row.get("executed_by_user_id")
+    is_own_run = actor_uid is not None and run_uid is not None and str(run_uid) == str(actor_uid)
+
+    perm_sync = bool(
+        getattr(reader, "permission_aware_sync", False)
+        or (actor is not None and getattr(actor, "permission_aware_sync", False))
+    )
+    if perm_sync and not is_own_run:
+        raise AccessDeniedError(
+            "Under permission-aware sync, callers may only inspect package runs they executed."
+        )
+
+    # Non-owners cannot inspect another user's unscoped runs or runs outside an active package_members row_scope.
+    if reader.actor_role != "owner" and not is_own_run:
+        run_scope = validate_row_scope(row.get("row_scope") or {})
+        if not run_scope:
+            raise AccessDeniedError("Non-owners cannot access another user's unscoped package run.")
+        pkg_slug = str(row.get("package_name") or "").strip()
+        actor_email = (
+            getattr(actor, "actor_email", None) or getattr(reader, "actor_email", None) or ""
+        ).strip().lower()
+        pm_match = False
+        if pkg_slug and (actor_uid is not None or actor_email):
+            pm_rows = reader.conn.execute(
+                """
+                SELECT row_scope
+                FROM public.package_members
+                WHERE team_id = %s
+                  AND package_name = %s
+                  AND status = 'active'
+                  AND row_scope <> '{}'::jsonb
+                  AND (
+                    (%s::uuid IS NOT NULL AND user_id = %s::uuid)
+                    OR (%s <> '' AND lower(member_email) = %s)
+                  )
+                """,
+                (reader.team_id, pkg_slug, actor_uid, actor_uid, actor_email, actor_email),
+            ).fetchall()
+            for pm in pm_rows:
+                pm_scope = validate_row_scope(pm.get("row_scope") or {})
+                if pm_scope and pm_scope == run_scope:
+                    pm_match = True
+                    break
+        if not pm_match:
+            raise AccessDeniedError(
+                "Cannot access a package run without an active matching non-empty package_members row_scope."
+            )
 
     return json_safe(dict(row))

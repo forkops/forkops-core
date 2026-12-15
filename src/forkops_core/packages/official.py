@@ -107,8 +107,7 @@ def register_official_base_engines(*, force: bool = False) -> None:
             compute_fn=hf.compute_human_forecast,
             params=(
                 {"name": "as_of", "label": "As-of Date (YYYY-MM-DD)", "type": "date", "default": None, "scope": "global"},
-                {"name": "fiscal_period", "label": "Fiscal Period (e.g. FY27 Q4)", "type": "period", "default": None, "scope": "global"},
-                {"name": "period", "label": "Period Alias (e.g. FY27 Q4)", "type": "period", "default": None, "scope": "global"},
+                {"name": "period", "label": "Fiscal Period (e.g. FY27 Q4)", "type": "period", "default": None, "scope": "global"},
                 {"name": "cycle_key", "label": "Forecast Cycle Key", "type": "string", "default": None, "scope": "global"},
             ),
         ),
@@ -138,7 +137,6 @@ def register_official_base_engines(*, force: bool = False) -> None:
             params=(
                 {"name": "as_of", "label": "As-of Date (YYYY-MM-DD)", "type": "date", "default": None, "scope": "global"},
                 {"name": "period", "label": "Fiscal Period (e.g. FY27 Q4)", "type": "period", "default": None, "scope": "global"},
-                {"name": "quarter", "label": "Fiscal Quarter (e.g. FY27 Q4)", "type": "period", "default": None, "scope": "global"},
             ),
         ),
         BaseEngine(
@@ -166,7 +164,6 @@ def register_official_base_engines(*, force: bool = False) -> None:
             params=(
                 {"name": "as_of", "label": "As-of Date (YYYY-MM-DD)", "type": "date", "default": None, "scope": "global"},
                 {"name": "period", "label": "Fiscal Period (e.g. FY27 Q3 or FY27 Nov)", "type": "period", "default": None, "scope": "global"},
-                {"name": "quarter", "label": "Fiscal Quarter (e.g. FY27 Q3)", "type": "period", "default": None, "scope": "global"},
                 {"name": "review_cadence", "label": "Review Cadence (qbr or mbr)", "type": "string", "default": None, "scope": "global"},
                 {"name": "period_mode", "label": "Period Mode (completed or in_flight)", "type": "string", "default": None, "scope": "global"},
             ),
@@ -198,7 +195,6 @@ def register_official_base_engines(*, force: bool = False) -> None:
             params=(
                 {"name": "as_of", "label": "As-of Date (YYYY-MM-DD)", "type": "date", "default": None, "scope": "global"},
                 {"name": "period", "label": "Fiscal Period (e.g. FY27 Q4)", "type": "period", "default": None, "scope": "global"},
-                {"name": "quarter", "label": "Fiscal Quarter (e.g. FY27 Q4)", "type": "period", "default": None, "scope": "global"},
                 {"name": "cycle_key", "label": "Forecast Cycle Key", "type": "string", "default": None, "scope": "global"},
             ),
         ),

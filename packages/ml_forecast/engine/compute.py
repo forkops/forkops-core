@@ -10,6 +10,7 @@ from forkops_core.packages.engine_helpers import (
     collect_won_deals,
     fiscal_quarter_label,
     float_opt,
+    is_history_syncing,
     load_active_goals_for_period,
     load_deal_history_stream,
     load_engine_semantic_profile,
@@ -54,7 +55,8 @@ def compute_ml_forecast(
     sym = fmt.currency_symbol(currency_code)
 
     state = {r["key"]: r["value"] for r in reader.rows("sync_state")}
-    selected_pipeline = cfg.get("pipeline") or state.get("hubspot.pipeline_id")
+    history_syncing = is_history_syncing(reader, state)
+    selected_pipeline = cfg.get("pipeline") or profile.get("default_pipeline_id") or state.get("hubspot.pipeline_id")
     effective_as_of = as_of or ((params or {}).get("as_of") if isinstance(params, Mapping) else None)
     as_of_date = to_date(effective_as_of) or datetime.now(TZ).date()
     requested_period = str(((params or {}).get("period") if isinstance(params, Mapping) else None) or "").strip()
@@ -117,9 +119,10 @@ def compute_ml_forecast(
             open_deals.append(d)
 
     if len(closed_deals) < 5:
+        sync_note = " (deal history sync in progress)" if history_syncing else ""
         return {
             "status": "cannot_compute",
-            "headline": f"Cannot compute forecast: only {len(closed_deals)} historical closed deal(s) (minimum 5 required).",
+            "headline": f"Cannot compute forecast: only {len(closed_deals)} historical closed deal(s) (minimum 5 required){sync_note}.",
             "as_of": as_of_date.isoformat(),
             "period": current_fq,
             "outputs": [
@@ -136,6 +139,10 @@ def compute_ml_forecast(
                 "model_tier": "cannot_compute",
                 "historical_closed_deals": len(closed_deals),
                 "minimum_required": 5,
+                "history_syncing": history_syncing,
+                "fiscal_year_start_month": fy_start_month,
+                "revenue_field": rev_field,
+                "currency_code": currency_code,
                 "applied_config": cfg,
             },
             "deal_ids": [],
@@ -534,6 +541,26 @@ def compute_ml_forecast(
             "won_deals": won_deal_rows,
             "won_deal_count": qtd_won_count,
             "range_distribution": landing_dist,
+            "exact_model_terms": [
+                {
+                    "hubspot_id": item["hubspot_id"],
+                    "amount": item["amount"],
+                    "prob": item["prob"],
+                    "expected_value": item["amount"] * item["prob"],
+                }
+                for item in scored_temp
+            ],
+            "exact_landing": {
+                "closed_won_qtd": closed_won_r,
+                "weighted_open": weighted_open_r,
+                "open_deal_count": len(open_deals),
+                "p10": p10_landing,
+                "p50": p50_landing,
+                "median": median_landing,
+                "p90": p90_landing,
+                "composite_p50": composite_p50,
+            },
+            "history_syncing": history_syncing,
             "calibration_note": (
                 f"Empirical Bayes stage+slip ({calibrator.calibration_tier}) with create-and-close "
                 "composite and historical pacing sanity check."

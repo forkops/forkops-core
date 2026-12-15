@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Mapping, Sequence
 from contextvars import ContextVar
-from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -22,7 +21,7 @@ from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from forkops_core.auth.local import LocalSingleTenantAuthProvider
 from forkops_core.db.reader import QueryError
 from forkops_core.db.sql_query import execute_query
-from forkops_core.goals.service import GoalValidationError, record_goal_version
+from forkops_core.goals.service import GoalValidationError, normalize_goal_amount, record_goal_version
 from forkops_core.mcp import (
     app_shell,
     demo_memory,
@@ -569,7 +568,7 @@ def create_server(
     ) -> CallToolResult:
         try:
             actor = _current_actor()
-            _require_cap(actor, "run")
+            _require_cap(actor, "draft")
             with provider.open_reader(actor) as reader:
                 if getattr(reader, "conn", None) is None:
                     raise QueryError(
@@ -809,6 +808,10 @@ def create_server(
             actor = _current_actor()
             _require_cap(actor, "run")
             with provider.open_reader(actor) as reader:
+                effective_scope = workspace_inspect.resolve_workspace_scope(
+                    reader,
+                    allow_blank_active_grant=True,
+                )
                 if getattr(reader, "conn", None) is not None:
                     # Query strictly through forkops_query.v_goals so Member Quota Visibility is enforced by Postgres!
                     clauses = ["1=1"]
@@ -828,10 +831,10 @@ def create_server(
                         f"FROM v_goals WHERE {' AND '.join(clauses)} "
                         "ORDER BY period, dimension_type, dimension_value"
                     )
-                    res = execute_query(reader, sql_text, params=qparams, row_scope=actor.row_scope)
+                    res = execute_query(reader, sql_text, params=qparams, row_scope=effective_scope)
                     rows = res.rows
                 else:
-                    # In-memory demo mode: apply identical Member Quota Visibility rules!
+                    # In-memory demo mode: apply identical Member Quota Visibility + row_scope rules!
                     active_ids = {(g["version_id"], g["row_id"]) for g in reader.rows("goal_active")}
                     rows = []
                     for r in reader.rows("goal_version_rows"):
@@ -843,9 +846,13 @@ def create_server(
                             continue
                         if metric and r.get("metric") != metric.strip().lower():
                             continue
-                        if actor.actor_role != "owner":
-                            if r.get("dimension_type") == "rep" and r.get("dimension_value", "").lower() != (actor.actor_email or ""):
-                                continue
+                        if not workspace_inspect._goal_matches_visibility(
+                            r,
+                            actor_role=actor.actor_role,
+                            actor_email=actor.actor_email,
+                            scope=effective_scope,
+                        ):
+                            continue
                         rows.append(
                             {
                                 "period": r["period"],
@@ -878,14 +885,19 @@ def create_server(
             actor = _current_actor()
             _require_cap(actor, "publish")
             require_writable(actor, action="set workspace goals")
+            if not isinstance(goals, list) or not goals:
+                raise GoalValidationError("Provide at least one goal entry in 'goals'.")
             parsed_rows: list[GoalRow] = []
-            for item in goals:
+            for idx, item in enumerate(goals):
+                if not isinstance(item, Mapping):
+                    raise GoalValidationError(f"goals[{idx}] must be an object.")
+                dim_type = str(item.get("dimension_type") or "team")
                 parsed_rows.append(
                     GoalRow(
                         period=str(item.get("period") or ""),
-                        dimension_type=str(item.get("dimension_type") or "team"),  # type: ignore[arg-type]
-                        dimension_value=str(item.get("dimension_value") or ("team" if item.get("dimension_type", "team") == "team" else "")),
-                        amount=Decimal(str(item.get("amount"))),
+                        dimension_type=dim_type,  # type: ignore[arg-type]
+                        dimension_value=str(item.get("dimension_value") or ("team" if dim_type == "team" else "")),
+                        amount=normalize_goal_amount(item.get("amount")),
                         metric=str(item.get("metric") or "closed_won"),
                         dimension_key=str(item.get("dimension_key") or ""),
                         pipeline_id=str(item["pipeline_id"]) if item.get("pipeline_id") else None,
@@ -985,7 +997,12 @@ def create_server(
             actor = _current_actor()
             if actor.is_demo:
                 raise AccessDeniedError("Zero-Auth Demo MCP is strictly read-only.")
-            if action in {"configure", "lock", "nudge"}:
+            act = str(action or "submit").strip().lower()
+            if act in {"submit", "link_thread"}:
+                _require_cap(actor, "run")
+                if actor.actor_role == "viewer":
+                    raise AccessDeniedError("Viewers cannot submit forecast calls or link Claude threads.")
+            elif act in {"configure", "lock", "nudge"}:
                 _require_cap(actor, "publish")
             else:
                 _require_cap(actor, "draft")

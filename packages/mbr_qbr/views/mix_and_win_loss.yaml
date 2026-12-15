@@ -44,3 +44,6 @@ blocks:
     label: Share Δ
     format: pts
     align: right
+  - field: low_sample
+    label: Low n
+    format: badge

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -23,6 +26,7 @@ from forkops_core.observability.db_tls import connect_postgres
 from forkops_core.packages.compiler import (
     CompileError,
     assert_cloud_push_allowed,
+    classify_package_tier,
     compute_spec_sha256,
     dir_to_spec,
     spec_to_dir,
@@ -33,18 +37,90 @@ from forkops_core.packages.store import PackageStore
 from forkops_core.packages.verifier import compile_and_verify
 from forkops_core.paths import builtin_packages_dir
 
+_FORK_SLUG_RE = re.compile(r"^[a-z][a-z0-9_]{0,127}\Z", re.ASCII)
+
+
+def _write_clean_fork(
+    *,
+    upstream_slug: str,
+    upstream_version: str,
+    upstream_spec: dict[str, Any],
+    fork_slug: str,
+    out_dir: Path | str,
+    context_yaml: str | None = None,
+    agent_md: str | None = None,
+    requires: dict[str, Any] | None = None,
+    out: Any,
+) -> int:
+    """Scaffold a clean L1/L2 fork directory (no `engine/*.py`, valid `extends`/`parent`, clean lock)."""
+    clean_fork = fork_slug.strip()
+    if not _FORK_SLUG_RE.fullmatch(clean_fork):
+        print(
+            f"Error: invalid --fork slug {fork_slug!r} (use lowercase letters, digits, underscores; start with a letter).",
+            file=sys.stderr,
+        )
+        return 2
+    if clean_fork in OFFICIAL_PACKAGE_NAMES:
+        print(
+            f"Error: --fork slug '{clean_fork}' cannot reuse a reserved official package name.",
+            file=sys.stderr,
+        )
+        return 2
+
+    fork_spec = deepcopy(upstream_spec)
+    upstream_citation = f"{upstream_slug}@{upstream_version}"
+    if upstream_slug in OFFICIAL_PACKAGE_NAMES:
+        fork_spec["extends"] = upstream_citation
+    elif not fork_spec.get("extends"):
+        fork_spec["extends"] = upstream_citation
+    fork_spec["parent"] = upstream_citation
+
+    report = compile_and_verify(fork_spec, reader=None)
+    tier = classify_package_tier(fork_spec, has_engine_py=False)
+    lock_manifest = {
+        "lock_version": 1,
+        "package": clean_fork,
+        "upstream": {"citation": upstream_citation},
+        "core_abi": ABI_VERSION,
+        "tier": tier,
+        "compiled_spec_sha256": compute_spec_sha256(fork_spec),
+        "health_contract_sha256": report.health_contract_sha256,
+        "health_contract": report.health_contract,
+    }
+    target = Path(out_dir).resolve() / clean_fork
+    spec_to_dir(
+        fork_spec,
+        name=clean_fork,
+        version="v1",
+        out_dir=target,
+        context_yaml=context_yaml,
+        lock_manifest=lock_manifest,
+        agent_md=agent_md,
+        requires=requires,
+    )
+    print(
+        f"Scaffolded {tier} fork '{clean_fork}@v1' (extends {fork_spec['extends']}) into {target}",
+        file=out,
+    )
+    return 0
+
 
 def run_pull(
     *,
     package: str,
     version: str | None = None,
+    fork: str | None = None,
     out_dir: Path | str = ".",
     database_url: str | None = None,
     team_id: UUID | None = None,
     api_url: str | None = None,
     stream: Any = None,
 ) -> int:
-    """Pull an official package or workspace fork into a lossless local Git directory."""
+    """Pull an official package or workspace fork into a lossless local Git directory.
+
+    When `fork` is given (e.g. `forkops pull revenue_pulse --fork my_rev_pulse`), scaffolds a
+    clean Cloud-pushable L1/L2 fork without `engine/*.py` or engine-coupled official tests.
+    """
     out = stream or sys.stdout
     slug = package.strip()
     target = Path(out_dir).resolve() / slug
@@ -55,6 +131,21 @@ def run_pull(
         if not src_dir.is_dir():
             print(f"Error: official package '{slug}' directory not found.", file=sys.stderr)
             return 1
+        if fork:
+            compiled = dir_to_spec(src_dir, validate=True)
+            agent_path = src_dir / "AGENT.md"
+            agent_md = agent_path.read_text(encoding="utf-8") if agent_path.is_file() else None
+            return _write_clean_fork(
+                upstream_slug=slug,
+                upstream_version=compiled.version,
+                upstream_spec=compiled.spec,
+                fork_slug=fork,
+                out_dir=out_dir,
+                context_yaml=compiled.context_yaml,
+                agent_md=agent_md,
+                requires=compiled.requires or None,
+                out=out,
+            )
         if target.exists():
             shutil.rmtree(target)
         shutil.copytree(src_dir, target, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
@@ -74,15 +165,26 @@ def run_pull(
             print(f"Error pulling '{slug}' ({resp.status_code}): {resp.text[:240]}", file=sys.stderr)
             return 1
         payload = resp.json()
+        upstream_ver = str(payload.get("version") or "v1")
+        if fork:
+            return _write_clean_fork(
+                upstream_slug=slug,
+                upstream_version=upstream_ver,
+                upstream_spec=dict(payload["definition"]),
+                fork_slug=fork,
+                out_dir=out_dir,
+                context_yaml=payload.get("context_yaml"),
+                out=out,
+            )
         spec_to_dir(
             payload["definition"],
             name=slug,
-            version=str(payload.get("version") or "v1"),
+            version=upstream_ver,
             out_dir=target,
             context_yaml=payload.get("context_yaml"),
             lock_manifest=payload.get("lock_manifest"),
         )
-        print(f"Pulled remote package '{slug}@{payload.get('version', 'v1')}' into {target}", file=out)
+        print(f"Pulled remote package '{slug}@{upstream_ver}' into {target}", file=out)
         return 0
 
     # 3. Local PostgreSQL workspace fork
@@ -101,6 +203,16 @@ def run_pull(
         if row is None:
             print(f"Error: package '{slug}' not found in workspace {tid}.", file=sys.stderr)
             return 1
+        if fork:
+            return _write_clean_fork(
+                upstream_slug=slug,
+                upstream_version=str(row["version"]),
+                upstream_spec=dict(row["definition"]),
+                fork_slug=fork,
+                out_dir=out_dir,
+                context_yaml=row.get("context_yaml"),
+                out=out,
+            )
         spec_to_dir(
             dict(row["definition"]),
             name=slug,
@@ -132,6 +244,7 @@ def run_test(
     team_id: UUID | None = None,
     visual: bool = False,
     run_pytest: bool = True,
+    require_pytest: bool = False,
     stream: Any = None,
 ) -> int:
     """Compile `dir_to_spec`, run 4-Gate Compile-Verify (including PG EXPLAIN when DB provided), and run tests."""
@@ -179,6 +292,20 @@ def run_test(
 
     tests_dir = target / "tests"
     if run_pytest and tests_dir.is_dir() and list(tests_dir.glob("test_*.py")):
+        if importlib.util.find_spec("pytest") is None:
+            if require_pytest:
+                print(
+                    "FAIL [pytest]: pytest is not installed in this Python environment. "
+                    "Install with: pip install pytest",
+                    file=sys.stderr,
+                )
+                return 1
+            print(
+                "SKIP [pytest]: pytest is not installed in this Python environment "
+                "(4-Gate Verify passed). Install pytest (`pip install pytest`) or pass --no-pytest.",
+                file=out,
+            )
+            return 0
         proc = subprocess.run([sys.executable, "-m", "pytest", "-q", str(tests_dir)], check=False)
         if proc.returncode != 0:
             return int(proc.returncode)
@@ -205,11 +332,13 @@ def run_push(
         return 1
 
     # Strict L1/L2 Cloud push boundary — MUST fail closed locally with exit code 2 BEFORE any network call!
-    try:
-        assert_cloud_push_allowed(compiled)
-    except CompileError as exc:
-        print(f"BLOCKED [Tier L3]: {exc}", file=sys.stderr)
-        return 2
+    # Self-hosted PostgreSQL pushes (`--database-url` / `DATABASE_URL` without `--api-url`) allow L3 Python packages.
+    if api_url:
+        try:
+            assert_cloud_push_allowed(compiled)
+        except CompileError as exc:
+            print(f"BLOCKED [Tier L3]: {exc}", file=sys.stderr)
+            return 2
 
     # Run full 4-Gate Verify before pushing anywhere.
     verify_rc = run_test(

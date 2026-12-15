@@ -60,6 +60,7 @@ _PARAM_HUBSPOT_PATTERNS = (
 )
 
 _ALLOWED_FIELDS = frozenset({
+    "level",
     "service",
     "event",
     "status",
@@ -75,7 +76,20 @@ _ALLOWED_FIELDS = frozenset({
     "error_category",
     "endpoint",
     "attempt",
+    "ok",
+    "failed",
+    "probed",
+    "history_queued",
+    "channel",
+    "error_type",
+    "backoff_seconds",
+    "programs_checked",
+    "cycles_opened",
+    "sent",
+    "skipped_unconfigured",
 })
+
+_VALID_LEVELS = frozenset({"debug", "info", "warning", "error"})
 
 
 def sanitize_hubspot_endpoint(path: Any) -> str | None:
@@ -105,27 +119,65 @@ def _coerce_safe_value(key: str, value: Any) -> Any:
     return None
 
 
+def _resolve_event_level(fields: dict[str, Any]) -> str:
+    explicit = fields.get("level")
+    if isinstance(explicit, str):
+        norm = explicit.strip().lower()
+        if norm in _VALID_LEVELS:
+            return norm
+    status = str(fields.get("status") or "").strip().lower()
+    if status in {"error", "failed"} or fields.get("error_category") or fields.get("error_type"):
+        return "error"
+    if status in {"warning", "warn"}:
+        return "warning"
+    return "info"
+
+
 def event(logger: logging.Logger, name: str, **fields: Any) -> dict[str, Any]:
     """Emit an allowlisted structured JSON operational event (never raw exceptions or PII)."""
+    resolved_level = _resolve_event_level(fields)
     payload: dict[str, Any] = {
         "ts": datetime.now(UTC).isoformat(),
+        "level": resolved_level,
         "event": str(name).strip()[:64],
     }
     for key, val in fields.items():
-        if key not in _ALLOWED_FIELDS:
+        if key not in _ALLOWED_FIELDS or key == "level":
             continue
         safe = _coerce_safe_value(key, val)
         if safe is not None:
             payload[key] = safe
-    logger.info(json.dumps(payload, separators=(",", ":"), sort_keys=True))
+    serialized = json.dumps(payload, separators=(",", ":"), sort_keys=True)
+    if resolved_level == "error":
+        logger.error(serialized)
+    elif resolved_level == "warning":
+        logger.warning(serialized)
+    elif resolved_level == "debug":
+        logger.debug(serialized)
+    else:
+        logger.info(serialized)
     return payload
+
+
+class _BelowWarningFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        return record.levelno < logging.WARNING
 
 
 def configure_logging(level: int = logging.INFO) -> None:
     root = logging.getLogger("forkops_core")
     root.setLevel(level)
     if not root.handlers:
-        handler = logging.StreamHandler(sys.stderr)
-        handler.setFormatter(logging.Formatter("%(message)s"))
-        root.addHandler(handler)
+        fmt = logging.Formatter("%(message)s")
+        out_handler = logging.StreamHandler(sys.stdout)
+        out_handler.setLevel(logging.DEBUG)
+        out_handler.addFilter(_BelowWarningFilter())
+        out_handler.setFormatter(fmt)
+
+        err_handler = logging.StreamHandler(sys.stderr)
+        err_handler.setLevel(logging.WARNING)
+        err_handler.setFormatter(fmt)
+
+        root.addHandler(out_handler)
+        root.addHandler(err_handler)
     root.propagate = False

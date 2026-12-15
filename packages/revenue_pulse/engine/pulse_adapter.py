@@ -18,9 +18,18 @@ from urllib.parse import quote
 import yaml
 
 from forkops_core.db.reader import QueryError, Reader
+from forkops_core.packages.engine_helpers import (
+    load_active_goals_for_period,
+    load_engine_custom_fields,
+    load_engine_semantic_profile,
+)
 from forkops_core.packages.pulse_config import (
     merge_definition_settings,
     resolve_revenue_pulse_config,
+)
+from forkops_core.packages.semantic_profile import (
+    DEFAULT_REVENUE_FIELD,
+    extract_deal_revenue_amount,
 )
 from forkops_core.time import (
     DEFAULT_FY_START_MONTH,
@@ -630,8 +639,35 @@ def run_coverage_vs_stlq(
     }
 
 
-def _enrich_deals_with_companies(reader: Reader) -> list[dict[str, Any]]:
+def _enrich_deals_with_companies(
+    reader: Reader,
+    *,
+    allowed_deal_ids: frozenset[str] | None = None,
+) -> list[dict[str, Any]]:
     deals = reader.rows("deals")
+    profile = load_engine_semantic_profile(reader)
+    ex_types = {
+        str(t).strip().lower()
+        for t in (profile.get("excluded_deal_types") or ())
+        if isinstance(t, str) and t.strip()
+    }
+    ex_stages = {
+        str(s).strip()
+        for s in (profile.get("excluded_stage_ids") or ())
+        if isinstance(s, str) and s.strip()
+    }
+    ex_stages_lower = {s.lower() for s in ex_stages}
+    ex_owners = {
+        str(e).strip().lower()
+        for e in (profile.get("excluded_owner_emails") or ())
+        if isinstance(e, str) and e.strip()
+    }
+    rev_field = str(profile.get("revenue_field") or DEFAULT_REVENUE_FIELD)
+    custom_fields_by_id = (
+        load_engine_custom_fields(reader, rev_field)
+        if rev_field != DEFAULT_REVENUE_FIELD and any("custom_fields" not in d for d in deals)
+        else {}
+    )
     companies = {
         str(c["hubspot_id"]): c
         for c in reader.rows("companies")
@@ -640,7 +676,36 @@ def _enrich_deals_with_companies(reader: Reader) -> list[dict[str, Any]]:
     reps = {str(r["email"]).lower(): r for r in reader.rows("reps") if r.get("email")}
     out: list[dict[str, Any]] = []
     for d in deals:
+        hid = str(d.get("hubspot_id") or "").strip()
+        if allowed_deal_ids is not None and (not hid or hid not in allowed_deal_ids):
+            continue
+        if ex_types and str(d.get("dealtype") or "").strip().lower() in ex_types:
+            continue
+        if ex_stages:
+            sid = str(d.get("dealstage_id") or "").strip()
+            slabel = str(d.get("dealstage") or "").strip().lower()
+            if (sid and sid in ex_stages) or (slabel and slabel in ex_stages_lower):
+                continue
+        email = (d.get("owner_email") or "").strip().lower()
+        if ex_owners and email in ex_owners:
+            continue
+
         row = dict(d)
+        if rev_field != DEFAULT_REVENUE_FIELD:
+            if "custom_fields" not in row and hid in custom_fields_by_id:
+                row["custom_fields"] = custom_fields_by_id[hid]
+            cal_amt = extract_deal_revenue_amount(row, rev_field)
+            row["amount"] = cal_amt
+            rf_copy = dict(row.get("revenue_fields") or {}) if isinstance(row.get("revenue_fields"), Mapping) else {}
+            if cal_amt is not None:
+                rf_copy["amount"] = str(cal_amt)
+            else:
+                rf_copy.pop("amount", None)
+            row["revenue_fields"] = rf_copy
+        elif not row.get("revenue_fields") and row.get("amount") is not None:
+            # Clean seed/mirror fallback when revenue_fields dict is empty but amount is explicitly populated.
+            row["revenue_fields"] = {"amount": str(row["amount"])}
+
         cid = row.get("primary_company_id")
         comp = companies.get(str(cid)) if cid else None
         if comp:
@@ -649,7 +714,6 @@ def _enrich_deals_with_companies(reader: Reader) -> list[dict[str, Any]]:
             row.setdefault("company_employees", comp.get("numberofemployees"))
             row.setdefault("company_state_code", comp.get("state_code") or comp.get("state"))
             row.setdefault("company_country_code", comp.get("country_code") or comp.get("country"))
-        email = (row.get("owner_email") or "").lower()
         if email in reps and not row.get("owner_name"):
             row["owner_name"] = reps[email].get("name")
         out.append(row)
@@ -1832,6 +1896,7 @@ def run_revenue_pulse(
     compare: str = "quarter",
     config: Mapping[str, Any] | None = None,
     include_forward_coverage: bool = True,
+    sql_hook_results: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Unified official `revenue_pulse@v1` compute entrypoint over `Reader`."""
     tz_name, fy_month = _workspace_calendar(reader)
@@ -1842,9 +1907,11 @@ def run_revenue_pulse(
         else (parsed or local_date(datetime.now(UTC), timezone_name=tz_name))
     )
     active_quarter = quarter or period_label(as_of_day, monthly=False, fy_start_month=fy_month)
+    raw_allowed = (sql_hook_results or {}).get("allowed_deal_ids") if isinstance(sql_hook_results, Mapping) else None
+    allowed_deal_ids = frozenset(str(x) for x in raw_allowed) if raw_allowed is not None else None
 
     with reader.cached_reads():
-        deals = _enrich_deals_with_companies(reader)
+        deals = _enrich_deals_with_companies(reader, allowed_deal_ids=allowed_deal_ids)
         state = reader.sync_state_map()
         portal_id = state.get("hubspot.portal_id", "999000001")
         pipe_id, pipe_label = _resolve_pipeline_info(reader, deals)
@@ -1952,6 +2019,12 @@ def run_revenue_pulse(
                 elif rep_g:
                     goal_amt = sum((Decimal(str(g["amount"])) for g in rep_g), Decimal(0))
                     goal_basis = "matched_rep_sum"
+            if goal_amt is None:
+                # Tier-2 HubSpot native goals baseline fallback when explicit goal_active has no Q+1 target.
+                _, hs_team_goal = load_active_goals_for_period(reader, period=q_next)
+                if hs_team_goal is not None and hs_team_goal > 0:
+                    goal_amt = hs_team_goal
+                    goal_basis = "hubspot_native"
             forward_block = rp_forward.compute_forward_coverage(
                 current_deals=deals,
                 historical_books={},

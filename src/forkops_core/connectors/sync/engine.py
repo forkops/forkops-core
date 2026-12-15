@@ -17,11 +17,18 @@ from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID
 
-from forkops_core.connectors.hubspot.client import HubSpotError, HubSpotPermissionError
+from forkops_core.connectors.hubspot.client import (
+    HubSpotError,
+    HubSpotPermissionError,
+    parse_hubspot_timestamp,
+    validate_currency_code,
+)
 from forkops_core.connectors.hubspot.connector import HubSpotConnector
+from forkops_core.connectors.hubspot.custom_fields import extract_custom_fields
 from forkops_core.connectors.hubspot.revops_objects import (
     normalize_company,
     normalize_deal,
@@ -60,6 +67,101 @@ class SyncSummary:
     history_revisions: int
     native_goals_upserted: int
     snapshot_id: UUID | None
+
+
+def _clean_opt_text(value: Any, *, max_len: int = 240) -> str | None:
+    if value is None:
+        return None
+    txt = str(value).strip()
+    return txt[:max_len] if txt else None
+
+
+def _parse_opt_decimal(value: Any) -> Decimal | None:
+    if value is None or isinstance(value, bool):
+        return None
+    txt = str(value).strip()
+    if not txt:
+        return None
+    try:
+        dec = Decimal(txt)
+    except InvalidOperation:
+        return None
+    return dec if dec.is_finite() else None
+
+
+def _extract_assoc_id(raw: Mapping[str, Any], assoc_key: str) -> str | None:
+    assocs = raw.get("associations")
+    if not isinstance(assocs, Mapping):
+        return None
+    bucket = assocs.get(assoc_key)
+    if not isinstance(bucket, Mapping):
+        return None
+    items = bucket.get("results")
+    if not isinstance(items, list) or not items:
+        return None
+    first = items[0]
+    return _clean_opt_text(first.get("id"), max_len=128) if isinstance(first, Mapping) else None
+
+
+def _normalize_line_item(
+    raw: Mapping[str, Any],
+    *,
+    custom_specs: Sequence[Any] = (),
+    synced_at: datetime,
+) -> dict[str, Any] | None:
+    if raw.get("archived"):
+        return None
+    hid = _clean_opt_text(raw.get("id"), max_len=128)
+    if not hid:
+        return None
+    props = raw.get("properties") if isinstance(raw.get("properties"), Mapping) else {}
+    deal_id = _extract_assoc_id(raw, "deals") or _clean_opt_text(props.get("deal_hubspot_id"), max_len=128)
+    prod_id = (
+        _clean_opt_text(props.get("hs_product_id"), max_len=128)
+        or _extract_assoc_id(raw, "products")
+        or _clean_opt_text(props.get("product_hubspot_id"), max_len=128)
+    )
+    return {
+        "hubspot_id": hid,
+        "deal_hubspot_id": deal_id,
+        "product_hubspot_id": prod_id,
+        "name": _clean_opt_text(props.get("name"), max_len=240),
+        "quantity": _parse_opt_decimal(props.get("quantity")),
+        "price": _parse_opt_decimal(props.get("price")),
+        "amount": _parse_opt_decimal(props.get("amount")),
+        "discount": _parse_opt_decimal(props.get("discount")),
+        "hs_discount_percentage": _parse_opt_decimal(props.get("hs_discount_percentage")),
+        "hs_billing_period": _clean_opt_text(props.get("hs_billing_period"), max_len=64),
+        "custom_fields": extract_custom_fields(props, custom_specs),
+        "synced_at": synced_at,
+    }
+
+
+def _normalize_quote(
+    raw: Mapping[str, Any],
+    *,
+    custom_specs: Sequence[Any] = (),
+    synced_at: datetime,
+) -> dict[str, Any] | None:
+    if raw.get("archived"):
+        return None
+    hid = _clean_opt_text(raw.get("id"), max_len=128)
+    if not hid:
+        return None
+    props = raw.get("properties") if isinstance(raw.get("properties"), Mapping) else {}
+    deal_id = _extract_assoc_id(raw, "deals") or _clean_opt_text(props.get("deal_hubspot_id"), max_len=128)
+    return {
+        "hubspot_id": hid,
+        "deal_hubspot_id": deal_id,
+        "title": _clean_opt_text(props.get("hs_title") or props.get("title"), max_len=240),
+        "status": _clean_opt_text(props.get("hs_status") or props.get("status"), max_len=64),
+        "amount": _parse_opt_decimal(props.get("hs_quote_amount") or props.get("amount")),
+        "currency": validate_currency_code(props.get("hs_currency") or props.get("currency")),
+        "expiration_date": parse_hubspot_timestamp(props.get("hs_expiration_date") or props.get("expiration_date")),
+        "created_at_hs": parse_hubspot_timestamp(props.get("hs_createdate") or props.get("created_at_hs")),
+        "custom_fields": extract_custom_fields(props, custom_specs),
+        "synced_at": synced_at,
+    }
 
 
 def guard_reconcile_deletions(
@@ -183,6 +285,26 @@ class SyncEngine:
             except HubSpotError:
                 forecast_batches = []
 
+        line_item_batches = []
+        if "line_items" in self.connector.capabilities.supported_objects:
+            li_cursor, li_cursor_ts = self.store.cursor(self.connector.connector_id, "line_items")
+            try:
+                line_item_batches = list(
+                    self.connector.fetch_changes(object_type="line_items", cursor=li_cursor, since=li_cursor_ts)
+                )
+            except HubSpotError:
+                line_item_batches = []
+
+        quote_batches = []
+        if "quotes" in self.connector.capabilities.supported_objects:
+            qt_cursor, qt_cursor_ts = self.store.cursor(self.connector.connector_id, "quotes")
+            try:
+                quote_batches = list(
+                    self.connector.fetch_changes(object_type="quotes", cursor=qt_cursor, since=qt_cursor_ts)
+                )
+            except HubSpotError:
+                quote_batches = []
+
         reconcile_live_ids: frozenset[str] | None = None
         if reconcile and self.connector.capabilities.supports_deletion_reconcile:
             reconcile_live_ids = self.connector.fetch_all_ids_for_reconcile("deals")
@@ -235,6 +357,8 @@ class SyncEngine:
         comp_specs = self._custom_specs("companies")
         prod_specs = self._custom_specs("products")
         fc_specs = self._custom_specs("forecasts")
+        li_specs = self._custom_specs("line_items")
+        qt_specs = self._custom_specs("quotes")
 
         deal_rows = [
             d
@@ -271,6 +395,18 @@ class SyncEngine:
             if (f := normalize_forecast_object(raw, owners_by_id=owners_by_id, custom_specs=fc_specs, synced_at=started))
             is not None
         ]
+        line_item_rows = [
+            li
+            for batch in line_item_batches
+            for raw in batch.records
+            if (li := _normalize_line_item(raw, custom_specs=li_specs, synced_at=started)) is not None
+        ]
+        quote_rows = [
+            qt
+            for batch in quote_batches
+            for raw in batch.records
+            if (qt := _normalize_quote(raw, custom_specs=qt_specs, synced_at=started)) is not None
+        ]
         catalog_rows = [{**dict(cat), "synced_at": started} for cat in portal_seed.field_catalog]
 
         pending_ids: list[str] = []
@@ -290,6 +426,18 @@ class SyncEngine:
                 _emit_progress("history", len(history_deal_ids))
 
         ws_tz = portal_seed.timezone or self.store.workspace_timezone()
+        fy_start_month = DEFAULT_FY_START_MONTH
+        try:
+            prof_row = self.store.conn.execute(
+                "SELECT fiscal_year_start_month FROM public.workspace_semantic_profile WHERE team_id = %s",
+                (self.store.team_id,),
+            ).fetchone()
+            if prof_row and prof_row.get("fiscal_year_start_month") is not None:
+                parsed_fy = int(prof_row["fiscal_year_start_month"])
+                if 1 <= parsed_fy <= 12:
+                    fy_start_month = parsed_fy
+        except Exception:
+            fy_start_month = DEFAULT_FY_START_MONTH
         goal_rows = [
             g
             for raw in raw_goals
@@ -298,7 +446,7 @@ class SyncEngine:
                     raw,
                     owners_by_id=owners_by_id,
                     timezone_name=ws_tz,
-                    fy_start_month=DEFAULT_FY_START_MONTH,
+                    fy_start_month=fy_start_month,
                     synced_at=started,
                 )
             )
@@ -331,6 +479,8 @@ class SyncEngine:
             self.store.upsert_many("deals", ("hubspot_id",), deal_rows)
             self.store.upsert_many("companies", ("hubspot_id",), company_rows)
             self.store.upsert_many("products", ("hubspot_id",), product_rows)
+            self.store.upsert_many("line_items", ("hubspot_id",), line_item_rows)
+            self.store.upsert_many("quotes", ("hubspot_id",), quote_rows)
             self.store.upsert_many("forecasts", ("hubspot_id",), forecast_rows)
             self.store.upsert_many("hubspot_goal_targets", ("hubspot_id",), goal_rows)
 
@@ -390,6 +540,8 @@ class SyncEngine:
                 ("deals", deal_batches),
                 ("companies", comp_batches),
                 ("products", prod_batches),
+                ("line_items", line_item_batches),
+                ("quotes", quote_batches),
                 ("forecasts", forecast_batches),
             ):
                 if batches:

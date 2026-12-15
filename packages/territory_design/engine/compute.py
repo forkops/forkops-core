@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import Any
 
 from forkops_core.packages.engine_helpers import float_opt as _float_opt
+from forkops_core.packages.engine_helpers import is_history_syncing as _is_history_syncing
 from forkops_core.packages.engine_helpers import load_engine_semantic_profile as _load_engine_semantic_profile
 from forkops_core.packages.engine_helpers import project_engine_deals as _project_engine_deals
 from forkops_core.packages.engine_helpers import stage_class as _stage_class
@@ -44,7 +45,8 @@ def compute_territory_design(
     }
 
     state = {r["key"]: r["value"] for r in reader.rows("sync_state")}
-    selected_pipeline = cfg.get("pipeline") or state.get("hubspot.pipeline_id")
+    history_syncing = _is_history_syncing(reader, state)
+    selected_pipeline = cfg.get("pipeline") or profile.get("default_pipeline_id") or state.get("hubspot.pipeline_id")
     as_of_date = _to_date(as_of) or datetime.now(TZ).date()
 
     balance_dim = str(cfg.get("balance_dimension") or "state").strip().lower()
@@ -131,6 +133,7 @@ def compute_territory_design(
                 "status": "cannot_compute",
                 "active_reps": len(active_rep_keys),
                 "open_deals": len(open_deals),
+                "history_syncing": history_syncing,
                 "applied_config": cfg,
             },
             "deal_ids": [],
@@ -154,7 +157,11 @@ def compute_territory_design(
     effective_balance_dim = balance_dim
     if balance_dim == "state":
         has_state = any(
-            str((companies_by_id.get(str(d.get("primary_company_id") or ""), {})).get("state") or "").strip()
+            str(
+                (companies_by_id.get(str(d.get("primary_company_id") or ""), {})).get("state_code")
+                or (companies_by_id.get(str(d.get("primary_company_id") or ""), {})).get("state")
+                or ""
+            ).strip()
             for d in open_deals
         )
         if not has_state:
@@ -169,7 +176,7 @@ def compute_territory_design(
             referenced_ids.append(hid)
         comp = companies_by_id.get(str(d.get("primary_company_id") or ""), {})
         if effective_balance_dim == "state":
-            dim_val = str(comp.get("state") or "Unassigned / Unknown").strip() or "Unassigned / Unknown"
+            dim_val = str(comp.get("state_code") or comp.get("state") or "Unassigned / Unknown").strip() or "Unassigned / Unknown"
         elif effective_balance_dim == "industry":
             dim_val = str(comp.get("industry") or "Unknown").strip() or "Unknown"
         elif effective_balance_dim == "dealtype":
@@ -354,6 +361,7 @@ def compute_territory_design(
             "fiscal_year_start_month": fy_start_month,
             "revenue_field": rev_field,
             "currency_code": currency_code,
+            "history_syncing": history_syncing,
             "applied_config": cfg,
         },
         "deal_ids": referenced_ids,

@@ -37,6 +37,31 @@ def configured_pool_max_size(
     return max(minimum, min(parsed, maximum))
 
 
+DEFAULT_STATEMENT_TIMEOUT_MS = 30_000
+DEFAULT_IDLE_IN_TX_TIMEOUT_MS = 60_000
+
+
+def _configured_timeout_ms(
+    env_key: str,
+    default_ms: int,
+    *,
+    minimum: int = 1_000,
+    maximum: int = 300_000,
+    env: Mapping[str, str] | None = None,
+) -> int:
+    environ = os.environ if env is None else env
+    raw = environ.get(env_key)
+    if raw is None:
+        return default_ms
+    try:
+        parsed = int(raw.strip())
+    except ValueError:
+        return default_ms
+    if parsed == 0:
+        return 0
+    return max(minimum, min(parsed, maximum))
+
+
 class ConnectionPool:
     """Simple bounded LIFO/FIFO psycopg connection pool with idle TTL and health checks."""
 
@@ -45,15 +70,27 @@ class ConnectionPool:
         database_url: str,
         *,
         max_size: int | None = None,
-        max_idle_seconds: float = 300.0,
+        max_idle_seconds: float = 60.0,
         acquire_timeout: float = 10.0,
         connect_timeout: int = 15,
+        statement_timeout_ms: int | None = None,
+        idle_in_transaction_session_timeout_ms: int | None = None,
     ) -> None:
         self.database_url = database_url
         self.max_size = max_size if max_size is not None else configured_pool_max_size()
         self.max_idle_seconds = float(max_idle_seconds)
         self.acquire_timeout = float(acquire_timeout)
         self.connect_timeout = int(connect_timeout)
+        self.statement_timeout_ms = (
+            max(0, int(statement_timeout_ms))
+            if statement_timeout_ms is not None
+            else _configured_timeout_ms("FORKOPS_DB_STATEMENT_TIMEOUT_MS", DEFAULT_STATEMENT_TIMEOUT_MS)
+        )
+        self.idle_in_transaction_session_timeout_ms = (
+            max(0, int(idle_in_transaction_session_timeout_ms))
+            if idle_in_transaction_session_timeout_ms is not None
+            else _configured_timeout_ms("FORKOPS_DB_IDLE_IN_TX_TIMEOUT_MS", DEFAULT_IDLE_IN_TX_TIMEOUT_MS)
+        )
         self._slots = threading.BoundedSemaphore(self.max_size)
         self._idle: queue.Queue[tuple[psycopg.Connection[Any], float]] = queue.Queue(maxsize=self.max_size)
         self._closed = False
@@ -142,6 +179,12 @@ class ConnectionPool:
             tx_cm.__enter__()
             mode = "READ ONLY" if read_only else "READ WRITE"
             conn.execute(f"SET TRANSACTION ISOLATION LEVEL {isolation}, {mode}")
+            if self.statement_timeout_ms > 0:
+                conn.execute(f"SET LOCAL statement_timeout = '{self.statement_timeout_ms}ms'")
+            if self.idle_in_transaction_session_timeout_ms > 0:
+                conn.execute(
+                    f"SET LOCAL idle_in_transaction_session_timeout = '{self.idle_in_transaction_session_timeout_ms}ms'"
+                )
         except BaseException:
             if tx_cm is not None:
                 try:

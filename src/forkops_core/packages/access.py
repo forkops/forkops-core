@@ -200,20 +200,37 @@ class PackageAccessStore:
         merged = validate_row_scope(actor.row_scope)
         if actor.actor_role == "owner":
             return merged
-        if not actor.actor_email:
+        actor_user_id = actor.actor_user_id
+        actor_email = (actor.actor_email or "").strip().lower() or None
+        if actor_user_id is None and actor_email is None:
             return merged
         with self.conn.cursor(row_factory=dict_row) as cur:
             row = cur.execute(
                 """
                 SELECT row_scope FROM public.package_members
-                WHERE team_id = %s AND package_name = %s AND member_email = %s AND status = 'active'
+                WHERE team_id = %s
+                  AND package_name = %s
+                  AND status = 'active'
+                  AND (
+                    (%s::uuid IS NOT NULL AND user_id = %s::uuid)
+                    OR (%s::text IS NOT NULL AND member_email = %s::text)
+                  )
+                ORDER BY (role = 'owner') DESC
+                LIMIT 1
                 """,
-                (self.team_id, package_name, actor.actor_email.strip().lower()),
+                (
+                    self.team_id,
+                    package_name,
+                    actor_user_id,
+                    actor_user_id,
+                    actor_email,
+                    actor_email,
+                ),
             ).fetchone()
         if row and isinstance(row["row_scope"], Mapping):
             grant_scope = validate_row_scope(row["row_scope"])
-            # Explicit grant scope applies underneath any caller-pinned scope
-            return {**grant_scope, **merged}
+            # Persisted DB grant scope always dominates over caller-supplied scope.
+            return {**merged, **grant_scope}
         return merged
 
     def can_view_package(self, *, package_name: str, actor: ActorContext) -> bool:
@@ -221,14 +238,30 @@ class PackageAccessStore:
             return True
         if package_name in OFFICIAL_PACKAGE_NAMES:
             return True
-        if not actor.actor_email:
+        actor_user_id = actor.actor_user_id
+        actor_email = (actor.actor_email or "").strip().lower() or None
+        if actor_user_id is None and actor_email is None:
             return False
         with self.conn.cursor(row_factory=dict_row) as cur:
             row = cur.execute(
                 """
                 SELECT 1 AS ok FROM public.package_members
-                WHERE team_id = %s AND package_name = %s AND member_email = %s AND status = 'active'
+                WHERE team_id = %s
+                  AND package_name = %s
+                  AND status = 'active'
+                  AND (
+                    (%s::uuid IS NOT NULL AND user_id = %s::uuid)
+                    OR (%s::text IS NOT NULL AND member_email = %s::text)
+                  )
+                LIMIT 1
                 """,
-                (self.team_id, package_name, actor.actor_email.strip().lower()),
+                (
+                    self.team_id,
+                    package_name,
+                    actor_user_id,
+                    actor_user_id,
+                    actor_email,
+                    actor_email,
+                ),
             ).fetchone()
         return row is not None

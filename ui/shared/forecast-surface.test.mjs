@@ -1854,3 +1854,40 @@ test('ML Forecast handoff Visual A & B: dual-lane gauge + in-place hover, Hermit
   pendingCtrl.destroy();
   ctrl.destroy();
 });
+
+test('P1-1: stock_views_modified disables forecast-surface hijack; view_id & outer tab switches map to forecast-surface screens', () => {
+  const ml = makeMlPayload();
+  ml.views = [
+    { id: 'forecast_overview', title: 'Overview', mode: 'blocks', blocks: [] },
+    { id: 'model_diagnostics', title: 'Diagnostics', mode: 'blocks', blocks: [] },
+  ];
+  assert.equal(shouldUseForecastSurface(ml), true);
+  assert.equal(shouldUseForecastSurface({ ...ml, stock_views_modified: true }), false);
+  assert.equal(
+    shouldUseForecastSurface({
+      ...ml,
+      views: [{ id: 'forecast_overview', title: 'Overview', mode: 'blocks', custom: true, blocks: [] }],
+    }),
+    false,
+  );
+
+  // Direct open with view_id='model_diagnostics' lands on stages screen immediately
+  const { doc, host } = makeDom();
+  const diagCtrl = renderForecastSurface(doc, host, { ...ml, view_id: 'model_diagnostics' });
+  assert(host.textContent.includes('Stage calibration'), 'model_diagnostics view_id must open Stage calibration screen');
+  diagCtrl.setView('forecast_overview');
+  assert.equal(host.querySelector('.hero .read').textContent, '$312K');
+  diagCtrl.destroy();
+
+  // Outer renderPackageV2 tab click switches forecast-surface screen live without destroying controller
+  const dom2 = makeDom();
+  renderPackageV2(dom2.doc, dom2.host, {
+    ...ml,
+    package: { ...ml.package, active_view: 'forecast_overview' },
+  });
+  assert.equal(dom2.host.querySelector('.hero .read').textContent, '$312K');
+  const diagTab = dom2.host.querySelector('.view-tab[data-view-id="model_diagnostics"]');
+  assert(diagTab, 'Outer model_diagnostics tab must exist in DOM');
+  diagTab.click();
+  assert(dom2.host.textContent.includes('Stage calibration'), 'Clicking outer tab must switch forecast-surface to stages screen');
+});

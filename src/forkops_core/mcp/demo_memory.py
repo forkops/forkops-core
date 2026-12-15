@@ -109,6 +109,114 @@ def _to_snapshot_deal(
     }
 
 
+def _build_demo_deal_property_history(
+    *,
+    team_id: UUID,
+    deals: list[dict[str, Any]],
+    as_of_day: date,
+    tz,
+) -> list[dict[str, Any]]:
+    """Synthesize deterministic stage progression & close-date slip history for FairHarbor Demo deals.
+
+    Powers `mbr_qbr:pipeline_and_funnel` stage-to-stage conversion and dwell times (plus stage dwell
+    and slip history signals across `ml_forecast`, `play_calling`, and `forecast_call`) without
+    altering any deal's current `amount`, `closedate`, `dealstage`, or bitemporal `snapshot_deals`.
+    """
+    open_stage_ids = [sid for sid, _slbl, scls, _ord, _prob in _STAGE_DEFINITIONS if scls == "open"]
+    open_idx_by_id = {sid: idx for idx, sid in enumerate(open_stage_ids)}
+    open_idx_by_label = {
+        slbl.lower(): idx
+        for idx, (_sid, slbl, scls, _ord, _prob) in enumerate(
+            [s for s in _STAGE_DEFINITIONS if s[2] == "open"]
+        )
+    }
+
+    rows: list[dict[str, Any]] = []
+    for d in deals:
+        hid = str(d.get("hubspot_id") or "")
+        if not hid:
+            continue
+        cr_dt = d.get("createdate")
+        cd_dt = d.get("closedate")
+        cr_day = local_date(cr_dt, timezone_name="America/Chicago") if cr_dt else None
+        cd_day = local_date(cd_dt, timezone_name="America/Chicago") if cd_dt else None
+        if cr_day is None or cr_day > as_of_day:
+            continue
+
+        scls = str(d.get("stage_class") or "open")
+        end_day = cd_day if (scls in {"closed_won", "closed_lost"} and cd_day is not None) else as_of_day
+        end_day = max(cr_day, min(end_day, as_of_day))
+
+        if scls == "closed_won":
+            path = [*open_stage_ids, "closedwon"]
+        elif scls == "closed_lost":
+            # Deterministic realistic drop-off across open funnel stages (2 to 5 open stages visited).
+            digits = sum(ord(ch) for ch in hid)
+            stop_depth = 2 + (digits % 4)  # 2, 3, 4, or 5 open stages before Closed lost
+            path = [*open_stage_ids[:stop_depth], "closedlost"]
+        else:
+            cur_sid = str(d.get("stage") or "").strip()
+            cur_lbl = str(d.get("dealstage") or d.get("stage_label") or "").strip().lower()
+            idx = open_idx_by_id.get(cur_sid)
+            if idx is None:
+                idx = open_idx_by_label.get(cur_lbl, 0)
+            path = open_stage_ids[: idx + 1]
+
+        span_days = max(0, (end_day - cr_day).days)
+        n_steps = len(path)
+        for step_idx, st_id in enumerate(path):
+            if n_steps <= 1:
+                step_day = cr_day
+            elif step_idx == n_steps - 1 and scls in {"closed_won", "closed_lost"}:
+                step_day = end_day
+            else:
+                # Leave dwell in current stage for open deals by stopping entry ~15% before as_of_day
+                denom = (n_steps - 1) if scls in {"closed_won", "closed_lost"} else n_steps
+                offset = int(round((span_days * step_idx) / max(1, denom)))
+                step_day = min(end_day, cr_day + timedelta(days=offset))
+            rows.append(
+                {
+                    "team_id": team_id,
+                    "hubspot_id": hid,
+                    "property_name": "dealstage",
+                    "value": st_id,
+                    "observed_at": datetime(
+                        step_day.year, step_day.month, step_day.day, 10 + (step_idx % 8), 0, tzinfo=tz
+                    ).astimezone(UTC),
+                }
+            )
+
+        # Realistic close-date history for slipped demo deals (consistent with snapshot_deals overrides).
+        if hid == "990005":
+            for obs_day, c_val in (
+                (cr_day, "2026-10-20"),
+                (min(as_of_day, cr_day + timedelta(days=12)), "2027-01-15"),
+                (date(2026, 11, 12), cd_day.isoformat() if cd_day else "2027-02-20"),
+            ):
+                rows.append(
+                    {
+                        "team_id": team_id,
+                        "hubspot_id": hid,
+                        "property_name": "closedate",
+                        "value": c_val,
+                        "observed_at": datetime(obs_day.year, obs_day.month, obs_day.day, 14, 0, tzinfo=tz).astimezone(UTC),
+                    }
+                )
+        elif cd_day is not None:
+            rows.append(
+                {
+                    "team_id": team_id,
+                    "hubspot_id": hid,
+                    "property_name": "closedate",
+                    "value": cd_day.isoformat(),
+                    "observed_at": datetime(cr_day.year, cr_day.month, cr_day.day, 10, 5, tzinfo=tz).astimezone(UTC),
+                }
+            )
+
+    rows.sort(key=lambda r: (str(r["hubspot_id"]), r["observed_at"], str(r["property_name"])))
+    return rows
+
+
 def _build_demo_forecast_tables(
     *,
     team_id: UUID,
@@ -766,6 +874,12 @@ def load_fairharbor_memory_tables() -> dict[str, Any]:
         tz=tz,
         reps_by_email=reps_by_email,
     )
+    deal_property_history = _build_demo_deal_property_history(
+        team_id=team_id,
+        deals=deals,
+        as_of_day=as_of_day,
+        tz=tz,
+    )
 
     return {
         "workspaces": [
@@ -805,6 +919,7 @@ def load_fairharbor_memory_tables() -> dict[str, Any]:
         "reps": list(reps_by_email.values()),
         "companies": list(companies_by_id.values()),
         "deals": deals,
+        "deal_property_history": deal_property_history,
         "pipeline_stages": pipeline_stages,
         "snapshots": snapshots,
         "snapshot_deals": snapshot_deals,
@@ -900,8 +1015,11 @@ class DemoMemoryReader:
         return []
 
     def deal_history_stream(self, property_names: Any = None) -> list[dict[str, Any]]:
-        del property_names
-        return []
+        rows = list(self._tables.get("deal_property_history", []))
+        if property_names:
+            wanted = {str(p).strip().lower() for p in property_names if str(p).strip()}
+            rows = [r for r in rows if str(r.get("property_name") or "").strip().lower() in wanted]
+        return rows
 
 
 class DemoMemoryAuthProvider:

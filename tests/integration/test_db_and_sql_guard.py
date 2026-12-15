@@ -132,6 +132,13 @@ def test_sql_ast_guard_blocks_adversarial_and_retired_views():
         "SELECT pg_sleep(10)",
         "SELECT current_setting('forkops.team_id')",
         "SELECT set_config('forkops.team_id', '00000000-0000-0000-0000-000000000000', true)",
+        "SELECT ts_stat('SELECT to_tsvector(rolname) FROM pg_catalog.pg_roles')",
+        "SELECT ts_rewrite(to_tsquery('a'), 'SELECT to_tsquery(''a''), to_tsquery(''b'')')",
+        "SELECT ts_debug('english', 'hello')",
+        "SELECT getpgusername()",
+        "SELECT currtid2('public.deals', '(0,1)')",
+        "SELECT binary_upgrade_set_record_init_privs(true)",
+        "SELECT d.dealname.ts_stat FROM v_deals d",
         "SELECT * FROM v_deals; DROP TABLE public.deals",
     ]
     for bad_sql in adversarial_queries:
