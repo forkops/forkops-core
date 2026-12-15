@@ -48,6 +48,8 @@ EXPECTED_APP_ONLY_TOOLS = frozenset({
     "update_package_layout",
     "get_package_editor_state",
     "apply_package_edit",
+    "get_goals_drawer",
+    "save_goals_slice",
 })
 
 RETIRED_LEGACY_TOOLS = frozenset({
@@ -99,7 +101,7 @@ def test_universal_mcp_surface_budgets_and_zero_retired_tools():
     assert "once per turn" in (rp_tool.description or "")
     assert "include_ui=false" in (rp_tool.description or "")
 
-    # Verify visibility tags distinguish the 7 app-only tools cleanly.
+    # Verify visibility tags distinguish the 9 app-only tools cleanly.
     app_only_found = set()
     for t in tools:
         vis = ((t.meta or {}).get("ui") or {}).get("visibility")
@@ -355,7 +357,7 @@ def test_http_custom_auth_provider_rejection_and_zero_auth_demo_http():
         )
         assert r_list.status_code == 200
         tools = r_list.json()["result"]["tools"]
-        assert len(tools) == 28
+        assert len(tools) == len(EXPECTED_MODEL_TOOLS | EXPECTED_APP_ONLY_TOOLS)
 
 
 def _unpack_v2_payload(tool_res) -> dict[str, Any]:
