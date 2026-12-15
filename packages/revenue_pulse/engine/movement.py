@@ -23,10 +23,12 @@ from datetime import date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 from urllib.parse import quote
 
+from forkops_core.time import active_workspace_zone
+
 from .calendar import DEFAULT_FY_START_MONTH, period_bounds, period_label
 from .formatters import currency_symbol
 from .history import instant
-from .pacing import TZ, chicago_date
+from .pacing import workspace_date
 
 CITATION = "revenue_pulse@v1:pipeline_movement"
 CLOSED_WON = "Closed won"
@@ -115,7 +117,7 @@ def _close_day(value) -> date | None:
     if value is None or value == "":
         return None
     if isinstance(value, datetime):
-        return chicago_date(value)
+        return workspace_date(value)
     if isinstance(value, date):
         return value
     text = str(value)
@@ -125,7 +127,7 @@ def _close_day(value) -> date | None:
         except ValueError:
             return None
     stamp = instant(value)
-    return chicago_date(stamp) if stamp else None
+    return workspace_date(stamp) if stamp else None
 
 
 def _deal_url(portal_id, hubspot_id: str) -> str | None:
@@ -194,17 +196,18 @@ def window_boundaries(
     fy_start_month: int = DEFAULT_FY_START_MONTH,
 ) -> dict:
     """Resolve exact Chicago boundary dates and cutoffs for day, yesterday, week, mtd, and qtd."""
-    as_of_day = chicago_date(as_of) if isinstance(as_of, datetime) else as_of
+    tz = active_workspace_zone()
+    as_of_day = workspace_date(as_of) if isinstance(as_of, datetime) else as_of
     canonical_period, q_start, q_end = quarter_bounds(period, as_of_day, fy_start_month=fy_start_month)
     if as_of_day < q_start:
         raise ValueError("as_of precedes the requested period")
     end_day = min(as_of_day, q_end)
-    if isinstance(as_of, datetime) and chicago_date(as_of) <= q_end:
-        t_end = as_of.astimezone(TZ)
+    if isinstance(as_of, datetime) and workspace_date(as_of) <= q_end:
+        t_end = as_of.astimezone(tz)
     else:
-        t_end = datetime.combine(end_day, time.max, TZ)
+        t_end = datetime.combine(end_day, time.max, tz)
     yesterday_day = end_day - timedelta(days=1)
-    yesterday_end = datetime.combine(yesterday_day, time.max, TZ)
+    yesterday_end = datetime.combine(yesterday_day, time.max, tz)
     month_start = end_day.replace(day=1)
     specs = (
         ("day", end_day, end_day - timedelta(days=1), end_day, t_end),
@@ -225,7 +228,7 @@ def window_boundaries(
                 "label": WINDOW_LABELS[key],
                 "from_day": from_day,
                 "start_day": start_day,
-                "t_start": datetime.combine(start_day, time.max, TZ),
+                "t_start": datetime.combine(start_day, time.max, active_workspace_zone()),
                 "end_day": win_end_day,
                 "t_end": win_t_end,
             }
@@ -258,9 +261,9 @@ def custom_window_boundaries(
         "phrase": custom_window_phrase(start_date, end_date),
         "from_day": start_date,
         "start_day": start_day,
-        "t_start": datetime.combine(start_day, time.max, TZ),
+        "t_start": datetime.combine(start_day, time.max, active_workspace_zone()),
         "end_day": end_date,
-        "t_end": datetime.combine(end_date, time.max, TZ),
+        "t_end": datetime.combine(end_date, time.max, active_workspace_zone()),
     }
 
 
@@ -741,7 +744,7 @@ def compute_movement(
             excluded_end.append(hubspot_id)
             continue
         is_new = e_deal["createdate"] is not None and e_deal["createdate"] > start_cutoff
-        if s_deal is None and not is_new and e_deal["closedate"] <= chicago_date(start_cutoff):
+        if s_deal is None and not is_new and e_deal["closedate"] <= workspace_date(start_cutoff):
             # Pre-existing deal absent from start_book whose close date is on or before T_start
             # (e.g., closed before partial history started) — did not close during this window.
             continue
@@ -860,8 +863,8 @@ def compute_movement(
             f"Deals without a valid amount are excluded from pipeline sums (start: {len(excluded_start)}, end: {len(excluded_end)})."
         )
 
-    start_date_val = chicago_date(start_cutoff)
-    end_date_val = chicago_date(end_cutoff)
+    start_date_val = workspace_date(start_cutoff)
+    end_date_val = workspace_date(end_cutoff)
     effective_from = from_day if from_day is not None else min(start_date_val + timedelta(days=1), end_date_val)
     effective_phrase = (
         window_phrase
@@ -896,8 +899,8 @@ def compute_movement(
         "from_date": effective_from.isoformat(),
         "start_date": start_date_val.isoformat(),
         "end_date": end_date_val.isoformat(),
-        "t_start": start_cutoff.astimezone(TZ).isoformat(),
-        "t_end": end_cutoff.astimezone(TZ).isoformat(),
+        "t_start": start_cutoff.astimezone(active_workspace_zone()).isoformat(),
+        "t_end": end_cutoff.astimezone(active_workspace_zone()).isoformat(),
         "status": "ok",
         "reason": None,
         "start_open": bucket_totals["start_open"],

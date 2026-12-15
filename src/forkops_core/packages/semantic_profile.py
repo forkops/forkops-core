@@ -19,7 +19,8 @@ from typing import Any
 
 from forkops_core.time import (
     DEFAULT_FY_START_MONTH,
-    chicago_date,
+    active_workspace_timezone,
+    local_date,
     validate_fy_start_month,
 )
 
@@ -350,7 +351,7 @@ def _deal_day(value: Any) -> date | None:
     if value is None or value == "":
         return None
     if isinstance(value, datetime):
-        return chicago_date(value)
+        return local_date(value, timezone_name=active_workspace_timezone())
     if isinstance(value, date):
         return value
     text = str(value).strip()
@@ -360,7 +361,10 @@ def _deal_day(value: Any) -> date | None:
         except ValueError:
             return None
     try:
-        return chicago_date(datetime.fromisoformat(text.replace("Z", "+00:00")))
+        return local_date(
+            datetime.fromisoformat(text.replace("Z", "+00:00")),
+            timezone_name=active_workspace_timezone(),
+        )
     except ValueError:
         return None
 

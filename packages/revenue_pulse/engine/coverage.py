@@ -17,7 +17,7 @@ from .coverage_models import (
     Lineage,
     LineageBucket,
 )
-from .pacing import chicago_date, pct, resolve_period_bounds
+from .pacing import pct, resolve_period_bounds, workspace_date
 
 CLOSED_WON = "Closed won"
 CLOSED_LOST = "Closed lost"
@@ -30,8 +30,8 @@ def is_open(deal: dict) -> bool:
     return str(deal.get("dealstage") or "").strip().lower() not in _CLOSED_STAGES_LOWER
 
 
-def close_date(deal: dict):
-    return deal.get("close_date") or (chicago_date(deal["closedate"]) if deal.get("closedate") else None)
+def close_date(deal: dict, *, tz_name: str | None = None):
+    return deal.get("close_date") or (workspace_date(deal["closedate"], tz_name=tz_name) if deal.get("closedate") else None)
 
 
 def owner_email(deal: dict) -> str | None:

@@ -10,20 +10,56 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from forkops_core.goals.service import (
+    _compute_monthly_rollups,
+    resolve_goal_metric,
+)
 from forkops_core.packages.semantic_profile import (
     DEFAULT_REVENUE_FIELD,
     PROP_NAME_RE,
     extract_deal_revenue_amount,
     resolve_semantic_profile,
 )
+from forkops_core.protocols.goals import hierarchy_dimension_key
 from forkops_core.time import (
     DEFAULT_FY_START_MONTH,
+    DEFAULT_TIMEZONE,
+    active_workspace_zone,
+    canonicalize_timezone,
+    fiscal_quarter_for_date,
     fiscal_year,
     period_bounds,
     period_label,
+    resolve_zone,
     validate_fy_start_month,
 )
-from forkops_core.time import DEFAULT_TZ as TZ
+
+
+def workspace_timezone(reader: Any) -> str:
+    """Resolve canonical workspace IANA timezone from `reader.workspace()` (fallback America/Chicago)."""
+    ws_attr = getattr(reader, "workspace", None)
+    ws = ws_attr() if callable(ws_attr) else (ws_attr if isinstance(ws_attr, Mapping) else None)
+    if isinstance(ws, Mapping) and ws.get("timezone"):
+        return canonicalize_timezone(str(ws["timezone"]))
+    if hasattr(reader, "sync_state_map"):
+        try:
+            st = reader.sync_state_map()
+            if isinstance(st, Mapping) and st.get("workspace.timezone"):
+                return canonicalize_timezone(str(st["workspace.timezone"]))
+        except Exception:
+            pass
+    elif hasattr(reader, "rows"):
+        try:
+            for r in reader.rows("sync_state"):
+                if r.get("key") == "workspace.timezone" and r.get("value"):
+                    return canonicalize_timezone(str(r["value"]))
+        except Exception:
+            pass
+    return DEFAULT_TIMEZONE
+
+
+def workspace_zone(reader: Any):
+    return resolve_zone(workspace_timezone(reader))
 
 
 def to_float(value: Any) -> float | None:
@@ -41,11 +77,12 @@ def float_opt(value: Any, default: float) -> float:
     return default if parsed is None else parsed
 
 
-def to_date(value: Any) -> date | None:
+def to_date(value: Any, *, tz_name: str | None = None) -> date | None:
     if value is None:
         return None
+    tz = resolve_zone(tz_name) if tz_name else active_workspace_zone()
     if isinstance(value, datetime):
-        return value.astimezone(TZ).date() if value.tzinfo else value.date()
+        return value.astimezone(tz).date() if value.tzinfo else value.date()
     if isinstance(value, date):
         return value
     if isinstance(value, str) and value.strip():
@@ -55,10 +92,10 @@ def to_date(value: Any) -> date | None:
                 ts = int(raw)
                 if len(raw) >= 13:
                     ts = ts / 1000.0
-                return datetime.fromtimestamp(ts, TZ).date()
+                return datetime.fromtimestamp(ts, tz).date()
             if "T" in raw or " " in raw:
                 dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-                return dt.astimezone(TZ).date() if dt.tzinfo else dt.date()
+                return dt.astimezone(tz).date() if dt.tzinfo else dt.date()
             return date.fromisoformat(raw[:10])
         except (ValueError, OverflowError, OSError):
             return None
@@ -450,6 +487,7 @@ def collect_won_deals(
     start_date: date,
     end_date: date,
     max_rows: int = 250,
+    tz_name: str | None = None,
 ) -> list[dict[str, Any]]:
     """Return period-scoped Closed Won deals sorted by amount desc, then latest close date."""
     labels = owner_labels or {}
@@ -457,7 +495,7 @@ def collect_won_deals(
     for d in deals:
         if stage_class(d.get("dealstage")) != "closed_won":
             continue
-        cdate = to_date(d.get("closedate"))
+        cdate = to_date(d.get("closedate"), tz_name=tz_name)
         if cdate is None or not (start_date <= cdate <= end_date):
             continue
         amt = round(to_float(d.get("amount")) or 0.0, 2)
@@ -486,22 +524,94 @@ def _dec_goal(val: Any) -> Decimal | None:
         return None
 
 
-def load_active_goals_for_period(
+def _canonical_period_key(period: str, *, fy_start_month: int) -> str:
+    clean = str(period or "").strip()
+    if not clean:
+        return ""
+    try:
+        start, _ = period_bounds(clean, fy_start_month=fy_start_month)
+        parts = clean.split()
+        if len(parts) == 2 and parts[1].upper().startswith("Q"):
+            return fiscal_quarter_for_date(start, fy_start_month=fy_start_month).lower()
+        return period_label(start, monthly=True, fy_start_month=fy_start_month).lower()
+    except ValueError:
+        return clean.lower()
+
+
+def _resolve_default_pipeline_id(reader: Any, explicit: str | None = None) -> str:
+    if explicit is not None and str(explicit).strip():
+        return str(explicit).strip()
+    try:
+        prof = load_engine_semantic_profile(reader)
+        pid = str(prof.get("default_pipeline_id") or "").strip()
+        if pid:
+            return pid
+    except Exception:
+        pass
+    if hasattr(reader, "sync_state_map"):
+        try:
+            pid = str((reader.sync_state_map() or {}).get("hubspot.pipeline_id") or "").strip()
+            if pid:
+                return pid
+        except Exception:
+            pass
+    elif hasattr(reader, "rows"):
+        try:
+            for r in reader.rows("sync_state"):
+                if r.get("key") == "hubspot.pipeline_id" and str(r.get("value") or "").strip():
+                    return str(r["value"]).strip()
+        except Exception:
+            pass
+    return "default"
+
+
+def _resolve_fy_start(reader: Any, explicit: int | None = None) -> int:
+    if explicit is not None:
+        return validate_fy_start_month(explicit)
+    try:
+        prof = load_engine_semantic_profile(reader)
+        if prof.get("fiscal_year_start_month") is not None:
+            return validate_fy_start_month(int(prof["fiscal_year_start_month"]))
+    except Exception:
+        pass
+    return DEFAULT_FY_START_MONTH
+
+
+def _pipeline_match_priority(
+    row_pipe: str | None,
+    *,
+    target_pid: str,
+    is_default_selected: bool,
+) -> int:
+    """Return 2 for exact pipeline match, 1 for NULL fallback on default pipeline, 0 for excluded."""
+    clean = str(row_pipe or "").strip()
+    if clean:
+        return 2 if clean == target_pid else 0
+    return 1 if is_default_selected else 0
+
+
+def load_effective_goals_bundle(
     reader: Any,
     *,
     period: str,
     metric: str = "closed_won",
+    pipeline_id: str | None = None,
+    default_pipeline_id: str | None = None,
     row_scope: Mapping[str, Any] | None = None,
-) -> tuple[dict[str, Decimal], Decimal | None]:
-    """Load active dimensional/rep goals from unified `goal_active` + `goal_version_rows`.
+    fy_start_month: int | None = None,
+    program_slug: str | None = None,
+    visible_node_keys: set[str] | frozenset[str] | None = None,
+    allow_demo_full: bool = False,
+) -> dict[str, Any]:
+    """Load canonical effective goals (Tier 1 active/tombstone > Tier 2 HubSpot SUM > 3-month rollup).
 
-    Enforces Member Quota Visibility identically to `forkops_query.v_goals`:
-    - Owners see all team & rep goals.
-    - Explicit `row_scope` filters to matching `owner_email` / `owner_emails` / `pipeline_id`.
-    - Blank-scope non-owner members see team aggregate + own personal rep goal only (never peers).
+    Enforces strict `pipeline_id` isolation (exact `pipeline_id == target` takes precedence over
+    `pipeline_id IS NULL` on the default pipeline only; secondary pipelines NEVER inherit default
+    or cross-pipeline targets; multiple pipelines are NEVER summed together) and Member Quota Visibility.
     """
     actor_role = str(getattr(reader, "actor_role", "owner") or "owner").strip().lower()
     actor_email = str(getattr(reader, "actor_email", "") or "").strip().lower()
+    is_demo_actor = bool(getattr(getattr(reader, "actor", None), "is_demo", False))
     effective_scope = dict(row_scope) if isinstance(row_scope, Mapping) else dict(getattr(reader, "row_scope", {}) or {})
     scope_owners_raw = effective_scope.get("owner_emails")
     scope_owners: set[str] | None = None
@@ -511,94 +621,256 @@ def load_active_goals_for_period(
         scope_owners = {str(effective_scope["owner_email"]).strip().lower()}
     scope_pipe = str(effective_scope.get("pipeline_id") or "").strip()
 
-    active_rows: list[Mapping[str, Any]] = []
-    tier1_keys: set[tuple[str, str, str, str, str, str]] = set()
+    demo_full = bool(allow_demo_full and is_demo_actor and scope_owners is None)
+    fy_m = _resolve_fy_start(reader, fy_start_month)
+    default_pid = _resolve_default_pipeline_id(reader, default_pipeline_id)
+    # Persisted/explicit row_scope.pipeline_id always dominates caller selection.
+    target_pid = scope_pipe or str(pipeline_id or "").strip() or default_pid
+    is_default_selected = target_pid == default_pid
+
+    canonical_metric, _ = resolve_goal_metric(metric)
+    target_period_key = _canonical_period_key(period, fy_start_month=fy_m)
+
+    # 1. Load Tier-1 active pointers + rows (BOTH active rows and tombstones).
+    tier1_all: dict[tuple[str, str, str, str, str, str], dict[str, Any]] = {}
+    has_active_table_rows = False
     try:
         active_ptrs = list(reader.rows("goal_active"))
+        has_active_table_rows = bool(active_ptrs)
         if active_ptrs:
-            active_keys = {(str(p["version_id"]), str(p["row_id"])) for p in active_ptrs}
+            ptr_deleted: dict[tuple[str, str], bool] = {
+                (str(p["version_id"]), str(p["row_id"])): bool(p.get("is_deleted", False))
+                for p in active_ptrs
+            }
             for row in reader.rows("goal_version_rows"):
-                if (str(row.get("version_id")), str(row.get("row_id"))) in active_keys:
-                    active_rows.append(row)
-                    tier1_keys.add(
-                        (
-                            str(row.get("dimension_type") or "").strip().lower(),
-                            str(row.get("dimension_key") or "").strip().lower(),
-                            str(row.get("dimension_value") or "").strip().lower(),
-                            str(row.get("period") or "").strip().lower(),
-                            str(row.get("metric") or "closed_won").strip().lower(),
-                            str(row.get("pipeline_id") or "").strip(),
-                        )
-                    )
+                vr_key = (str(row.get("version_id")), str(row.get("row_id")))
+                if vr_key not in ptr_deleted:
+                    continue
+                is_del = bool(ptr_deleted[vr_key] or row.get("is_deleted", False) or row.get("amount") is None)
+                row_period = str(row.get("period") or "").strip()
+                if not row_period:
+                    continue
+                row_metric_raw = str(row.get("metric") or "closed_won").strip().lower()
+                try:
+                    row_metric, _ = resolve_goal_metric(row_metric_raw)
+                except Exception:
+                    row_metric = row_metric_raw
+                dim_type = str(row.get("dimension_type") or "").strip().lower()
+                dim_key = str(row.get("dimension_key") or "").strip()
+                dim_val = str(row.get("dimension_value") or "").strip()
+                dim_val_norm = dim_val.lower()
+                pipe_clean = str(row.get("pipeline_id") or "").strip() or None
+                pipe_norm = pipe_clean or ""
+                amt = None if is_del else _dec_goal(row.get("amount"))
+                if not is_del and (amt is None or amt < 0):
+                    continue
+                gkey = (row_period, row_metric, dim_type, dim_key, dim_val_norm, pipe_norm)
+                tier1_all[gkey] = {
+                    "period": row_period,
+                    "metric": row_metric,
+                    "dimension_type": dim_type,
+                    "dimension_key": dim_key,
+                    "dimension_value": dim_val,
+                    "dimension_value_norm": dim_val_norm,
+                    "pipeline_id": pipe_clean,
+                    "pipeline_id_norm": pipe_norm,
+                    "amount": amt,
+                    "is_deleted": is_del,
+                    "source": str(row.get("source") or "runtime"),
+                }
     except Exception:
-        active_rows = []
+        tier1_all = {}
 
-    # Tier 2: Read-only HubSpot native goals baseline (lowest precedence — matches `forkops_query.v_goals`).
+    # 2. Load Tier-2 HubSpot targets (aggregated via SUM per dimensional key, target_amount > 0).
+    hs_agg: dict[tuple[str, str, str, str, str, str], dict[str, Any]] = {}
+    has_hs_rows = False
     try:
         hs_goals = list(reader.rows("hubspot_goal_targets"))
+        has_hs_rows = bool(hs_goals)
     except Exception:
         hs_goals = []
     for ht in hs_goals:
         raw_period = str(ht.get("period") or "").strip()
-        if not raw_period or ht.get("target_amount") is None:
+        amt = _dec_goal(ht.get("target_amount"))
+        if not raw_period or amt is None or amt <= 0:
             continue
         owner_em = str(ht.get("owner_email") or "").strip().lower()
         dim_type = "rep" if owner_em else "team"
         dim_val = owner_em if owner_em else "team"
-        ht_metric = str(ht.get("metric") or "closed_won").strip().lower()
-        ht_pipe = str(ht.get("pipeline_id") or "").strip()
-        key = (dim_type, "", dim_val, raw_period.lower(), ht_metric, ht_pipe)
-        if key in tier1_keys:
-            continue
-        active_rows.append(
-            {
+        ht_metric_raw = str(ht.get("metric") or "closed_won").strip().lower()
+        try:
+            ht_metric, _ = resolve_goal_metric(ht_metric_raw)
+        except Exception:
+            ht_metric = ht_metric_raw
+        ht_pipe = str(ht.get("pipeline_id") or "").strip() or None
+        pipe_norm = ht_pipe or ""
+        gkey = (raw_period, ht_metric, dim_type, "", dim_val, pipe_norm)
+        if gkey in hs_agg:
+            hs_agg[gkey]["amount"] = hs_agg[gkey]["amount"] + amt
+        else:
+            hs_agg[gkey] = {
+                "period": raw_period,
+                "metric": ht_metric,
                 "dimension_type": dim_type,
                 "dimension_key": "",
                 "dimension_value": dim_val,
-                "period": raw_period,
-                "metric": ht_metric,
-                "pipeline_id": ht_pipe or None,
-                "amount": ht.get("target_amount"),
+                "dimension_value_norm": dim_val,
+                "pipeline_id": ht_pipe,
+                "pipeline_id_norm": pipe_norm,
+                "amount": amt,
+                "is_deleted": False,
                 "source": "hubspot",
             }
+
+    # 3. Combine direct effective goals (Tier-1 active rows + Tier-2 HubSpot rows not in Tier-1 active/tombstone).
+    direct_rows: dict[tuple[str, str, str, str, str, str], dict[str, Any]] = {}
+    # Index Tier-1 keys by canonical period so 4-digit FY2027 suppression matches FY27 cleanly too.
+    tier1_canonical_keys: set[tuple[str, str, str, str, str, str]] = set()
+    for gkey, item in tier1_all.items():
+        tier1_canonical_keys.add((_canonical_period_key(gkey[0], fy_start_month=fy_m), *gkey[1:]))
+        if not item["is_deleted"] and item["amount"] is not None:
+            direct_rows[gkey] = item
+
+    hs_canonical_keys: set[tuple[str, str, str, str, str, str]] = set()
+    for gkey, item in hs_agg.items():
+        ckey = (_canonical_period_key(gkey[0], fy_start_month=fy_m), *gkey[1:])
+        hs_canonical_keys.add(ckey)
+        if ckey in tier1_canonical_keys:
+            continue
+        direct_rows[gkey] = item
+
+    # 4. Synthesize 3-month -> quarterly rollups (excluding any key covered by Tier-1 active/tombstone or direct HubSpot).
+    rollups = _compute_monthly_rollups(direct_rows, fy_start_month=fy_m)
+    effective_rows: list[dict[str, Any]] = list(direct_rows.values())
+    for qkey, rollup in rollups.items():
+        ckey = (_canonical_period_key(qkey[0], fy_start_month=fy_m), *qkey[1:])
+        if ckey in tier1_canonical_keys or ckey in hs_canonical_keys:
+            continue
+        effective_rows.append(rollup)
+
+    # 5. Filter by period, metric, strict pipeline_id precedence, and Member Quota Visibility.
+    rep_best: dict[str, tuple[int, Decimal, str]] = {}
+    team_best: tuple[int, Decimal, str] | None = None
+    hier_key_target = hierarchy_dimension_key(program_slug) if program_slug else None
+    hier_best: dict[str, tuple[int, Decimal, str]] = {}
+    visible_by_lower: dict[str, str] | None = (
+        {str(k).strip().lower(): str(k).strip() for k in visible_node_keys if str(k).strip()}
+        if visible_node_keys is not None
+        else None
+    )
+
+    for row in effective_rows:
+        if _canonical_period_key(row["period"], fy_start_month=fy_m) != target_period_key:
+            continue
+        if row["metric"] != canonical_metric:
+            continue
+        prio = _pipeline_match_priority(
+            row.get("pipeline_id"),
+            target_pid=target_pid,
+            is_default_selected=is_default_selected,
         )
+        if prio == 0:
+            continue
+        amt = row.get("amount")
+        if amt is None or amt <= 0:
+            continue
+        src = str(row.get("source") or "runtime")
+        dim_type = row["dimension_type"]
+        dim_key = row["dimension_key"]
+        dim_val_norm = row["dimension_value_norm"]
 
-    quotas_by_owner: dict[str, Decimal] = {}
-    team_goal_total: Decimal | None = None
-    target_period = str(period or "").strip().lower()
-    target_metric = str(metric or "closed_won").strip().lower()
-
-    for row in active_rows:
-        if str(row.get("period") or "").strip().lower() != target_period:
-            continue
-        if str(row.get("metric") or "closed_won").strip().lower() != target_metric:
-            continue
-        row_pipe = str(row.get("pipeline_id") or "").strip()
-        if scope_pipe and row_pipe and row_pipe != scope_pipe:
-            continue
-        amt = _dec_goal(row.get("amount"))
-        if amt is None or amt < 0:
-            continue
-        dim_type = str(row.get("dimension_type") or "").strip().lower()
-        dim_val = str(row.get("dimension_value") or "").strip().lower()
         if dim_type == "rep":
-            if not dim_val:
+            if not dim_val_norm:
                 continue
             if scope_owners is not None:
-                if dim_val not in scope_owners:
+                if dim_val_norm not in scope_owners:
                     continue
-            elif actor_role != "owner":
-                if not actor_email or dim_val != actor_email:
+            elif not demo_full and actor_role != "owner":
+                if not actor_email or dim_val_norm != actor_email:
                     continue
-            quotas_by_owner[dim_val] = amt
+            prev = rep_best.get(dim_val_norm)
+            if prev is None or prio > prev[0]:
+                rep_best[dim_val_norm] = (prio, amt, src)
         elif dim_type == "team":
             if scope_owners is not None:
                 continue
-            team_goal_total = (team_goal_total or Decimal(0)) + amt
+            if team_best is None or prio > team_best[0]:
+                team_best = (prio, amt, src)
+        elif dim_type == "custom" and hier_key_target is not None and dim_key.lower() == hier_key_target:
+            node_key_raw = str(row.get("dimension_value") or "").strip()
+            node_key_norm = dim_val_norm
+            if not node_key_norm:
+                continue
+            if actor_role != "owner" and not demo_full:
+                # Non-owners only see hierarchy node targets explicitly inside an authorized subtree
+                # (unscoped members/viewers never see peer/manager custom targets).
+                if scope_owners is None or visible_by_lower is None or node_key_norm not in visible_by_lower:
+                    continue
+            elif visible_by_lower is not None and node_key_norm not in visible_by_lower:
+                continue
+            canonical_nk = visible_by_lower[node_key_norm] if visible_by_lower is not None else node_key_raw
+            prev_h = hier_best.get(canonical_nk)
+            if prev_h is None or prio > prev_h[0]:
+                hier_best[canonical_nk] = (prio, amt, src)
 
-    if team_goal_total is not None and team_goal_total > 0:
-        return quotas_by_owner, team_goal_total
-    if quotas_by_owner:
-        total = sum(quotas_by_owner.values(), Decimal(0))
-        return quotas_by_owner, (total if total > 0 else None)
-    return quotas_by_owner, None
+    has_goal_versions = False
+    if not (has_active_table_rows or has_hs_rows):
+        try:
+            has_goal_versions = bool(reader.rows("goal_versions"))
+        except Exception:
+            has_goal_versions = False
+
+    quotas_by_owner = {em: val[1] for em, val in rep_best.items()}
+    rep_sources = {em: val[2] for em, val in rep_best.items()}
+    rep_quota_sum = sum(quotas_by_owner.values(), Decimal(0))
+    team_goal = team_best[1] if team_best is not None else None
+    team_source = team_best[2] if team_best is not None else None
+    hierarchy_goals = {nk: val[1] for nk, val in hier_best.items()}
+    hierarchy_sources = {nk: val[2] for nk, val in hier_best.items()}
+
+    if team_goal is not None and team_goal > 0:
+        effective_team_goal: Decimal | None = team_goal
+        goal_basis = "explicit_team"
+    elif rep_quota_sum > 0:
+        effective_team_goal = rep_quota_sum
+        goal_basis = "matched_rep_sum"
+    else:
+        effective_team_goal = None
+        goal_basis = "missing"
+
+    return {
+        "rep_quotas": quotas_by_owner,
+        "rep_sources": rep_sources,
+        "rep_quota_sum": rep_quota_sum,
+        "team_goal": team_goal,
+        "team_source": team_source,
+        "effective_team_goal": effective_team_goal,
+        "goal_basis": goal_basis,
+        "hierarchy_goals": hierarchy_goals,
+        "hierarchy_sources": hierarchy_sources,
+        "pipeline_id": target_pid,
+        "has_live_goal_store_rows": has_active_table_rows or has_hs_rows or has_goal_versions,
+    }
+
+
+def load_active_goals_for_period(
+    reader: Any,
+    *,
+    period: str,
+    metric: str = "closed_won",
+    row_scope: Mapping[str, Any] | None = None,
+    pipeline_id: str | None = None,
+    default_pipeline_id: str | None = None,
+    fy_start_month: int | None = None,
+) -> tuple[dict[str, Decimal], Decimal | None]:
+    """Load active dimensional/rep goals with strict pipeline isolation, tombstones, and 3-month rollups."""
+    bundle = load_effective_goals_bundle(
+        reader,
+        period=period,
+        metric=metric,
+        pipeline_id=pipeline_id,
+        default_pipeline_id=default_pipeline_id,
+        row_scope=row_scope,
+        fy_start_month=fy_start_month,
+    )
+    return bundle["rep_quotas"], bundle["effective_team_goal"]

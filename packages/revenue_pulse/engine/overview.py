@@ -218,6 +218,7 @@ def summary(
     eff_run_rate_method = run_rate_method if run_rate_method in {"linear", "curve_scaled"} else "linear"
 
     rows = (coverage or {}).get("rows") or []
+    team_meta = (coverage or {}).get("team") or {}
     team = next((r for r in rows if r.get("rep") == "team"), {})
     quota = _dec(team.get("quota"))
     closed = _dec(team.get("closed_won_to_date"))
@@ -243,9 +244,20 @@ def summary(
             if needed_day is not None and actual_day is not None and actual_day > 0
             else None
         )
+        rep_q_sum = _dec(team_meta.get("rep_quota_sum"))
+        buf_amt = _dec(team_meta.get("buffer_amount"))
+        if buf_amt is None and team_meta.get("goal_basis") == "explicit_team" and rep_q_sum is not None and rep_q_sum > 0:
+            buf_amt = quota - rep_q_sum
+        buf_pct = team_meta.get("buffer_pct")
+        if buf_pct is None and buf_amt is not None and rep_q_sum is not None and rep_q_sum > 0:
+            buf_pct = round(float((buf_amt / rep_q_sum) * HUNDRED), 1)
         goal = {
             "basis": team.get("scope") or "team",
+            "goal_basis": team_meta.get("goal_basis") or ("sample" if is_sample_goal else "matched_rep_sum"),
             "quota": quota,
+            "rep_quota_sum": rep_q_sum,
+            "buffer_amount": buf_amt,
+            "buffer_pct": buf_pct,
             "closed_won": closed,
             "attainment_pct": _pct(attainment),
             "elapsed_pct": _pct(elapsed),

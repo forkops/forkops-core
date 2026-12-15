@@ -19,10 +19,10 @@ from forkops_core.packages.engine_helpers import (
     stage_class,
     to_date,
     to_float,
+    workspace_timezone,
 )
 from forkops_core.packages.semantic_profile import DEFAULT_REVENUE_FIELD
-from forkops_core.time import DEFAULT_FY_START_MONTH, period_bounds
-from forkops_core.time import DEFAULT_TZ as TZ
+from forkops_core.time import DEFAULT_FY_START_MONTH, period_bounds, resolve_zone, use_workspace_timezone
 
 from ...revenue_pulse.engine import formatters as fmt
 from .backtest import compute_model_backtest
@@ -47,6 +47,29 @@ def compute_ml_forecast(
     sql_hook_results: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Deterministic multi-model quarter-end landing forecast, deal risk scoring, and backtest."""
+    ws_tz = workspace_timezone(reader)
+    with use_workspace_timezone(ws_tz):
+        return _compute_ml_forecast_inner(
+            reader,
+            ws_tz=ws_tz,
+            config=config,
+            params=params,
+            row_scope=row_scope,
+            as_of=as_of,
+            sql_hook_results=sql_hook_results,
+        )
+
+
+def _compute_ml_forecast_inner(
+    reader,
+    *,
+    ws_tz: str,
+    config: Mapping[str, Any] | None = None,
+    params: Mapping[str, Any] | None = None,
+    row_scope: Mapping[str, str] | None = None,
+    as_of: str | None = None,
+    sql_hook_results: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     cfg = {**ML_FORECAST_DEFAULT_CONFIG, **(dict(config) if isinstance(config, Mapping) else {})}
     profile = load_engine_semantic_profile(reader)
     fy_start_month = int(profile.get("fiscal_year_start_month") or DEFAULT_FY_START_MONTH)
@@ -57,9 +80,10 @@ def compute_ml_forecast(
     state = {r["key"]: r["value"] for r in reader.rows("sync_state")}
     portal_id = str(state.get("hubspot.portal_id") or "").strip()
     history_syncing = is_history_syncing(reader, state)
-    selected_pipeline = cfg.get("pipeline") or profile.get("default_pipeline_id") or state.get("hubspot.pipeline_id")
+    default_pipeline_id = profile.get("default_pipeline_id") or state.get("hubspot.pipeline_id")
+    selected_pipeline = cfg.get("pipeline") or default_pipeline_id
     effective_as_of = as_of or ((params or {}).get("as_of") if isinstance(params, Mapping) else None)
-    as_of_date = to_date(effective_as_of) or datetime.now(TZ).date()
+    as_of_date = to_date(effective_as_of, tz_name=ws_tz) or datetime.now(resolve_zone(ws_tz)).date()
     requested_period = str(((params or {}).get("period") if isinstance(params, Mapping) else None) or "").strip()
     current_fq = requested_period or fiscal_quarter_label(as_of_date, fy_start_month=fy_start_month)
     q_start, q_end = period_bounds(current_fq, fy_start_month=fy_start_month)
@@ -142,6 +166,7 @@ def compute_ml_forecast(
                 "minimum_required": 5,
                 "history_syncing": history_syncing,
                 "fiscal_year_start_month": fy_start_month,
+                "timezone": ws_tz,
                 "revenue_field": rev_field,
                 "currency_code": currency_code,
                 "applied_config": cfg,
@@ -287,7 +312,14 @@ def compute_ml_forecast(
     # Optional scoped quota plan from unified versioned goals (strictly acyclic — zero import of human_forecast)
     quota_plan: float | None = None
     try:
-        _, team_q = load_active_goals_for_period(reader, period=current_fq, row_scope=row_scope)
+        _, team_q = load_active_goals_for_period(
+            reader,
+            period=current_fq,
+            row_scope=row_scope,
+            pipeline_id=selected_pipeline,
+            default_pipeline_id=default_pipeline_id,
+            fy_start_month=fy_start_month,
+        )
         if team_q is not None and team_q > 0:
             quota_plan = round(float(team_q), 2)
     except Exception:
@@ -577,6 +609,7 @@ def compute_ml_forecast(
                 "composite and historical pacing sanity check."
             ),
             "fiscal_year_start_month": fy_start_month,
+            "timezone": ws_tz,
             "revenue_field": rev_field,
             "currency_code": currency_code,
             "applied_config": cfg,

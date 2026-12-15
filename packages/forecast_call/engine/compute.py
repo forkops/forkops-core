@@ -16,10 +16,10 @@ from forkops_core.packages.engine_helpers import (
     project_engine_deals,
     stage_class,
     to_date,
+    workspace_timezone,
 )
 from forkops_core.packages.semantic_profile import DEFAULT_REVENUE_FIELD
-from forkops_core.time import DEFAULT_FY_START_MONTH, period_bounds
-from forkops_core.time import DEFAULT_TZ as TZ
+from forkops_core.time import DEFAULT_FY_START_MONTH, period_bounds, resolve_zone, use_workspace_timezone
 
 from ...human_forecast.engine import compute_human_forecast
 from ...human_forecast.engine.compute import _load_forecast_store_data, _resolve_actor_role
@@ -74,6 +74,29 @@ def compute_forecast_call(
     sql_hook_results: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Composite Weekly Forecast Call orchestrator pulling all 4 Sales Analytics branches together."""
+    ws_tz = workspace_timezone(reader)
+    with use_workspace_timezone(ws_tz):
+        return _compute_forecast_call_inner(
+            reader,
+            ws_tz=ws_tz,
+            config=config,
+            params=params,
+            row_scope=row_scope,
+            as_of=as_of,
+            sql_hook_results=sql_hook_results,
+        )
+
+
+def _compute_forecast_call_inner(
+    reader,
+    *,
+    ws_tz: str,
+    config: Mapping[str, Any] | None = None,
+    params: Mapping[str, Any] | None = None,
+    row_scope: Mapping[str, str] | None = None,
+    as_of: str | None = None,
+    sql_hook_results: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     cfg = {**FORECAST_CALL_DEFAULT_CONFIG, **(dict(config) if isinstance(config, Mapping) else {})}
     profile = load_engine_semantic_profile(reader)
     fy_start_month = int(profile.get("fiscal_year_start_month") or DEFAULT_FY_START_MONTH)
@@ -87,7 +110,7 @@ def compute_forecast_call(
     history_syncing = is_history_syncing(reader, state)
     selected_pipeline = cfg.get("pipeline") or profile.get("default_pipeline_id") or state.get("hubspot.pipeline_id")
     effective_as_of = as_of or ((params or {}).get("as_of") if isinstance(params, Mapping) else None)
-    as_of_date = to_date(effective_as_of) or datetime.now(TZ).date()
+    as_of_date = to_date(effective_as_of, tz_name=ws_tz) or datetime.now(resolve_zone(ws_tz)).date()
     as_of_iso = as_of_date.isoformat()
 
     requested_period = str((params or {}).get("period") or (params or {}).get("quarter") or cfg.get("fiscal_period") or "").strip()
@@ -435,7 +458,7 @@ def compute_forecast_call(
         "cycle_week_index": hf_summary.get("cycle_week_index"),
         "cycle_status": str(hf_summary.get("cycle_status") or "open"),
         "final_due_at": hf_summary.get("final_due_at"),
-        "timezone": hf_summary.get("timezone") or hf_diag.get("timezone") or "America/Chicago",
+        "timezone": hf_summary.get("timezone") or hf_diag.get("timezone") or ws_tz,
         "primary_call_category": hf_summary.get("primary_call_category") or primary_cat,
         "day_of_quarter": hf_summary.get("day_of_quarter") or hf_diag.get("day_of_quarter"),
         "total_days_in_quarter": hf_summary.get("total_days_in_quarter") or hf_diag.get("total_days_in_quarter"),
@@ -443,6 +466,11 @@ def compute_forecast_call(
         "actor_node_key": hf_summary.get("actor_node_key") or hf_diag.get("actor_node_key"),
         "closed_won_qtd": hf_summary.get("closed_won_qtd", 0.0),
         "quota": hf_summary.get("quota"),
+        "goal_basis": hf_summary.get("goal_basis"),
+        "manager_rollup_total": hf_summary.get("manager_rollup_total"),
+        "raw_rep_quota_total": hf_summary.get("raw_rep_quota_total"),
+        "org_buffer": hf_summary.get("org_buffer"),
+        "org_buffer_pct": hf_summary.get("org_buffer_pct"),
         "human_call": hf_summary.get("headline_call", 0.0),
         "human_commit": hf_summary.get("commit_amount", 0.0),
         "human_best_case": hf_summary.get("best_case_amount", 0.0),
@@ -526,7 +554,8 @@ def compute_forecast_call(
             "title": "Prioritized Call Agenda Queue",
             "columns": [
                 "priority_rank", "priority_score", "node_key", "display_name", "layer_depth",
-                "layer_label", "owner_email", "submission_status", "quota", "closed_won_qtd",
+                "layer_label", "owner_email", "submission_status", "quota", "quota_basis",
+                "children_quota_sum", "quota_buffer", "closed_won_qtd",
                 "human_call", "model_p50", "human_vs_model_delta", "wow_delta",
                 "manager_override_delta", "active_play_count", "dollars_at_risk", "top_inspection_focus",
                 "parent_node_key", "node_type", "dfs_order", "commit_amount", "most_likely_amount",

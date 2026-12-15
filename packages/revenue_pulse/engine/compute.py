@@ -13,7 +13,7 @@ from .calendar import (
     validate_fy_start_month,
 )
 from .formatters import currency_symbol
-from .pacing import chicago_date
+from .pacing import workspace_date
 
 
 def is_closed_won(deal) -> bool:
@@ -55,12 +55,12 @@ def decimal(value):
         return None
 
 
-def day(value):
+def day(value, *, tz_name: str | None = None):
     if value is None:
         return None
     if isinstance(value, date) and not hasattr(value, 'hour'):
         return value
-    return chicago_date(value)
+    return workspace_date(value, tz_name=tz_name)
 
 
 def cycle(deal):

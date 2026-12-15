@@ -1165,13 +1165,57 @@ def compute_call_signals(
         load_active_goals_for_period,
         load_engine_semantic_profile,
         project_engine_deals,
+        workspace_timezone,
     )
-    from forkops_core.time import DEFAULT_TZ as TZ
+    from forkops_core.time import resolve_zone, use_workspace_timezone
 
     from ...human_forecast.engine import compute_human_forecast
     from ...ml_forecast.engine.models import extract_deal_history_signals
     from ...revenue_pulse.engine import formatters as fmt
 
+    ws_tz = workspace_timezone(reader)
+    with use_workspace_timezone(ws_tz):
+        return _compute_call_signals_inner(
+            reader,
+            ws_tz=ws_tz,
+            config=config,
+            params=params,
+            row_scope=row_scope,
+            as_of=as_of,
+            sql_hook_results=sql_hook_results,
+            precomputed_hf=precomputed_hf,
+            float_opt=float_opt,
+            load_active_goals_for_period=load_active_goals_for_period,
+            load_engine_semantic_profile=load_engine_semantic_profile,
+            project_engine_deals=project_engine_deals,
+            resolve_zone=resolve_zone,
+            compute_human_forecast=compute_human_forecast,
+            extract_deal_history_signals=extract_deal_history_signals,
+            fmt=fmt,
+            datetime_cls=datetime,
+        )
+
+
+def _compute_call_signals_inner(
+    reader,
+    *,
+    ws_tz: str,
+    config: Mapping[str, Any] | None,
+    params: Mapping[str, Any] | None,
+    row_scope: Mapping[str, Any] | None,
+    as_of: str | None,
+    sql_hook_results: Mapping[str, Any] | None,
+    precomputed_hf: Mapping[str, Any] | None,
+    float_opt,
+    load_active_goals_for_period,
+    load_engine_semantic_profile,
+    project_engine_deals,
+    resolve_zone,
+    compute_human_forecast,
+    extract_deal_history_signals,
+    fmt,
+    datetime_cls,
+) -> dict[str, Any]:
     cfg = {**_SIGNAL_DEFAULT_CONFIG, **(dict(config) if isinstance(config, Mapping) else {})}
     profile = load_engine_semantic_profile(reader)
     fy_start_month = int(profile.get("fiscal_year_start_month") or DEFAULT_FY_START_MONTH)
@@ -1179,9 +1223,10 @@ def compute_call_signals(
     sym = fmt.currency_symbol(currency_code)
 
     state = {r["key"]: r["value"] for r in reader.rows("sync_state")}
-    selected_pipeline = cfg.get("pipeline") or profile.get("default_pipeline_id") or state.get("hubspot.pipeline_id")
+    default_pipeline_id = profile.get("default_pipeline_id") or state.get("hubspot.pipeline_id")
+    selected_pipeline = cfg.get("pipeline") or default_pipeline_id
     effective_as_of = as_of or ((params or {}).get("as_of") if isinstance(params, Mapping) else None)
-    as_of_date = to_date(effective_as_of) or datetime.now(TZ).date()
+    as_of_date = to_date(effective_as_of, tz_name=ws_tz) or datetime_cls.now(resolve_zone(ws_tz)).date()
 
     requested_period = str(
         (params or {}).get("period") or (params or {}).get("quarter") or cfg.get("fiscal_period") or ""
@@ -1291,11 +1336,23 @@ def compute_call_signals(
                 open_in_q_deals.append(d)
 
     quotas_by_owner, raw_team_q = load_active_goals_for_period(
-        reader, period=fiscal_period, row_scope=row_scope
+        reader,
+        period=fiscal_period,
+        row_scope=row_scope,
+        pipeline_id=selected_pipeline,
+        default_pipeline_id=default_pipeline_id,
+        fy_start_month=fy_start_month,
     )
     team_quota = raw_team_q if raw_team_q is not None else ZERO
     next_q = next_fiscal_quarter_label(fiscal_period, fy_start_month=fy_start_month)
-    _, raw_next_q = load_active_goals_for_period(reader, period=next_q, row_scope=row_scope)
+    _, raw_next_q = load_active_goals_for_period(
+        reader,
+        period=next_q,
+        row_scope=row_scope,
+        pipeline_id=selected_pipeline,
+        default_pipeline_id=default_pipeline_id,
+        fy_start_month=fy_start_month,
+    )
     next_q_goal = raw_next_q if raw_next_q is not None else ZERO
     used_proxy_goal = False
     if next_q_goal <= ZERO and team_quota > ZERO:
