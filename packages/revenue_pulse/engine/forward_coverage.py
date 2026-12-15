@@ -24,6 +24,8 @@ from decimal import Decimal, InvalidOperation
 from statistics import median
 from urllib.parse import quote
 
+from forkops_core.time import active_workspace_zone
+
 from . import formatters as fmt
 from .calendar import (
     DEFAULT_FY_START_MONTH,
@@ -36,7 +38,7 @@ from .calendar import (
 )
 from .history import PROPERTIES, cutoff_for, disclosure, instant
 from .overview import verdict_for
-from .pacing import TZ, chicago_date
+from .pacing import workspace_date
 
 CITATION = "revenue_pulse@v1:forward_coverage"
 CLOSED_WON = "Closed won"
@@ -235,7 +237,7 @@ def _as_day(value) -> date | None:
     if value is None or value == "":
         return None
     if isinstance(value, datetime):
-        return chicago_date(value)
+        return workspace_date(value)
     if isinstance(value, date):
         return value
     text = str(value).strip()
@@ -245,7 +247,7 @@ def _as_day(value) -> date | None:
         except ValueError:
             return None
     stamp = instant(text)
-    return chicago_date(stamp) if stamp else None
+    return workspace_date(stamp) if stamp else None
 
 
 def _deal_url(portal_id, hubspot_id: str) -> str | None:
@@ -374,7 +376,7 @@ def _push_counts_by_deal_at_cutoffs(
                 raw_val = revs[idx][1]
                 closed_dt = instant(raw_val)
                 if closed_dt is not None:
-                    q_ord = _quarter_ordinal(chicago_date(closed_dt), fy_start_month)
+                    q_ord = _quarter_ordinal(workspace_date(closed_dt), fy_start_month)
                     if last_q_ord is not None and q_ord > last_q_ord:
                         pushes += 1
                     last_q_ord = q_ord
@@ -446,7 +448,7 @@ def reconstruct_books_at_dates(
 
     target_by_day: dict[date, datetime] = {}
     for ts in timestamps:
-        day_key = chicago_date(ts) if isinstance(ts, datetime) else ts
+        day_key = workspace_date(ts) if isinstance(ts, datetime) else ts
         target_by_day[day_key] = cutoff_for(ts)
 
     ordered_all = sorted(target_by_day.items(), key=lambda item: (item[1], item[0]))
@@ -616,7 +618,7 @@ def reconstruct_books_at_dates(
                     "dealname": deal.get("dealname"),
                     "createdate": created,
                     "amount": amount,
-                    "closedate": closed.astimezone(TZ) if closed else None,
+                    "closedate": closed.astimezone(active_workspace_zone()) if closed else None,
                     "dealstage_id": stage_id,
                     "dealstage": stage,
                     "pipeline_id": values["pipeline"],
@@ -1189,7 +1191,7 @@ def compute_creation_kernel(
     with zero 20-edit history dependency.
     """
     fy_m = validate_fy_start_month(fy_start_month)
-    as_of_day = chicago_date(as_of) if isinstance(as_of, datetime) else as_of
+    as_of_day = workspace_date(as_of) if isinstance(as_of, datetime) else as_of
     target_start, target_end = period_bounds(target_period, fy_start_month=fy_m)
     cutoff_ratio = _require_decimal(
         "creation_cutoff_ratio",
@@ -1881,7 +1883,7 @@ def compute_forward_coverage(
     """Compute complete dynamic Q+1 forward coverage projection, bridge, and curve."""
     cfg = validate_forward_coverage_config(config)
     fy_m = validate_fy_start_month(fy_start_month)
-    as_of_day = chicago_date(as_of) if isinstance(as_of, datetime) else as_of
+    as_of_day = workspace_date(as_of) if isinstance(as_of, datetime) else as_of
     horizon = horizon_offset(as_of_day, target_period, fy_start_month=fy_m)
     target_start, target_end = period_bounds(target_period, fy_start_month=fy_m)
     current_start, current_end = period_bounds(current_period, fy_start_month=fy_m)

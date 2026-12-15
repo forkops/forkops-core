@@ -3,7 +3,7 @@
 from datetime import UTC, date, datetime, time
 from decimal import Decimal, InvalidOperation
 
-from .pacing import TZ
+from forkops_core.time import active_workspace_zone
 
 PROPERTIES = ("dealstage", "amount", "closedate", "hubspot_owner_id", "pipeline")
 LABEL = "reconstructed from HubSpot history"
@@ -15,7 +15,7 @@ def instant(value):
     if isinstance(value, datetime):
         return value if value.tzinfo else value.replace(tzinfo=UTC)
     if isinstance(value, date):
-        return datetime.combine(value, time.min, TZ)
+        return datetime.combine(value, time.min, active_workspace_zone())
     try:
         if str(value).isdigit():
             return datetime.fromtimestamp(int(value) / 1000, UTC)
@@ -26,7 +26,7 @@ def instant(value):
 
 
 def cutoff_for(value):
-    return instant(value) if isinstance(value, datetime) else datetime.combine(value, time.max, TZ)
+    return instant(value) if isinstance(value, datetime) else datetime.combine(value, time.max, active_workspace_zone())
 
 
 def disclosure(evaluated, truncated, missing):
@@ -108,7 +108,7 @@ def reconstruct_deals_as_of(*, deals, history, metadata, reps, stage_map, pipeli
             warnings.add("Invalid historical close dates are excluded from period sums.")
         reconstructed.append({"hubspot_id": id, "dealname": deal.get("dealname"),
                               "createdate": created, "amount": amount,
-                              "closedate": closed.astimezone(TZ) if closed else None,
+                              "closedate": closed.astimezone(active_workspace_zone()) if closed else None,
                               "dealstage_id": stage_id, "dealstage": stage,
                               "pipeline_id": values["pipeline"], "owner_id": values["hubspot_owner_id"],
                               "owner_email": owners.get(values["hubspot_owner_id"]),

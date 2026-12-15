@@ -19,7 +19,8 @@ import yaml
 
 from forkops_core.db.reader import QueryError, Reader
 from forkops_core.packages.engine_helpers import (
-    load_active_goals_for_period,
+    _pipeline_match_priority,
+    load_effective_goals_bundle,
     load_engine_custom_fields,
     load_engine_semantic_profile,
 )
@@ -40,6 +41,7 @@ from forkops_core.time import (
     period_label,
     resolve_zone,
     shift_period,
+    use_workspace_timezone,
     validate_fy_start_month,
 )
 
@@ -154,23 +156,193 @@ def _is_demo_reader(reader: Reader) -> bool:
     return bool(isinstance(meta, Mapping) and meta.get("demo"))
 
 
-def _resolve_pipeline_info(reader: Reader, deals: list[dict[str, Any]]) -> tuple[str, str]:
+def _resolve_selected_and_default_pipeline(
+    reader: Reader,
+    deals: list[dict[str, Any]],
+    *,
+    config: Mapping[str, Any] | None = None,
+) -> tuple[str, str, str]:
     state = reader.sync_state_map()
     prof = reader.semantic_profile() or {}
-    pipe_id = str(
-        prof.get("default_pipeline_id")
-        or state.get("hubspot.pipeline_id")
-        or (deals[0].get("pipeline_id") if deals else "")
+    default_pid = (
+        str(
+            prof.get("default_pipeline_id")
+            or state.get("hubspot.pipeline_id")
+            or (deals[0].get("pipeline_id") if deals else "")
+            or "default"
+        ).strip()
         or "default"
     )
+    scope_pid = str((getattr(reader, "row_scope", {}) or {}).get("pipeline_id") or "").strip()
+    cfg_pid = str((config or {}).get("pipeline") or "").strip() if isinstance(config, Mapping) else ""
+    selected_pid = scope_pid or cfg_pid or default_pid
     pipe_label = ""
     for st in reader.rows("pipeline_stages"):
-        if str(st.get("pipeline_id") or "") == pipe_id and st.get("pipeline_label"):
+        if str(st.get("pipeline_id") or "") == selected_pid and st.get("pipeline_label"):
             pipe_label = str(st["pipeline_label"])
             break
     if not pipe_label:
-        pipe_label = "FairHarbor Sales" if _is_demo_reader(reader) else (pipe_id or "Default Pipeline")
-    return pipe_id, pipe_label
+        pipe_label = "FairHarbor Sales" if _is_demo_reader(reader) else (selected_pid or "Default Pipeline")
+    return selected_pid, default_pid, pipe_label
+
+
+def _resolve_pipeline_info(reader: Reader, deals: list[dict[str, Any]]) -> tuple[str, str]:
+    selected_pid, _, pipe_label = _resolve_selected_and_default_pipeline(reader, deals)
+    return selected_pid, pipe_label
+
+
+def _filter_deals_for_pipeline(
+    deals: list[dict[str, Any]],
+    *,
+    selected_pipeline: str,
+    default_pipeline: str,
+) -> list[dict[str, Any]]:
+    is_default = selected_pipeline == default_pipeline
+    out: list[dict[str, Any]] = []
+    for d in deals:
+        raw_pid = str(d.get("pipeline_id") or "").strip()
+        if raw_pid:
+            if raw_pid == selected_pipeline:
+                out.append(d)
+        elif is_default:
+            out.append(d)
+    return out
+
+
+def _is_latest_as_of_day(
+    snaps: list[dict[str, Any]],
+    target_day: date,
+    *,
+    tz_name: str,
+) -> bool:
+    if not snaps:
+        return True
+    latest_day = max(local_date(s["taken_at"], timezone_name=tz_name) for s in snaps)
+    return target_day >= latest_day
+
+
+def _snapshot_goals_for_period(
+    reader: Reader,
+    snapshot_id: Any,
+    *,
+    period: str,
+    metric: str = "closed_won",
+    pipeline_id: str,
+    default_pipeline_id: str,
+    allow_demo_full: bool = False,
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """Load point-in-time `snapshot_goal_rows` for `period` with strict pipeline isolation & visibility."""
+    raw_rows = reader.rows("snapshot_goal_rows", snapshot_id)
+    actor_role = str(getattr(reader, "actor_role", "owner") or "owner").lower()
+    actor_email = (getattr(reader, "actor_email", None) or "").strip().lower()
+    scope_owner = (getattr(reader, "row_scope", {}) or {}).get("owner_email", "").strip().lower()
+    demo_full = bool(allow_demo_full and _is_demo_reader(reader) and not scope_owner)
+    is_default_selected = pipeline_id == default_pipeline_id
+
+    rep_best: dict[str, tuple[int, dict[str, Any]]] = {}
+    team_best: tuple[int, dict[str, Any]] | None = None
+
+    for row in raw_rows:
+        if str(row.get("period") or "").strip() != period or str(row.get("metric") or "closed_won").strip().lower() != metric:
+            continue
+        prio = _pipeline_match_priority(
+            row.get("pipeline_id"),
+            target_pid=pipeline_id,
+            is_default_selected=is_default_selected,
+        )
+        if prio == 0:
+            continue
+        dim_type = str(row.get("dimension_type") or "").strip().lower()
+        amt = Decimal(str(row["amount"]))
+        src = str(row.get("source") or "runtime")
+        if dim_type == "rep":
+            rep_email = str(row.get("dimension_value") or "").strip().lower()
+            if not rep_email:
+                continue
+            if scope_owner and rep_email != scope_owner:
+                continue
+            if not demo_full and actor_role != "owner" and not scope_owner and actor_email and rep_email != actor_email:
+                continue
+            prev = rep_best.get(rep_email)
+            if prev is None or prio > prev[0]:
+                rep_best[rep_email] = (
+                    prio,
+                    {
+                        "rep_email": rep_email,
+                        "quarter": period,
+                        "amount": amt,
+                        "source": src,
+                    },
+                )
+        elif dim_type == "team":
+            if scope_owner:
+                continue
+            if team_best is None or prio > team_best[0]:
+                team_best = (
+                    prio,
+                    {
+                        "period": period,
+                        "amount": amt,
+                        "source": src,
+                    },
+                )
+
+    rep_quotas = [entry for _, entry in sorted(rep_best.values(), key=lambda pair: pair[1]["rep_email"])]
+    return rep_quotas, (team_best[1] if team_best is not None else None)
+
+
+def _resolve_period_goals_for_pulse(
+    reader: Reader,
+    *,
+    period: str,
+    snapshot_id: Any | None,
+    is_latest_as_of: bool,
+    pipeline_id: str,
+    default_pipeline_id: str,
+    fy_start_month: int,
+    metric: str = "closed_won",
+    allow_demo_full: bool = False,
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """Resolve live effective goals on current/latest `as_of`, or frozen `snapshot_goal_rows` historically."""
+    if is_latest_as_of or snapshot_id is None:
+        bundle = load_effective_goals_bundle(
+            reader,
+            period=period,
+            metric=metric,
+            pipeline_id=pipeline_id,
+            default_pipeline_id=default_pipeline_id,
+            fy_start_month=fy_start_month,
+            allow_demo_full=allow_demo_full,
+        )
+        if bundle["has_live_goal_store_rows"] or snapshot_id is None:
+            rep_quotas = [
+                {
+                    "rep_email": em,
+                    "quarter": period,
+                    "amount": amt,
+                    "source": bundle["rep_sources"].get(em, "runtime"),
+                }
+                for em, amt in sorted(bundle["rep_quotas"].items())
+            ]
+            team_goal = (
+                {
+                    "period": period,
+                    "amount": bundle["team_goal"],
+                    "source": bundle["team_source"] or "runtime",
+                }
+                if bundle["team_goal"] is not None
+                else None
+            )
+            return rep_quotas, team_goal
+    return _snapshot_goals_for_period(
+        reader,
+        snapshot_id,
+        period=period,
+        metric=metric,
+        pipeline_id=pipeline_id,
+        default_pipeline_id=default_pipeline_id,
+        allow_demo_full=allow_demo_full,
+    )
 
 
 def _snapshot_rep_quotas(
@@ -359,12 +531,22 @@ def _membership(rows: list[dict[str, Any]], scope: str) -> tuple[dict[str, Any],
         if r["scope"] == "rep" and r["rep"] not in emails
     ]
     team = next(r for r in rows if r["scope"] == "team")
+    goal_basis = team.get("goal_basis") or ("matched_rep_sum" if members else "missing")
+    reason = (
+        "Explicit team target"
+        if goal_basis == "explicit_team"
+        else "Sum matched quota rows" + (" for Maya, Sam and Jo only" if scope == "fixture" else "")
+    )
     return (
         {
             "members": members,
             "quota_total": team["quota"],
             "closed_won": team["closed_won"],
-            "reason": "Sum matched quota rows" + (" for Maya, Sam and Jo only" if scope == "fixture" else ""),
+            "goal_basis": goal_basis,
+            "rep_quota_sum": team.get("rep_quota_sum"),
+            "buffer_amount": team.get("buffer_amount"),
+            "buffer_pct": team.get("buffer_pct"),
+            "reason": reason,
         },
         excluded,
     )
@@ -377,6 +559,11 @@ def _goal_changes(
     quarter: str,
     *,
     tz_name: str = "America/Chicago",
+    pipeline_id: str = "default",
+    default_pipeline_id: str = "default",
+    fy_start_month: int = DEFAULT_FY_START_MONTH,
+    is_latest_as_of: bool = False,
+    allow_demo_full: bool = False,
 ) -> list[dict[str, Any]]:
     snap_day = local_date(snap["taken_at"], timezone_name=tz_name)
     earlier = [s for s in snaps if local_date(s["taken_at"], timezone_name=tz_name) < snap_day]
@@ -384,14 +571,26 @@ def _goal_changes(
         return []
     previous = select_snapshot(earlier, tz_name=tz_name)
 
-    def _by_rep(s: Mapping[str, Any]) -> dict[str, Decimal]:
-        return {
-            q["rep_email"]: q["amount"]
-            for q in _snapshot_rep_quotas(reader, s["snapshot_id"])
-            if q["quarter"] == quarter
-        }
-
-    before, after = _by_rep(previous), _by_rep(snap)
+    prev_quotas, _ = _snapshot_goals_for_period(
+        reader,
+        previous["snapshot_id"],
+        period=quarter,
+        pipeline_id=pipeline_id,
+        default_pipeline_id=default_pipeline_id,
+        allow_demo_full=allow_demo_full,
+    )
+    cur_quotas, _ = _resolve_period_goals_for_pulse(
+        reader,
+        period=quarter,
+        snapshot_id=snap["snapshot_id"],
+        is_latest_as_of=is_latest_as_of,
+        pipeline_id=pipeline_id,
+        default_pipeline_id=default_pipeline_id,
+        fy_start_month=fy_start_month,
+        allow_demo_full=allow_demo_full,
+    )
+    before = {q["rep_email"]: q["amount"] for q in prev_quotas if q["quarter"] == quarter}
+    after = {q["rep_email"]: q["amount"] for q in cur_quotas if q["quarter"] == quarter}
     changes: list[dict[str, Any]] = []
     for email in sorted(before.keys() | after.keys()):
         if before.get(email) != after.get(email):
@@ -422,8 +621,9 @@ def run_quota_pacing(
     scope: str = "all",
     as_of: str | date | datetime | None = None,
     allow_demo_full: bool = False,
+    config: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Compute exact Decimal quota pacing from stored snapshots and versioned snapshot_goal_rows."""
+    """Compute exact Decimal quota pacing from stored snapshots and live/frozen canonical goals."""
     if scope not in {"all", "fixture"}:
         raise QueryError("scope must be 'all' or 'fixture'")
     dataset = "full" if scope == "all" else "fixture"
@@ -434,59 +634,93 @@ def run_quota_pacing(
     except ValueError as exc:
         raise QueryError(str(exc)) from None
 
-    snaps = reader.rows("snapshots")
-    snap = select_snapshot(snaps, as_of, tz_name=tz_name)
-    deals = _snapshot_deals(reader, snap["snapshot_id"])
-    quotas = _snapshot_rep_quotas(reader, snap["snapshot_id"], allow_demo_full=allow_demo_full)
-    reps = reader.rows("reps")
+    with use_workspace_timezone(tz_name):
+        snaps = reader.rows("snapshots")
+        snap = select_snapshot(snaps, as_of, tz_name=tz_name)
+        raw_deals = _snapshot_deals(reader, snap["snapshot_id"])
+        selected_pid, default_pid, _ = _resolve_selected_and_default_pipeline(reader, raw_deals, config=config)
+        deals = _filter_deals_for_pipeline(raw_deals, selected_pipeline=selected_pid, default_pipeline=default_pid)
+        snap_day = local_date(snap["taken_at"], timezone_name=tz_name)
+        is_latest = (as_of is None) or _is_latest_as_of_day(snaps, snap_day, tz_name=tz_name)
+        quotas, team_goal_obj = _resolve_period_goals_for_pulse(
+            reader,
+            period=quarter,
+            snapshot_id=snap["snapshot_id"],
+            is_latest_as_of=is_latest,
+            pipeline_id=selected_pid,
+            default_pipeline_id=default_pid,
+            fy_start_month=fy_month,
+            allow_demo_full=allow_demo_full,
+        )
+        reps = reader.rows("reps")
 
-    computed = rp_pacing.compute_quarter(
-        deals=deals,
-        quotas=quotas,
-        reps=reps,
-        quarter=quarter,
-        as_of=snap["taken_at"],
-        dataset=dataset,
-        fy_start_month=fy_month,
-    )
-    rows: list[dict[str, Any]] = []
-    for r in computed:
-        rows.append({
-            "rep": r["result_key"],
-            "name": r["name"],
-            "scope": r["scope"],
-            "closed_won": r["closed_won"],
-            "quota": r["quota"],
-            "attainment": r["attainment"],
-            "attainment_pct": rp_pacing.pct(r["attainment"]),
-            "pace": r["pace"],
-            "pace_pct": rp_pacing.pct(r["pace"]),
-            "elapsed_fraction": r["elapsed_fraction"],
-            "status": r["status"],
-            "reason": r["reason"],
+        computed = rp_pacing.compute_quarter(
+            deals=deals,
+            quotas=quotas,
+            reps=reps,
+            quarter=quarter,
+            as_of=snap["taken_at"],
+            dataset=dataset,
+            fy_start_month=fy_month,
+            team_goal=(team_goal_obj["amount"] if team_goal_obj else None),
+            tz_name=tz_name,
+        )
+        rows: list[dict[str, Any]] = []
+        for r in computed:
+            row_entry: dict[str, Any] = {
+                "rep": r["result_key"],
+                "name": r["name"],
+                "scope": r["scope"],
+                "closed_won": r["closed_won"],
+                "quota": r["quota"],
+                "attainment": r["attainment"],
+                "attainment_pct": rp_pacing.pct(r["attainment"]),
+                "pace": r["pace"],
+                "pace_pct": rp_pacing.pct(r["pace"]),
+                "elapsed_fraction": r["elapsed_fraction"],
+                "status": r["status"],
+                "reason": r["reason"],
+                "citation": CITATION,
+            }
+            if r["scope"] == "team":
+                row_entry["goal_basis"] = r.get("goal_basis")
+                row_entry["rep_quota_sum"] = r.get("rep_quota_sum")
+                row_entry["buffer_amount"] = r.get("buffer_amount")
+                row_entry["buffer_pct"] = r.get("buffer_pct")
+            rows.append(row_entry)
+        rows.sort(key=lambda r: (r["scope"] == "team", r["rep"]))
+        team, non_team = _membership(rows, scope)
+        if rep is not None:
+            key = _resolve_rep(rep, rows)
+            rows = [r for r in rows if r["rep"] == key]
+
+        changes = _goal_changes(
+            reader,
+            snap,
+            snaps,
+            quarter,
+            tz_name=tz_name,
+            pipeline_id=selected_pid,
+            default_pipeline_id=default_pid,
+            fy_start_month=fy_month,
+            is_latest_as_of=is_latest,
+            allow_demo_full=allow_demo_full,
+        )
+        return {
+            "definition_version": CITATION,
             "citation": CITATION,
-        })
-    rows.sort(key=lambda r: (r["scope"] == "team", r["rep"]))
-    team, non_team = _membership(rows, scope)
-    if rep is not None:
-        key = _resolve_rep(rep, rows)
-        rows = [r for r in rows if r["rep"] == key]
-
-    changes = _goal_changes(reader, snap, snaps, quarter, tz_name=tz_name)
-    return {
-        "definition_version": CITATION,
-        "citation": CITATION,
-        "quarter": quarter,
-        "scope": scope,
-        "as_of": local_date(snap["taken_at"], timezone_name=tz_name).isoformat(),
-        "snapshot": snapshot_meta(snap, tz_name=tz_name),
-        "freshness": _freshness(reader),
-        "rows": rows,
-        "team": team,
-        "non_team_reps": non_team,
-        "goal_changes": changes,
-        "quota_changes": changes,
-    }
+            "quarter": quarter,
+            "scope": scope,
+            "pipeline_id": selected_pid,
+            "as_of": snap_day.isoformat(),
+            "snapshot": snapshot_meta(snap, tz_name=tz_name),
+            "freshness": _freshness(reader),
+            "rows": rows,
+            "team": team,
+            "non_team_reps": non_team,
+            "goal_changes": changes,
+            "quota_changes": changes,
+        }
 
 
 def run_deal_lineage(
@@ -496,61 +730,81 @@ def run_deal_lineage(
     quarter: str = "FY27 Q4",
     as_of: str | date | datetime | None = None,
     scope: str = "all",
+    config: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Return exact deal-level lineage summing to closed_won for a rep or team."""
-    pacing = run_quota_pacing(reader, quarter=quarter, rep=rep, scope=scope, as_of=as_of)
-    (row,) = pacing["rows"]
     tz_name, fy_month = _workspace_calendar(reader)
-    sid = pacing["snapshot"]["snapshot_id"]
-    emails = {m["email"] for m in pacing["team"]["members"]} if row["rep"] == "team" else {row["rep"]}
-    start, end = period_bounds(quarter, fy_start_month=fy_month)
-    state = reader.sync_state_map()
-    portal = quote(state.get("hubspot.portal_id", "999000001"), safe="")
+    with use_workspace_timezone(tz_name):
+        pacing = run_quota_pacing(reader, quarter=quarter, rep=rep, scope=scope, as_of=as_of, config=config)
+        (row,) = pacing["rows"]
+        sid = pacing["snapshot"]["snapshot_id"]
+        is_explicit_team = row["rep"] == "team" and pacing["team"].get("goal_basis") == "explicit_team"
+        emails = {m["email"] for m in pacing["team"]["members"]} if row["rep"] == "team" else {row["rep"]}
+        start, end = period_bounds(quarter, fy_start_month=fy_month)
+        state = reader.sync_state_map()
+        portal = quote(state.get("hubspot.portal_id", "999000001"), safe="")
 
-    deals: list[dict[str, Any]] = []
-    for d in _snapshot_deals(reader, sid):
-        if (
-            d.get("dealstage") != "Closed won"
-            or not d.get("closedate")
-            or not (start <= local_date(d["closedate"], timezone_name=tz_name) <= end)
-            or (d.get("owner_email") or "").lower() not in emails
-            or (scope == "fixture" and not d.get("is_fixture"))
-        ):
-            continue
-        amt = Decimal(str(d["amount"])) if d.get("amount") is not None else Decimal(0)
-        deals.append({
-            "hubspot_id": d["hubspot_id"],
-            "name": d.get("dealname") or "",
-            "amount": amt,
-            "closedate": d["closedate"].isoformat(),
-            "dealstage": d["dealstage"],
-            "owner_email": d.get("owner_email"),
-            "url": f"https://app.hubspot.com/contacts/{portal}/record/0-3/{quote(str(d['hubspot_id']), safe='')}",
-        })
-    deals.sort(key=lambda d: (d["closedate"], d["hubspot_id"]))
-    total = sum((d["amount"] for d in deals), Decimal(0))
-    if total != row["closed_won"]:
-        raise QueryError("Stored pacing and lineage disagree; refresh this workspace snapshot")
+        raw_deals = _snapshot_deals(reader, sid)
+        selected_pid, default_pid, _ = _resolve_selected_and_default_pipeline(reader, raw_deals, config=config)
+        scoped_deals = _filter_deals_for_pipeline(raw_deals, selected_pipeline=selected_pid, default_pipeline=default_pid)
 
-    quotas = [
-        q
-        for q in _snapshot_rep_quotas(reader, sid)
-        if q["quarter"] == quarter and q["rep_email"] in emails
-    ]
-    quota_info = {
-        "amount": row["quota"],
-        "source": (
-            "sum of matched rep goals"
-            if row["rep"] == "team"
-            else (quotas[0]["source"] if quotas else None)
-        ),
-        "observed_at": pacing["snapshot"]["taken_at"],
-    }
-    result = {k: v for k, v in pacing.items() if k not in {"rows", "team", "non_team_reps"}}
-    result |= row | {"scope": scope, "quota": quota_info, "deals": deals, "deals_total": total}
-    if row["rep"] == "team":
-        result |= {"team": pacing["team"], "non_team_reps": pacing["non_team_reps"]}
-    return result
+        deals: list[dict[str, Any]] = []
+        for d in scoped_deals:
+            owner_em = (d.get("owner_email") or "").lower()
+            if (
+                str(d.get("dealstage") or "").strip().lower() != "closed won"
+                or not d.get("closedate")
+                or not (start <= local_date(d["closedate"], timezone_name=tz_name) <= end)
+                or (scope == "fixture" and not d.get("is_fixture"))
+            ):
+                continue
+            if is_explicit_team:
+                if scope == "fixture" and owner_em not in rp_pacing.FIXTURE_TEAM:
+                    continue
+            elif owner_em not in emails:
+                continue
+            amt = Decimal(str(d["amount"])) if d.get("amount") is not None else Decimal(0)
+            deals.append({
+                "hubspot_id": d["hubspot_id"],
+                "name": d.get("dealname") or "",
+                "amount": amt,
+                "closedate": d["closedate"].isoformat(),
+                "dealstage": d["dealstage"],
+                "owner_email": d.get("owner_email"),
+                "url": f"https://app.hubspot.com/contacts/{portal}/record/0-3/{quote(str(d['hubspot_id']), safe='')}",
+            })
+        deals.sort(key=lambda d: (d["closedate"], d["hubspot_id"]))
+        total = sum((d["amount"] for d in deals), Decimal(0))
+        if total != row["closed_won"]:
+            raise QueryError("Stored pacing and lineage disagree; refresh this workspace snapshot")
+
+        snaps = reader.rows("snapshots")
+        snap_day = date.fromisoformat(pacing["as_of"])
+        is_latest = (as_of is None) or _is_latest_as_of_day(snaps, snap_day, tz_name=tz_name)
+        cur_quotas, cur_team_goal = _resolve_period_goals_for_pulse(
+            reader,
+            period=quarter,
+            snapshot_id=sid,
+            is_latest_as_of=is_latest,
+            pipeline_id=selected_pid,
+            default_pipeline_id=default_pid,
+            fy_start_month=fy_month,
+        )
+        quotas = [q for q in cur_quotas if q["quarter"] == quarter and q["rep_email"] in emails]
+        quota_info = {
+            "amount": row["quota"],
+            "source": (
+                (cur_team_goal["source"] if cur_team_goal else "sum of matched rep goals")
+                if row["rep"] == "team"
+                else (quotas[0]["source"] if quotas else None)
+            ),
+            "observed_at": pacing["snapshot"]["taken_at"],
+        }
+        result = {k: v for k, v in pacing.items() if k not in {"rows", "team", "non_team_reps"}}
+        result |= row | {"scope": scope, "quota": quota_info, "deals": deals, "deals_total": total}
+        if row["rep"] == "team":
+            result |= {"team": pacing["team"], "non_team_reps": pacing["non_team_reps"]}
+        return result
 
 
 def run_coverage_vs_stlq(
@@ -560,6 +814,7 @@ def run_coverage_vs_stlq(
     as_of: str | date | datetime | None = None,
     rep: str | None = None,
     allow_demo_full: bool = False,
+    config: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compute exact pipeline coverage vs same-time-last-quarter from stored snapshots."""
     tz_name, fy_month = _workspace_calendar(reader)
@@ -568,75 +823,127 @@ def run_coverage_vs_stlq(
     except ValueError as exc:
         raise QueryError(str(exc)) from None
 
-    snaps = reader.rows("snapshots")
-    snap = select_snapshot(snaps, as_of, tz_name=tz_name)
-    day = local_date(snap["taken_at"], timezone_name=tz_name)
-    if day < start:
-        raise QueryError("Selected snapshot precedes the requested quarter")
+    with use_workspace_timezone(tz_name):
+        snaps = reader.rows("snapshots")
+        snap = select_snapshot(snaps, as_of, tz_name=tz_name)
+        day = local_date(snap["taken_at"], timezone_name=tz_name)
+        if day < start:
+            raise QueryError("Selected snapshot precedes the requested quarter")
 
-    n = (min(day, end) - start).days + 1
-    prior = shift_period(quarter, -1, fy_start_month=fy_month)
-    prior_start, prior_end = period_bounds(prior, fy_start_month=fy_month)
-    stlq_day = min(prior_start + timedelta(days=n - 1), prior_end)
+        n = (min(day, end) - start).days + 1
+        prior = shift_period(quarter, -1, fy_start_month=fy_month)
+        prior_start, prior_end = period_bounds(prior, fy_start_month=fy_month)
+        stlq_day = min(prior_start + timedelta(days=n - 1), prior_end)
 
-    try:
-        stlq = select_snapshot(snaps, stlq_day, tz_name=tz_name)
-        final = select_snapshot(snaps, prior_end, tz_name=tz_name)
-    except QueryError:
-        raise QueryError(f"{quarter} has no prior-quarter snapshots ({prior}); STLQ cannot be computed") from None
+        try:
+            stlq = select_snapshot(snaps, stlq_day, tz_name=tz_name)
+            final = select_snapshot(snaps, prior_end, tz_name=tz_name)
+        except QueryError:
+            raise QueryError(f"{quarter} has no prior-quarter snapshots ({prior}); STLQ cannot be computed") from None
 
-    rows, by_rep, lineage, members, non_team = rp_coverage.compute_coverage(
-        now_deals=reader.rows("snapshot_deals", snap["snapshot_id"]),
-        stlq_deals=reader.rows("snapshot_deals", stlq["snapshot_id"]),
-        final_deals=reader.rows("snapshot_deals", final["snapshot_id"]),
-        now_quotas=_snapshot_rep_quotas(reader, snap["snapshot_id"], allow_demo_full=allow_demo_full),
-        stlq_quotas=_snapshot_rep_quotas(reader, stlq["snapshot_id"], allow_demo_full=allow_demo_full),
-        reps={str(r["email"]).lower(): r for r in reader.rows("reps") if r.get("email")},
-        quarter=quarter,
-        prior_quarter=prior,
-        periods={quarter: (start, end), prior: (prior_start, prior_end)},
-    )
-    team = next(r for r in rows if r.rep == "team")
-    if rep is not None:
-        key = _resolve_rep(rep, [r.model_dump() for r in rows])
-        rows = [r for r in rows if r.rep == key]
-        lineage = lineage if key == "team" else by_rep[key]
-        by_rep = {} if key == "team" else {key: by_rep[key]}
+        raw_now = reader.rows("snapshot_deals", snap["snapshot_id"])
+        selected_pid, default_pid, _ = _resolve_selected_and_default_pipeline(reader, raw_now, config=config)
+        now_deals = _filter_deals_for_pipeline(raw_now, selected_pipeline=selected_pid, default_pipeline=default_pid)
+        stlq_deals = _filter_deals_for_pipeline(
+            reader.rows("snapshot_deals", stlq["snapshot_id"]),
+            selected_pipeline=selected_pid,
+            default_pipeline=default_pid,
+        )
+        final_deals = _filter_deals_for_pipeline(
+            reader.rows("snapshot_deals", final["snapshot_id"]),
+            selected_pipeline=selected_pid,
+            default_pipeline=default_pid,
+        )
 
-    notes = ["Quote the stored book without rescaling. Demo volume is not a target coverage multiple."]
-    if stlq["is_demo"] or final["is_demo"]:
-        notes.append("STLQ or prior-quarter-end uses seeded demo history, not historical HubSpot pulls.")
+        is_latest = (as_of is None) or _is_latest_as_of_day(snaps, day, tz_name=tz_name)
+        now_quotas, current_team_goal = _resolve_period_goals_for_pulse(
+            reader,
+            period=quarter,
+            snapshot_id=snap["snapshot_id"],
+            is_latest_as_of=is_latest,
+            pipeline_id=selected_pid,
+            default_pipeline_id=default_pid,
+            fy_start_month=fy_month,
+            allow_demo_full=allow_demo_full,
+        )
+        stlq_quotas, prior_team_goal = _resolve_period_goals_for_pulse(
+            reader,
+            period=prior,
+            snapshot_id=stlq["snapshot_id"],
+            is_latest_as_of=False,
+            pipeline_id=selected_pid,
+            default_pipeline_id=default_pid,
+            fy_start_month=fy_month,
+            allow_demo_full=allow_demo_full,
+        )
 
-    return {
-        "definition_version": CITATION,
-        "citation": CITATION,
-        "quarter": quarter,
-        "prior_quarter": prior,
-        "as_of": day.isoformat(),
-        "day_of_quarter": n,
-        "stlq_date": stlq_day.isoformat(),
-        "prior_quarter_end": prior_end.isoformat(),
-        "scope": "all",
-        "columns": list(TABLE_COLUMNS),
-        "rows": [r.model_dump() for r in rows],
-        "table_markdown": rp_coverage.render_markdown(rows),
-        "snapshot": snapshot_meta(snap, tz_name=tz_name),
-        "stlq_snapshot": snapshot_meta(stlq, tz_name=tz_name),
-        "stlq_final_snapshot": snapshot_meta(final, tz_name=tz_name),
-        "team": {
-            "members": members,
-            "quota_total": team.quota,
-            "closed_won_to_date": team.closed_won_to_date,
-            "open_pipeline": team.open_pipeline,
-            "remaining_quota": team.remaining_quota,
-            "reason": "Portfolio sums of matched goal members; never an average of rep ratios",
-        },
-        "non_team_reps": non_team,
-        "lineage": lineage.model_dump(),
-        "lineage_by_rep": {email: value.model_dump() for email, value in by_rep.items()},
-        "freshness": _freshness(reader),
-        "notes": notes,
-    }
+        rows, by_rep, lineage, members, non_team = rp_coverage.compute_coverage(
+            now_deals=now_deals,
+            stlq_deals=stlq_deals,
+            final_deals=final_deals,
+            now_quotas=now_quotas,
+            stlq_quotas=stlq_quotas,
+            reps={str(r["email"]).lower(): r for r in reader.rows("reps") if r.get("email")},
+            quarter=quarter,
+            prior_quarter=prior,
+            periods={quarter: (start, end), prior: (prior_start, prior_end)},
+        )
+        if current_team_goal or prior_team_goal:
+            rows, lineage = _explicit_team_coverage(
+                rows,
+                now_deals,
+                stlq_deals,
+                final_deals,
+                quarter,
+                prior,
+                members,
+                current_team_goal,
+                prior_team_goal,
+                fy_start_month=fy_month,
+            )
+        team = next(r for r in rows if r.rep == "team")
+        if rep is not None:
+            key = _resolve_rep(rep, [r.model_dump() for r in rows])
+            rows = [r for r in rows if r.rep == key]
+            lineage = lineage if key == "team" else by_rep[key]
+            by_rep = {} if key == "team" else {key: by_rep[key]}
+
+        notes = ["Quote the stored book without rescaling. Demo volume is not a target coverage multiple."]
+        if stlq["is_demo"] or final["is_demo"]:
+            notes.append("STLQ or prior-quarter-end uses seeded demo history, not historical HubSpot pulls.")
+
+        return {
+            "definition_version": CITATION,
+            "citation": CITATION,
+            "quarter": quarter,
+            "prior_quarter": prior,
+            "pipeline_id": selected_pid,
+            "as_of": day.isoformat(),
+            "day_of_quarter": n,
+            "stlq_date": stlq_day.isoformat(),
+            "prior_quarter_end": prior_end.isoformat(),
+            "scope": "all",
+            "columns": list(TABLE_COLUMNS),
+            "rows": [r.model_dump() for r in rows],
+            "table_markdown": rp_coverage.render_markdown(rows),
+            "snapshot": snapshot_meta(snap, tz_name=tz_name),
+            "stlq_snapshot": snapshot_meta(stlq, tz_name=tz_name),
+            "stlq_final_snapshot": snapshot_meta(final, tz_name=tz_name),
+            "team": {
+                "members": members,
+                "quota_total": team.quota,
+                "closed_won_to_date": team.closed_won_to_date,
+                "open_pipeline": team.open_pipeline,
+                "remaining_quota": team.remaining_quota,
+                "goal_basis": "explicit_team" if current_team_goal else ("matched_rep_sum" if members else "missing"),
+                "reason": "Explicit team target" if current_team_goal else "Portfolio sums of matched goal members; never an average of rep ratios",
+            },
+            "non_team_reps": non_team,
+            "lineage": lineage.model_dump(),
+            "lineage_by_rep": {email: value.model_dump() for email, value in by_rep.items()},
+            "freshness": _freshness(reader),
+            "notes": notes,
+        }
 
 
 def _enrich_deals_with_companies(
@@ -733,17 +1040,20 @@ def run_sales_trends(
     config: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     tz_name, fy_month = _workspace_calendar(reader)
-    parsed = parse_as_of(as_of, tz_name=tz_name)
-    as_of_day = (
-        local_date(parsed, timezone_name=tz_name)
-        if isinstance(parsed, datetime)
-        else (parsed or local_date(datetime.now(UTC), timezone_name=tz_name))
-    )
-    state = reader.sync_state_map()
-    portal_id = state.get("hubspot.portal_id", "999000001")
-    settings = _effective_settings(config)
-    deals = _enrich_deals_with_companies(reader)
-    return rp_compute.sales_trends(deals, as_of_day, settings, portal_id, fy_start_month=fy_month)
+    with use_workspace_timezone(tz_name):
+        parsed = parse_as_of(as_of, tz_name=tz_name)
+        as_of_day = (
+            local_date(parsed, timezone_name=tz_name)
+            if isinstance(parsed, datetime)
+            else (parsed or local_date(datetime.now(UTC), timezone_name=tz_name))
+        )
+        state = reader.sync_state_map()
+        portal_id = state.get("hubspot.portal_id", "999000001")
+        settings = _effective_settings(config)
+        raw_deals = _enrich_deals_with_companies(reader)
+        selected_pid, default_pid, _ = _resolve_selected_and_default_pipeline(reader, raw_deals, config=config)
+        deals = _filter_deals_for_pipeline(raw_deals, selected_pipeline=selected_pid, default_pipeline=default_pid)
+        return rp_compute.sales_trends(deals, as_of_day, settings, portal_id, fy_start_month=fy_month)
 
 
 def _discovered_schema(reader: Reader, deals: list[dict[str, Any]]) -> set[str]:
@@ -768,21 +1078,24 @@ def run_where_we_win(
     config: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     tz_name, fy_month = _workspace_calendar(reader)
-    parsed = parse_as_of(as_of, tz_name=tz_name)
-    as_of_day = (
-        local_date(parsed, timezone_name=tz_name)
-        if isinstance(parsed, datetime)
-        else (parsed or local_date(datetime.now(UTC), timezone_name=tz_name))
-    )
-    state = reader.sync_state_map()
-    portal_id = state.get("hubspot.portal_id", "999000001")
-    settings = _effective_settings(config)
-    deals = _enrich_deals_with_companies(reader)
-    company_access = bool(reader.rows("companies"))
-    schema = _discovered_schema(reader, deals)
-    return rp_compute.where_we_win(
-        deals, as_of_day, settings, portal_id, schema, company_access, fy_start_month=fy_month
-    )
+    with use_workspace_timezone(tz_name):
+        parsed = parse_as_of(as_of, tz_name=tz_name)
+        as_of_day = (
+            local_date(parsed, timezone_name=tz_name)
+            if isinstance(parsed, datetime)
+            else (parsed or local_date(datetime.now(UTC), timezone_name=tz_name))
+        )
+        state = reader.sync_state_map()
+        portal_id = state.get("hubspot.portal_id", "999000001")
+        settings = _effective_settings(config)
+        raw_deals = _enrich_deals_with_companies(reader)
+        selected_pid, default_pid, _ = _resolve_selected_and_default_pipeline(reader, raw_deals, config=config)
+        deals = _filter_deals_for_pipeline(raw_deals, selected_pipeline=selected_pid, default_pipeline=default_pid)
+        company_access = bool(reader.rows("companies"))
+        schema = _discovered_schema(reader, deals)
+        return rp_compute.where_we_win(
+            deals, as_of_day, settings, portal_id, schema, company_access, fy_start_month=fy_month
+        )
 
 
 def _format_day(day: date) -> str:
@@ -1148,292 +1461,364 @@ def run_coverage_dashboard_view(
 ) -> dict[str, Any]:
     """Build the full `comparison_`-normalized Coverage view for Revenue Pulse presentation & base:coverage."""
     tz_name, fy_month = _workspace_calendar(reader)
-    parsed = parse_as_of(as_of, tz_name=tz_name)
-    as_of_day = (
-        local_date(parsed, timezone_name=tz_name)
-        if isinstance(parsed, datetime)
-        else (parsed or local_date(datetime.now(UTC), timezone_name=tz_name))
-    )
-    active_period = quarter or period_label(as_of_day, monthly=(compare == "month"), fy_start_month=fy_month)
-    start, end = period_bounds(active_period, fy_start_month=fy_month)
-    eff_day = min(as_of_day, end)
-    n = max(1, (eff_day - start).days + 1)
-    prior_offset = -4 if compare == "year" else -1
-    prior = shift_period(active_period, prior_offset, fy_start_month=fy_month)
-    prior_start, prior_end = period_bounds(prior, fy_start_month=fy_month)
-    prior_day = min(prior_start + timedelta(days=n - 1), prior_end)
-
-    snaps = reader.rows("snapshots")
-    mirror_deals = deals if deals is not None else _enrich_deals_with_companies(reader)
-    state = reader.sync_state_map()
-    portal_id = state.get("hubspot.portal_id")
-    pipe_id, pipe_label = _resolve_pipeline_info(reader, mirror_deals)
-    is_demo = _is_demo_reader(reader)
-    settings = _effective_settings(config)
-
-    current_snap = _exact_snapshot_for_day(snaps, eff_day, tz_name=tz_name)
-    if current_snap is not None:
-        now_deals = _snapshot_deals(reader, current_snap["snapshot_id"])
-        now_quotas = _snapshot_rep_quotas(reader, current_snap["snapshot_id"], allow_demo_full=True)
-        if not now_quotas:
-            now_quotas = _active_rep_quotas(reader, allow_demo_full=True)
-        current_meta: dict[str, Any] | None = {
-            **current_snap,
-            "source_basis": "demo history" if current_snap.get("is_demo") else "live",
-        }
-    elif mirror_deals:
-        obs_raw = state.get("hubspot.last_poll_at")
-        obs_dt = datetime.fromisoformat(obs_raw) if obs_raw else datetime.now(UTC)
-        if obs_dt.tzinfo is None:
-            obs_dt = obs_dt.replace(tzinfo=UTC)
-        now_deals = list(mirror_deals)
-        now_quotas = _active_rep_quotas(reader, allow_demo_full=True)
-        current_meta = {
-            "snapshot_id": None,
-            "taken_at": obs_dt,
-            "is_demo": is_demo,
-            "label": "current synced mirror",
-            "source_basis": "live_mirror",
-        }
-    else:
-        now_deals = []
-        now_quotas = []
-        current_meta = None
-
-    reps_list = reader.rows("reps")
-    reps_with_email = [r for r in reps_list if r.get("email")]
-    history_syncing = _is_history_syncing(state)
-    stage_map = _build_history_stage_map(reader, pipe_id, state)
-    earliest_meta_at = reader.earliest_history_at(pipe_id) if hasattr(reader, "earliest_history_at") else None
-    earliest_meta_day = local_date(earliest_meta_at, timezone_name=tz_name) if earliest_meta_at is not None else None
-    coverage_history_starts_date: str | None = None
-
-    comp_snap = _exact_snapshot_for_day(snaps, prior_day, tz_name=tz_name)
-    final_snap = _exact_snapshot_for_day(snaps, prior_end, tz_name=tz_name)
-    comp_meta: dict[str, Any] | None = (
-        {**comp_snap, "source_basis": "demo history" if comp_snap.get("is_demo") else "live"}
-        if comp_snap is not None
-        else None
-    )
-    final_meta: dict[str, Any] | None = (
-        {**final_snap, "source_basis": "demo history" if final_snap.get("is_demo") else "live"}
-        if final_snap is not None
-        else None
-    )
-    prior_deals = _snapshot_deals(reader, comp_snap["snapshot_id"]) if comp_snap else []
-    prior_quotas = (
-        _snapshot_rep_quotas(reader, comp_snap["snapshot_id"], allow_demo_full=True)
-        if comp_snap
-        else []
-    )
-    final_deals = _snapshot_deals(reader, final_snap["snapshot_id"]) if final_snap else []
-
-    if comp_snap is None and not history_syncing:
-        if earliest_meta_day is not None and prior_day < earliest_meta_day:
-            coverage_history_starts_date = earliest_meta_day.isoformat()
-        else:
-            comp_book = _reconstruct_day_book(
-                reader,
-                state=state,
-                mirror_deals=mirror_deals,
-                reps_rows=reps_with_email,
-                stage_map=stage_map,
-                pipeline_id=pipe_id,
-                day=prior_day,
-                as_of_day=as_of_day,
-                tz_name=tz_name,
-                history_syncing=history_syncing,
-            )
-            if comp_book is not None:
-                comp_meta = comp_book
-                prior_deals = comp_book["_deals"]
-                prior_quotas = _active_rep_quotas(reader, allow_demo_full=True)
-
-    if final_snap is None and not history_syncing:
-        if earliest_meta_day is None or prior_end >= earliest_meta_day:
-            final_book = _reconstruct_day_book(
-                reader,
-                state=state,
-                mirror_deals=mirror_deals,
-                reps_rows=reps_with_email,
-                stage_map=stage_map,
-                pipeline_id=pipe_id,
-                day=prior_end,
-                as_of_day=as_of_day,
-                tz_name=tz_name,
-                history_syncing=history_syncing,
-            )
-            if final_book is not None:
-                final_meta = final_book
-                final_deals = final_book["_deals"]
-
-    current_team_goal = _snapshot_team_goal(
-        reader, current_snap["snapshot_id"] if current_snap else None, active_period
-    )
-    prior_team_goal = _snapshot_team_goal(
-        reader, comp_snap["snapshot_id"] if comp_snap else None, prior
-    )
-
-    sample: dict[str, Any] | None = None
-    prior_uses_sample = False
-    sample_cfg = settings.get("sample_goals")
-    if (
-        isinstance(sample_cfg, Mapping)
-        and current_meta is not None
-        and current_team_goal is None
-        and not any(q["quarter"] == active_period for q in now_quotas)
-    ):
-        cur_sample = rp_sample_goals.sample_quotas(
-            mirror_deals, reps_list, active_period, sample_cfg, cutoff=eff_day, fy_start_month=fy_month
+    with use_workspace_timezone(tz_name):
+        parsed = parse_as_of(as_of, tz_name=tz_name)
+        as_of_day = (
+            local_date(parsed, timezone_name=tz_name)
+            if isinstance(parsed, datetime)
+            else (parsed or local_date(datetime.now(UTC), timezone_name=tz_name))
         )
-        if cur_sample.get("rows"):
-            pri_sample = rp_sample_goals.sample_quotas(
-                mirror_deals, reps_list, prior, sample_cfg, cutoff=eff_day, fy_start_month=fy_month
+        active_period = quarter or period_label(as_of_day, monthly=(compare == "month"), fy_start_month=fy_month)
+        start, end = period_bounds(active_period, fy_start_month=fy_month)
+        eff_day = min(as_of_day, end)
+        n = max(1, (eff_day - start).days + 1)
+        prior_offset = -4 if compare == "year" else -1
+        prior = shift_period(active_period, prior_offset, fy_start_month=fy_month)
+        prior_start, prior_end = period_bounds(prior, fy_start_month=fy_month)
+        prior_day = min(prior_start + timedelta(days=n - 1), prior_end)
+
+        snaps = reader.rows("snapshots")
+        raw_mirror_deals = deals if deals is not None else _enrich_deals_with_companies(reader)
+        state = reader.sync_state_map()
+        portal_id = state.get("hubspot.portal_id")
+        pipe_id, default_pipe_id, pipe_label = _resolve_selected_and_default_pipeline(
+            reader, raw_mirror_deals, config=config
+        )
+        mirror_deals = _filter_deals_for_pipeline(
+            raw_mirror_deals, selected_pipeline=pipe_id, default_pipeline=default_pipe_id
+        )
+        is_demo = _is_demo_reader(reader)
+        settings = _effective_settings(config)
+        is_latest = (as_of is None) or _is_latest_as_of_day(snaps, as_of_day, tz_name=tz_name)
+
+        current_snap = _exact_snapshot_for_day(snaps, eff_day, tz_name=tz_name)
+        if current_snap is not None:
+            now_deals = _filter_deals_for_pipeline(
+                _snapshot_deals(reader, current_snap["snapshot_id"]),
+                selected_pipeline=pipe_id,
+                default_pipeline=default_pipe_id,
             )
-            now_quotas = cur_sample["rows"]
-            if prior_team_goal is None and not any(q["quarter"] == prior for q in prior_quotas):
-                prior_quotas = pri_sample.get("rows") or []
-                prior_uses_sample = bool(prior_quotas)
-            sample = {
-                "growth": sample_cfg.get("growth"),
-                "round_to": sample_cfg.get("round_to"),
-                "basis_period": cur_sample.get("basis_period"),
-                "comparison_basis_period": pri_sample.get("basis_period"),
-                "description": rp_sample_goals.describe(sample_cfg, cur_sample.get("basis_period")),
-                "rows": [
-                    {k: r[k] for k in ("rep_email", "quarter", "amount", "basis_period", "basis_actual", "fallback") if k in r}
-                    for r in [*cur_sample["rows"], *(pri_sample.get("rows") or [] if prior_uses_sample else [])]
-                ],
+            now_quotas, current_team_goal = _resolve_period_goals_for_pulse(
+                reader,
+                period=active_period,
+                snapshot_id=current_snap["snapshot_id"],
+                is_latest_as_of=is_latest,
+                pipeline_id=pipe_id,
+                default_pipeline_id=default_pipe_id,
+                fy_start_month=fy_month,
+                allow_demo_full=True,
+            )
+            current_meta: dict[str, Any] | None = {
+                **current_snap,
+                "source_basis": "demo history" if current_snap.get("is_demo") else "live",
             }
+        elif mirror_deals:
+            obs_raw = state.get("hubspot.last_poll_at")
+            obs_dt = datetime.fromisoformat(obs_raw) if obs_raw else datetime.now(UTC)
+            if obs_dt.tzinfo is None:
+                obs_dt = obs_dt.replace(tzinfo=UTC)
+            now_deals = list(mirror_deals)
+            now_quotas, current_team_goal = _resolve_period_goals_for_pulse(
+                reader,
+                period=active_period,
+                snapshot_id=None,
+                is_latest_as_of=True,
+                pipeline_id=pipe_id,
+                default_pipeline_id=default_pipe_id,
+                fy_start_month=fy_month,
+                allow_demo_full=True,
+            )
+            current_meta = {
+                "snapshot_id": None,
+                "taken_at": obs_dt,
+                "is_demo": is_demo,
+                "label": "current synced mirror",
+                "source_basis": "live_mirror",
+            }
+        else:
+            now_deals = []
+            now_quotas = []
+            current_team_goal = None
+            current_meta = None
 
-    reps_map = {str(r["email"]).lower(): r for r in reps_list if r.get("email")}
-    raw_rows, by_rep, team_lineage, members, non_team = rp_coverage.compute_coverage(
-        now_deals=now_deals,
-        stlq_deals=prior_deals,
-        final_deals=final_deals,
-        now_quotas=now_quotas,
-        stlq_quotas=prior_quotas,
-        reps=reps_map,
-        quarter=active_period,
-        prior_quarter=prior,
-        periods={active_period: (start, end), prior: (prior_start, prior_end)},
-    )
-    if current_team_goal or prior_team_goal:
-        raw_rows, team_lineage = _explicit_team_coverage(
-            raw_rows,
-            now_deals,
-            prior_deals,
-            final_deals,
-            active_period,
-            prior,
-            members,
-            current_team_goal,
-            prior_team_goal,
-            fy_start_month=fy_month,
+        reps_list = reader.rows("reps")
+        reps_with_email = [r for r in reps_list if r.get("email")]
+        history_syncing = _is_history_syncing(state)
+        stage_map = _build_history_stage_map(reader, pipe_id, state)
+        earliest_meta_at = reader.earliest_history_at(pipe_id) if hasattr(reader, "earliest_history_at") else None
+        earliest_meta_day = local_date(earliest_meta_at, timezone_name=tz_name) if earliest_meta_at is not None else None
+        coverage_history_starts_date: str | None = None
+
+        comp_snap = _exact_snapshot_for_day(snaps, prior_day, tz_name=tz_name)
+        final_snap = _exact_snapshot_for_day(snaps, prior_end, tz_name=tz_name)
+        comp_meta: dict[str, Any] | None = (
+            {**comp_snap, "source_basis": "demo history" if comp_snap.get("is_demo") else "live"}
+            if comp_snap is not None
+            else None
+        )
+        final_meta: dict[str, Any] | None = (
+            {**final_snap, "source_basis": "demo history" if final_snap.get("is_demo") else "live"}
+            if final_snap is not None
+            else None
+        )
+        prior_deals = (
+            _filter_deals_for_pipeline(
+                _snapshot_deals(reader, comp_snap["snapshot_id"]),
+                selected_pipeline=pipe_id,
+                default_pipeline=default_pipe_id,
+            )
+            if comp_snap
+            else []
+        )
+        if comp_snap is not None:
+            prior_quotas, prior_team_goal = _resolve_period_goals_for_pulse(
+                reader,
+                period=prior,
+                snapshot_id=comp_snap["snapshot_id"],
+                is_latest_as_of=False,
+                pipeline_id=pipe_id,
+                default_pipeline_id=default_pipe_id,
+                fy_start_month=fy_month,
+                allow_demo_full=True,
+            )
+        else:
+            prior_quotas, prior_team_goal = [], None
+        final_deals = (
+            _filter_deals_for_pipeline(
+                _snapshot_deals(reader, final_snap["snapshot_id"]),
+                selected_pipeline=pipe_id,
+                default_pipeline=default_pipe_id,
+            )
+            if final_snap
+            else []
         )
 
-    rows = [_rename_stlq_fields(r.model_dump()) for r in raw_rows]
-    for r in rows:
-        _apply_coverage_availability(
-            r,
-            period=active_period,
-            prior=prior,
-            day=eff_day,
-            prior_day=prior_day,
-            final_day=prior_end,
-            current=current_meta,
-            comparison=comp_meta,
-            final=final_meta,
+        if comp_snap is None and not history_syncing:
+            if earliest_meta_day is not None and prior_day < earliest_meta_day:
+                coverage_history_starts_date = earliest_meta_day.isoformat()
+            else:
+                comp_book = _reconstruct_day_book(
+                    reader,
+                    state=state,
+                    mirror_deals=mirror_deals,
+                    reps_rows=reps_with_email,
+                    stage_map=stage_map,
+                    pipeline_id=pipe_id,
+                    day=prior_day,
+                    as_of_day=as_of_day,
+                    tz_name=tz_name,
+                    history_syncing=history_syncing,
+                )
+                if comp_book is not None:
+                    comp_meta = comp_book
+                    prior_deals = comp_book["_deals"]
+                    prior_quotas, prior_team_goal = _resolve_period_goals_for_pulse(
+                        reader,
+                        period=prior,
+                        snapshot_id=None,
+                        is_latest_as_of=True,
+                        pipeline_id=pipe_id,
+                        default_pipeline_id=default_pipe_id,
+                        fy_start_month=fy_month,
+                        allow_demo_full=True,
+                    )
+
+        if final_snap is None and not history_syncing:
+            if earliest_meta_day is None or prior_end >= earliest_meta_day:
+                final_book = _reconstruct_day_book(
+                    reader,
+                    state=state,
+                    mirror_deals=mirror_deals,
+                    reps_rows=reps_with_email,
+                    stage_map=stage_map,
+                    pipeline_id=pipe_id,
+                    day=prior_end,
+                    as_of_day=as_of_day,
+                    tz_name=tz_name,
+                    history_syncing=history_syncing,
+                )
+                if final_book is not None:
+                    final_meta = final_book
+                    final_deals = final_book["_deals"]
+
+        sample: dict[str, Any] | None = None
+        prior_uses_sample = False
+        sample_cfg = settings.get("sample_goals")
+        if (
+            isinstance(sample_cfg, Mapping)
+            and current_meta is not None
+            and current_team_goal is None
+            and not any(q["quarter"] == active_period for q in now_quotas)
+        ):
+            cur_sample = rp_sample_goals.sample_quotas(
+                mirror_deals, reps_list, active_period, sample_cfg, cutoff=eff_day, fy_start_month=fy_month
+            )
+            if cur_sample.get("rows"):
+                pri_sample = rp_sample_goals.sample_quotas(
+                    mirror_deals, reps_list, prior, sample_cfg, cutoff=eff_day, fy_start_month=fy_month
+                )
+                now_quotas = cur_sample["rows"]
+                if prior_team_goal is None and not any(q["quarter"] == prior for q in prior_quotas):
+                    prior_quotas = pri_sample.get("rows") or []
+                    prior_uses_sample = bool(prior_quotas)
+                sample = {
+                    "growth": sample_cfg.get("growth"),
+                    "round_to": sample_cfg.get("round_to"),
+                    "basis_period": cur_sample.get("basis_period"),
+                    "comparison_basis_period": pri_sample.get("basis_period"),
+                    "description": rp_sample_goals.describe(sample_cfg, cur_sample.get("basis_period")),
+                    "rows": [
+                        {k: r[k] for k in ("rep_email", "quarter", "amount", "basis_period", "basis_actual", "fallback") if k in r}
+                        for r in [*cur_sample["rows"], *(pri_sample.get("rows") or [] if prior_uses_sample else [])]
+                    ],
+                }
+
+        reps_map = {str(r["email"]).lower(): r for r in reps_list if r.get("email")}
+        raw_rows, by_rep, team_lineage, members, non_team = rp_coverage.compute_coverage(
+            now_deals=now_deals,
+            stlq_deals=prior_deals,
+            final_deals=final_deals,
+            now_quotas=now_quotas,
+            stlq_quotas=prior_quotas,
+            reps=reps_map,
+            quarter=active_period,
+            prior_quarter=prior,
+            periods={active_period: (start, end), prior: (prior_start, prior_end)},
         )
+        matched_rep_quota_sum = sum(
+            (Decimal(str(q["amount"])) for q in now_quotas if q["quarter"] == active_period and q["rep_email"].lower() in {m["email"] for m in members}),
+            Decimal(0),
+        )
+        rep_quota_sum_val: Decimal | None = matched_rep_quota_sum if members and matched_rep_quota_sum > 0 else None
+        if current_team_goal is not None and rep_quota_sum_val is not None:
+            buf_amt: Decimal | None = Decimal(str(current_team_goal["amount"])) - rep_quota_sum_val
+            buf_pct: float | None = round(float((buf_amt / rep_quota_sum_val) * Decimal(100)), 1)
+        elif current_team_goal is None and rep_quota_sum_val is not None:
+            buf_amt = Decimal(0)
+            buf_pct = 0.0
+        else:
+            buf_amt = None
+            buf_pct = None
 
-    total = next(r for r in rows if r["rep"] == "team")
-    if total["coverage"] is None:
-        headline = f"Coverage unavailable for {active_period} ({total.get('reason') or 'missing inputs'})."
-    elif total["comparison_coverage"] is None:
-        headline = f"Coverage is {total['coverage']:.1f}x on day {n}; comparison unavailable."
-    else:
-        flat_thresh = float(settings.get("coverage_flat_threshold") or 0.1)
-        delta_val = float(total["coverage_delta"] or 0.0)
-        direction = "flat" if abs(delta_val) <= flat_thresh else ("up" if delta_val > 0 else "down")
-        headline = f"Coverage is {total['coverage']:.1f}x on day {n}, {direction} vs {total['comparison_coverage']:.1f}x same time last {compare}."
-    if sample:
-        headline = "Sample goals · " + headline
+        if current_team_goal or prior_team_goal:
+            raw_rows, team_lineage = _explicit_team_coverage(
+                raw_rows,
+                now_deals,
+                prior_deals,
+                final_deals,
+                active_period,
+                prior,
+                members,
+                current_team_goal,
+                prior_team_goal,
+                fy_start_month=fy_month,
+            )
 
-    books = {"current": now_deals, "comparison": prior_deals, "final": final_deals}
-    snapshots_map = {"current": current_meta, "comparison": comp_meta, "final": final_meta}
-    enriched_team_lineage = _enrich_coverage_lineage(team_lineage, books, snapshots_map, portal_id, tz_name=tz_name)
-    enriched_rep_lineage = {
-        email: _enrich_coverage_lineage(buckets, books, snapshots_map, portal_id, tz_name=tz_name)
-        for email, buckets in by_rep.items()
-    }
+        rows = [_rename_stlq_fields(r.model_dump()) for r in raw_rows]
+        for r in rows:
+            _apply_coverage_availability(
+                r,
+                period=active_period,
+                prior=prior,
+                day=eff_day,
+                prior_day=prior_day,
+                final_day=prior_end,
+                current=current_meta,
+                comparison=comp_meta,
+                final=final_meta,
+            )
 
-    has_any_goal = bool(current_team_goal or any(q["quarter"] == active_period for q in now_quotas))
-    if sample and total["quota"] is not None:
-        display_state = "unavailable" if total["status"] == "cannot_compute" and total["coverage"] is None else "ready"
-    elif not has_any_goal and total["quota"] is None:
-        display_state = "no_goals"
-    elif total["coverage"] is None:
-        display_state = "unavailable"
-    else:
-        display_state = "ready"
+        total = next(r for r in rows if r["rep"] == "team")
+        if total["coverage"] is None:
+            headline = f"Coverage unavailable for {active_period} ({total.get('reason') or 'missing inputs'})."
+        elif total["comparison_coverage"] is None:
+            headline = f"Coverage is {total['coverage']:.1f}x on day {n}; comparison unavailable."
+        else:
+            flat_thresh = float(settings.get("coverage_flat_threshold") or 0.1)
+            delta_val = float(total["coverage_delta"] or 0.0)
+            direction = "flat" if abs(delta_val) <= flat_thresh else ("up" if delta_val > 0 else "down")
+            headline = f"Coverage is {total['coverage']:.1f}x on day {n}, {direction} vs {total['comparison_coverage']:.1f}x same time last {compare}."
+        if sample:
+            headline = "Sample goals · " + headline
 
-    notes = [
-        "Exact live snapshots precede demo history, then reconstructed HubSpot history for past dates. Nearby snapshots and current values are never substituted.",
-        "Conversion retains comparison-date deal IDs, amounts and owners; late additions are excluded.",
-    ]
-    if current_meta and current_meta.get("source_basis") == "live_mirror":
-        notes.insert(0, "Today's daily snapshot has not run yet; current coverage uses the latest synced HubSpot mirror and active goals.")
-    if sample:
-        notes.insert(0, str(sample["description"]))
+        books = {"current": now_deals, "comparison": prior_deals, "final": final_deals}
+        snapshots_map = {"current": current_meta, "comparison": comp_meta, "final": final_meta}
+        enriched_team_lineage = _enrich_coverage_lineage(team_lineage, books, snapshots_map, portal_id, tz_name=tz_name)
+        enriched_rep_lineage = {
+            email: _enrich_coverage_lineage(buckets, books, snapshots_map, portal_id, tz_name=tz_name)
+            for email, buckets in by_rep.items()
+        }
 
-    result: dict[str, Any] = {
-        "view": "coverage",
-        "definition_version": CITATION,
-        "citation": f"{CITATION}:coverage",
-        "source_definition_version": "pipeline_coverage@v1",
-        "period": active_period,
-        "comparison_period": prior,
-        "compare": compare,
-        "as_of": eff_day.isoformat(),
-        "day_of_period": n,
-        "comparison_date": prior_day.isoformat(),
-        "comparison_period_end": prior_end.isoformat(),
-        "pipeline_id": pipe_id,
-        "pipeline_label": pipe_label,
-        "is_demo": is_demo,
-        "source_basis": (current_meta or {}).get("source_basis") or ("demo history" if is_demo else "live"),
-        "snapshot": snapshot_meta(current_snap, tz_name=tz_name) if current_snap else None,
-        "comparison_snapshot": snapshot_meta(comp_snap, tz_name=tz_name) if comp_snap else None,
-        "comparison_final_snapshot": snapshot_meta(final_snap, tz_name=tz_name) if final_snap else None,
-        "rows": rows,
-        "status": total["status"],
-        "reason": total["reason"],
-        "display_state": display_state,
-        "headline": headline,
-        "table_markdown": rp_coverage.render_markdown(raw_rows),
-        "team": {
-            "members": members,
-            "quota_total": total["quota"],
-            "closed_won_to_date": total["closed_won_to_date"],
-            "open_pipeline": total["open_pipeline"],
-            "remaining_quota": total["remaining_quota"],
-            "coverage": total["coverage"],
-            "goal_basis": "sample" if sample else ("explicit_team" if current_team_goal else "matched_rep_sum"),
-            "comparison_goal_basis": "sample" if prior_uses_sample else ("explicit_team" if prior_team_goal else "matched_rep_sum"),
-            "reason": "Portfolio sums of matched goal members; never average rep ratios.",
-        },
-        "non_team_reps": non_team,
-        "lineage": enriched_team_lineage,
-        "lineage_by_rep": enriched_rep_lineage,
-        "freshness": _freshness(reader),
-        "notes": notes,
-    }
-    if sample:
-        result["goal_basis"] = "sample"
-        result["sample_goals"] = sample
-    if coverage_history_starts_date and comp_meta is None:
-        result["history_starts_date"] = coverage_history_starts_date
-    return result
+        has_any_goal = bool(current_team_goal or any(q["quarter"] == active_period for q in now_quotas))
+        if sample and total["quota"] is not None:
+            display_state = "unavailable" if total["status"] == "cannot_compute" and total["coverage"] is None else "ready"
+        elif not has_any_goal and total["quota"] is None:
+            display_state = "no_goals"
+        elif total["coverage"] is None:
+            display_state = "unavailable"
+        else:
+            display_state = "ready"
+
+        notes = [
+            "Exact live snapshots precede demo history, then reconstructed HubSpot history for past dates. Nearby snapshots and current values are never substituted.",
+            "Conversion retains comparison-date deal IDs, amounts and owners; late additions are excluded.",
+        ]
+        if current_meta and current_meta.get("source_basis") == "live_mirror":
+            notes.insert(0, "Today's daily snapshot has not run yet; current coverage uses the latest synced HubSpot mirror and active goals.")
+        if sample:
+            notes.insert(0, str(sample["description"]))
+
+        result: dict[str, Any] = {
+            "view": "coverage",
+            "definition_version": CITATION,
+            "citation": f"{CITATION}:coverage",
+            "source_definition_version": "pipeline_coverage@v1",
+            "period": active_period,
+            "comparison_period": prior,
+            "compare": compare,
+            "as_of": eff_day.isoformat(),
+            "day_of_period": n,
+            "comparison_date": prior_day.isoformat(),
+            "comparison_period_end": prior_end.isoformat(),
+            "pipeline_id": pipe_id,
+            "pipeline_label": pipe_label,
+            "is_demo": is_demo,
+            "source_basis": (current_meta or {}).get("source_basis") or ("demo history" if is_demo else "live"),
+            "snapshot": snapshot_meta(current_snap, tz_name=tz_name) if current_snap else None,
+            "comparison_snapshot": snapshot_meta(comp_snap, tz_name=tz_name) if comp_snap else None,
+            "comparison_final_snapshot": snapshot_meta(final_snap, tz_name=tz_name) if final_snap else None,
+            "rows": rows,
+            "status": total["status"],
+            "reason": total["reason"],
+            "display_state": display_state,
+            "headline": headline,
+            "table_markdown": rp_coverage.render_markdown(raw_rows),
+            "team": {
+                "members": members,
+                "quota_total": total["quota"],
+                "rep_quota_sum": float(rep_quota_sum_val) if rep_quota_sum_val is not None else None,
+                "buffer_amount": float(buf_amt) if buf_amt is not None else None,
+                "buffer_pct": buf_pct,
+                "closed_won_to_date": total["closed_won_to_date"],
+                "open_pipeline": total["open_pipeline"],
+                "remaining_quota": total["remaining_quota"],
+                "coverage": total["coverage"],
+                "goal_basis": "sample" if sample else ("explicit_team" if current_team_goal else "matched_rep_sum"),
+                "comparison_goal_basis": "sample" if prior_uses_sample else ("explicit_team" if prior_team_goal else "matched_rep_sum"),
+                "reason": "Explicit team target" if current_team_goal else "Portfolio sums of matched goal members; never average rep ratios.",
+            },
+            "non_team_reps": non_team,
+            "lineage": enriched_team_lineage,
+            "lineage_by_rep": enriched_rep_lineage,
+            "freshness": _freshness(reader),
+            "notes": notes,
+        }
+        if sample:
+            result["goal_basis"] = "sample"
+            result["sample_goals"] = sample
+        if coverage_history_starts_date and comp_meta is None:
+            result["history_starts_date"] = coverage_history_starts_date
+        return result
 
 
 def run_pipeline_movement(
@@ -1445,9 +1830,38 @@ def run_pipeline_movement(
     start_date: str | date | None = None,
     end_date: str | date | None = None,
     deals: list[dict[str, Any]] | None = None,
+    config: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compute exact full-flow pipeline movement across preset windows or a custom date range."""
     tz_name, fy_month = _workspace_calendar(reader)
+    with use_workspace_timezone(tz_name):
+        return _run_pipeline_movement_inner(
+            reader,
+            quarter=quarter,
+            as_of=as_of,
+            window=window,
+            start_date=start_date,
+            end_date=end_date,
+            deals=deals,
+            config=config,
+            tz_name=tz_name,
+            fy_month=fy_month,
+        )
+
+
+def _run_pipeline_movement_inner(
+    reader: Reader,
+    *,
+    quarter: str | None,
+    as_of: str | date | datetime | None,
+    window: str,
+    start_date: str | date | None,
+    end_date: str | date | None,
+    deals: list[dict[str, Any]] | None,
+    config: Mapping[str, Any] | None,
+    tz_name: str,
+    fy_month: int,
+) -> dict[str, Any]:
     tz = resolve_zone(tz_name)
     parsed = parse_as_of(as_of, tz_name=tz_name)
     as_of_day = (
@@ -1455,10 +1869,15 @@ def run_pipeline_movement(
         if isinstance(parsed, datetime)
         else (parsed or local_date(datetime.now(UTC), timezone_name=tz_name))
     )
-    mirror_deals = deals if deals is not None else _enrich_deals_with_companies(reader)
+    raw_mirror_deals = deals if deals is not None else _enrich_deals_with_companies(reader)
     state = reader.sync_state_map()
     portal_id = state.get("hubspot.portal_id")
-    pipe_id, pipe_label = _resolve_pipeline_info(reader, mirror_deals)
+    pipe_id, default_pipe_id, pipe_label = _resolve_selected_and_default_pipeline(
+        reader, raw_mirror_deals, config=config
+    )
+    mirror_deals = _filter_deals_for_pipeline(
+        raw_mirror_deals, selected_pipeline=pipe_id, default_pipeline=default_pipe_id
+    )
     is_demo = _is_demo_reader(reader)
     snaps = reader.rows("snapshots")
     snap_days = sorted({local_date(s["taken_at"], timezone_name=tz_name) for s in snaps})
@@ -1900,21 +2319,24 @@ def run_revenue_pulse(
 ) -> dict[str, Any]:
     """Unified official `revenue_pulse@v1` compute entrypoint over `Reader`."""
     tz_name, fy_month = _workspace_calendar(reader)
-    parsed = parse_as_of(as_of, tz_name=tz_name)
-    as_of_day = (
-        local_date(parsed, timezone_name=tz_name)
-        if isinstance(parsed, datetime)
-        else (parsed or local_date(datetime.now(UTC), timezone_name=tz_name))
-    )
-    active_quarter = quarter or period_label(as_of_day, monthly=False, fy_start_month=fy_month)
-    raw_allowed = (sql_hook_results or {}).get("allowed_deal_ids") if isinstance(sql_hook_results, Mapping) else None
-    allowed_deal_ids = frozenset(str(x) for x in raw_allowed) if raw_allowed is not None else None
+    with use_workspace_timezone(tz_name), reader.cached_reads():
+        parsed = parse_as_of(as_of, tz_name=tz_name)
+        as_of_day = (
+            local_date(parsed, timezone_name=tz_name)
+            if isinstance(parsed, datetime)
+            else (parsed or local_date(datetime.now(UTC), timezone_name=tz_name))
+        )
+        active_quarter = quarter or period_label(as_of_day, monthly=False, fy_start_month=fy_month)
+        raw_allowed = (sql_hook_results or {}).get("allowed_deal_ids") if isinstance(sql_hook_results, Mapping) else None
+        allowed_deal_ids = frozenset(str(x) for x in raw_allowed) if raw_allowed is not None else None
 
-    with reader.cached_reads():
-        deals = _enrich_deals_with_companies(reader, allowed_deal_ids=allowed_deal_ids)
+        raw_deals = _enrich_deals_with_companies(reader, allowed_deal_ids=allowed_deal_ids)
         state = reader.sync_state_map()
         portal_id = state.get("hubspot.portal_id", "999000001")
-        pipe_id, pipe_label = _resolve_pipeline_info(reader, deals)
+        pipe_id, default_pipe_id, pipe_label = _resolve_selected_and_default_pipeline(
+            reader, raw_deals, config=config
+        )
+        deals = _filter_deals_for_pipeline(raw_deals, selected_pipeline=pipe_id, default_pipeline=default_pipe_id)
         is_demo = _is_demo_reader(reader)
         settings = _effective_settings(config)
 
@@ -1960,6 +2382,7 @@ def run_revenue_pulse(
             quarter=active_quarter,
             as_of=as_of_day,
             deals=deals,
+            config=config,
         )
 
         coverage_view = run_coverage_dashboard_view(
@@ -1982,6 +2405,7 @@ def run_revenue_pulse(
                     scope=scope,
                     as_of=as_of_day,
                     allow_demo_full=is_demo,
+                    config=config,
                 )
             except QueryError:
                 pacing_block = None
@@ -1991,6 +2415,7 @@ def run_revenue_pulse(
                     quarter=active_quarter,
                     as_of=as_of_day,
                     allow_demo_full=is_demo,
+                    config=config,
                 )
             except QueryError:
                 coverage_block = None
@@ -1999,32 +2424,51 @@ def run_revenue_pulse(
         if include_forward_coverage:
             q_next = next_quarter(active_quarter, fy_start_month=fy_month)
             fc_cfg = settings.get("forward_coverage") or {}
-            goal_amt: Decimal | None = None
-            goal_basis = "missing"
-            active_goal_rows = reader.rows("goal_active")
-            if active_goal_rows:
-                active_ids = {(g["version_id"], g["row_id"]) for g in active_goal_rows}
-                grows = [
-                    g
-                    for g in reader.rows("goal_version_rows")
-                    if (g.get("version_id"), g.get("row_id")) in active_ids
-                    and g.get("period") == q_next
-                    and g.get("metric") == "closed_won"
-                ]
-                team_g = [g for g in grows if g.get("dimension_type") == "team"]
-                rep_g = [g for g in grows if g.get("dimension_type") == "rep"]
-                if team_g:
-                    goal_amt = sum((Decimal(str(g["amount"])) for g in team_g), Decimal(0))
-                    goal_basis = "explicit_team"
-                elif rep_g:
-                    goal_amt = sum((Decimal(str(g["amount"])) for g in rep_g), Decimal(0))
-                    goal_basis = "matched_rep_sum"
-            if goal_amt is None:
-                # Tier-2 HubSpot native goals baseline fallback when explicit goal_active has no Q+1 target.
-                _, hs_team_goal = load_active_goals_for_period(reader, period=q_next)
-                if hs_team_goal is not None and hs_team_goal > 0:
-                    goal_amt = hs_team_goal
+            is_latest_fc = (as_of is None) or _is_latest_as_of_day(snaps, as_of_day, tz_name=tz_name)
+            if is_latest_fc or not snaps:
+                next_goals = load_effective_goals_bundle(
+                    reader,
+                    period=q_next,
+                    pipeline_id=pipe_id,
+                    default_pipeline_id=default_pipe_id,
+                    fy_start_month=fy_month,
+                    allow_demo_full=is_demo,
+                )
+                goal_amt: Decimal | None = next_goals["effective_team_goal"]
+                goal_basis = next_goals["goal_basis"]
+                if goal_basis == "explicit_team" and next_goals["team_source"] == "hubspot":
                     goal_basis = "hubspot_native"
+                elif (
+                    goal_basis == "matched_rep_sum"
+                    and next_goals["rep_sources"]
+                    and set(next_goals["rep_sources"].values()) == {"hubspot"}
+                ):
+                    goal_basis = "hubspot_native"
+            else:
+                try:
+                    fc_snap = select_snapshot(snaps, as_of_day, tz_name=tz_name)
+                    fc_rep_q, fc_team_g = _resolve_period_goals_for_pulse(
+                        reader,
+                        period=q_next,
+                        snapshot_id=fc_snap["snapshot_id"],
+                        is_latest_as_of=False,
+                        pipeline_id=pipe_id,
+                        default_pipeline_id=default_pipe_id,
+                        fy_start_month=fy_month,
+                        allow_demo_full=is_demo,
+                    )
+                except QueryError:
+                    fc_rep_q, fc_team_g = [], None
+                if fc_team_g is not None and fc_team_g["amount"] > 0:
+                    goal_amt = fc_team_g["amount"]
+                    goal_basis = "hubspot_native" if fc_team_g.get("source") == "hubspot" else "explicit_team"
+                elif fc_rep_q:
+                    goal_amt = sum((q["amount"] for q in fc_rep_q), Decimal(0))
+                    srcs = {q.get("source") for q in fc_rep_q}
+                    goal_basis = "hubspot_native" if srcs == {"hubspot"} else "matched_rep_sum"
+                else:
+                    goal_amt = None
+                    goal_basis = "missing"
             forward_block = rp_forward.compute_forward_coverage(
                 current_deals=deals,
                 historical_books={},

@@ -15,15 +15,16 @@ from forkops_core.packages.engine_helpers import (
     is_history_syncing,
     is_real_pg_connection,
     load_active_goals_for_period,
+    load_effective_goals_bundle,
     load_engine_semantic_profile,
     project_engine_deals,
     stage_class,
     to_date,
     to_float,
+    workspace_timezone,
 )
 from forkops_core.packages.semantic_profile import DEFAULT_REVENUE_FIELD
-from forkops_core.time import DEFAULT_FY_START_MONTH, period_bounds
-from forkops_core.time import DEFAULT_TZ as TZ
+from forkops_core.time import DEFAULT_FY_START_MONTH, period_bounds, use_workspace_timezone
 
 from ...ml_forecast.engine import compute_ml_forecast
 from ...revenue_pulse.engine import formatters as fmt
@@ -210,10 +211,18 @@ def _load_rep_quotas(
     reader,
     *,
     fiscal_period: str,
-    row_scope: Mapping[str, str] | None = None,
+    row_scope: Mapping[str, Any] | None = None,
+    pipeline_id: str | None = None,
+    default_pipeline_id: str | None = None,
+    fy_start_month: int | None = None,
 ) -> tuple[dict[str, Decimal], Decimal | None]:
     quotas_by_email, team_total = load_active_goals_for_period(
-        reader, period=fiscal_period, row_scope=row_scope
+        reader,
+        period=fiscal_period,
+        row_scope=row_scope,
+        pipeline_id=pipeline_id,
+        default_pipeline_id=default_pipeline_id,
+        fy_start_month=fy_start_month,
     )
     return {normalize_email(em) or em: amt for em, amt in quotas_by_email.items()}, team_total
 
@@ -229,6 +238,31 @@ def compute_human_forecast(
     precomputed_ml: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compute Clari-like arbitrary N-layer human forecast roll-up, WoW bridge, Human-vs-Model, and accuracy."""
+    ws_tz = workspace_timezone(reader)
+    with use_workspace_timezone(ws_tz):
+        return _compute_human_forecast_inner(
+            reader,
+            ws_tz=ws_tz,
+            config=config,
+            params=params,
+            row_scope=row_scope,
+            as_of=as_of,
+            sql_hook_results=sql_hook_results,
+            precomputed_ml=precomputed_ml,
+        )
+
+
+def _compute_human_forecast_inner(
+    reader,
+    *,
+    ws_tz: str,
+    config: Mapping[str, Any] | None = None,
+    params: Mapping[str, Any] | None = None,
+    row_scope: Mapping[str, str] | None = None,
+    as_of: str | None = None,
+    sql_hook_results: Mapping[str, Any] | None = None,
+    precomputed_ml: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     cfg = {**HUMAN_FORECAST_DEFAULT_CONFIG, **(dict(config) if isinstance(config, Mapping) else {})}
     profile = load_engine_semantic_profile(reader)
     fy_start_month = int(profile.get("fiscal_year_start_month") or DEFAULT_FY_START_MONTH)
@@ -261,7 +295,7 @@ def compute_human_forecast(
             "cadence": str(cfg.get("cadence") or "weekly"),
             "final_due_weekday": int(cfg.get("final_due_weekday") if cfg.get("final_due_weekday") is not None else 2),
             "final_due_time_local": str(cfg.get("final_due_time_local") or "17:00"),
-            "timezone": state.get("workspace.timezone") or "America/Chicago",
+            "timezone": ws_tz,
             "default_layer_offset_hours": int(cfg.get("default_layer_offset_hours") if cfg.get("default_layer_offset_hours") is not None else 24),
             "business_days_only": bool(cfg.get("business_days_only", True)),
             "primary_call_category": str(cfg.get("primary_call_category") or "most_likely"),
@@ -284,7 +318,7 @@ def compute_human_forecast(
     else:
         # Plain ISO dates like '2026-12-11' parse to 17:00 local unless full timestamp provided
         if isinstance(effective_as_of, str) and "T" not in effective_as_of and " " not in effective_as_of:
-            as_of_date_only = to_date(effective_as_of) or datetime.now(TZ).date()
+            as_of_date_only = to_date(effective_as_of, tz_name=ws_tz) or datetime.now(tz).date()
             as_of_dt = datetime.combine(as_of_date_only, time(12, 0), tzinfo=tz)
         else:
             as_of_dt = as_of_dt.astimezone(tz)
@@ -294,11 +328,11 @@ def compute_human_forecast(
     requested_cycle_key = str((params or {}).get("cycle_key") or "").strip() or None
     fiscal_period = requested_period or fiscal_quarter_label(as_of_date, fy_start_month=fy_start_month)
 
+    default_pipeline_id = profile.get("default_pipeline_id") or state.get("hubspot.pipeline_id")
     selected_pipeline = (
         cfg.get("pipeline")
         or program.get("pipeline_id")
-        or profile.get("default_pipeline_id")
-        or state.get("hubspot.pipeline_id")
+        or default_pipeline_id
     )
     raw_allowed_ids = (sql_hook_results or {}).get("allowed_deal_ids") if isinstance(sql_hook_results, Mapping) else None
     allowed_deal_ids = frozenset(str(x) for x in raw_allowed_ids) if raw_allowed_ids is not None else None
@@ -409,10 +443,24 @@ def compute_human_forecast(
     current_subs = subs_by_cycle.get(active_cid, {}) if active_cid else {}
     prior_subs = subs_by_cycle.get(str(prior_cycle["cycle_id"]), {}) if prior_cycle is not None else {}
 
-    # Compute exact Decimal bottom-up totals + ML Forecast P50 benchmark in the same snapshot tx
-    quotas_by_email, team_goal_total = _load_rep_quotas(
-        reader, fiscal_period=fiscal_period, row_scope=row_scope
+    # Compute exact Decimal bottom-up totals + ML Forecast P50 benchmark in the same snapshot tx.
+    # Pass `effective_deal_scope` so scoped managers see their direct reports' quotas AND own node target.
+    goals_bundle = load_effective_goals_bundle(
+        reader,
+        period=fiscal_period,
+        pipeline_id=selected_pipeline,
+        default_pipeline_id=default_pipeline_id,
+        row_scope=effective_deal_scope,
+        fy_start_month=fy_start_month,
+        program_slug=program_slug,
+        visible_node_keys={str(n["node_key"]) for n in scoped_nodes},
     )
+    quotas_by_email = {
+        normalize_email(em) or em: amt for em, amt in goals_bundle["rep_quotas"].items()
+    }
+    team_goal_total = goals_bundle["effective_team_goal"]
+    explicit_team_goal = goals_bundle["team_goal"]
+    hierarchy_goals = goals_bundle["hierarchy_goals"]
     hs_cat_map = program.get("hubspot_category_map") if isinstance(program.get("hubspot_category_map"), Mapping) else {}
     bottom_up = compute_node_bottom_up_totals(
         deals=deals,
@@ -421,6 +469,7 @@ def compute_human_forecast(
         fiscal_period=fiscal_period,
         fy_start_month=fy_start_month,
         hubspot_category_map=hs_cat_map,
+        hierarchy_goals=hierarchy_goals,
     )
 
     if precomputed_ml is not None:
@@ -488,6 +537,7 @@ def compute_human_forecast(
         as_of_dt=as_of_dt,
         variance_gap_threshold_pct=variance_thresh,
         team_goal_total=team_goal_total,
+        explicit_team_goal=explicit_team_goal,
         ml_available=ml_available,
         ml_exact_landing=ml_exact_landing,
     )
@@ -586,7 +636,7 @@ def compute_human_forecast(
             "cadence": str(program.get("cadence") or "weekly"),
             "final_due_weekday": int(program.get("final_due_weekday") if program.get("final_due_weekday") is not None else 2),
             "final_due_time_local": time_str,
-            "timezone": str(program.get("timezone") or "America/Chicago"),
+            "timezone": str(program.get("timezone") or ws_tz),
             "default_layer_offset_hours": int(program.get("default_layer_offset_hours") if program.get("default_layer_offset_hours") is not None else 24),
             "business_days_only": bool(program.get("business_days_only", True)),
             "primary_call_category": str(program.get("primary_call_category") or "most_likely"),
@@ -694,7 +744,7 @@ def compute_human_forecast(
         "cycle_status": cycle_status,
         "hierarchy_mode": hierarchy_mode,
         "final_due_at": final_due_at.isoformat(),
-        "timezone": str(program.get("timezone") or "America/Chicago"),
+        "timezone": str(program.get("timezone") or ws_tz),
         "primary_call_category": str(program.get("primary_call_category") or "most_likely"),
         "day_of_quarter": day_of_quarter,
         "total_days_in_quarter": total_days_in_quarter,
@@ -702,6 +752,11 @@ def compute_human_forecast(
         "actor_node_key": actor_node_key,
         "closed_won_qtd": tot["closed_won_qtd"],
         "quota": tot["quota"],
+        "goal_basis": tot["goal_basis"],
+        "manager_rollup_total": tot["manager_rollup_total"],
+        "raw_rep_quota_total": tot["raw_rep_quota_total"],
+        "org_buffer": tot["org_buffer"],
+        "org_buffer_pct": tot["org_buffer_pct"],
         "commit_amount": tot["commit_amount"],
         "most_likely_amount": tot["most_likely_amount"],
         "best_case_amount": tot["best_case_amount"],
@@ -768,7 +823,8 @@ def compute_human_forecast(
                 "title": "N-Layer Hierarchy Roll-Up",
                 "columns": [
                     "node_key", "parent_node_key", "layer_depth", "layer_label", "node_type",
-                    "display_name", "owner_email", "quota", "closed_won_qtd", "hubspot_bottom_up",
+                    "display_name", "owner_email", "quota", "quota_basis", "children_quota_sum",
+                    "quota_buffer", "closed_won_qtd", "hubspot_bottom_up",
                     "children_rollup_commit", "children_rollup_most_likely", "children_rollup_best_case",
                     "children_rollup_call", "submitted_call", "manager_override_delta",
                     "children_submitted_count", "children_total_count",
@@ -836,7 +892,7 @@ def compute_human_forecast(
             "layer_count": max((int(n.get("layer_depth") or 0) for n in scoped_nodes), default=0) + 1,
             "cycle_key": cycle_key,
             "cycle_status": cycle_status,
-            "timezone": str(program.get("timezone") or "America/Chicago"),
+            "timezone": str(program.get("timezone") or ws_tz),
             "final_due_at": final_due_at.isoformat(),
             "day_of_quarter": day_of_quarter,
             "total_days_in_quarter": total_days_in_quarter,

@@ -9,7 +9,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from forkops_core.packages.engine_helpers import fiscal_quarter_label, stage_class, to_date, to_float
-from forkops_core.time import DEFAULT_FY_START_MONTH, period_bounds
+from forkops_core.time import DEFAULT_FY_START_MONTH, active_workspace_timezone, period_bounds
 
 from ...ml_forecast.engine.models import compute_discrete_landing_distribution
 from .cadence import (
@@ -104,11 +104,15 @@ def compute_node_bottom_up_totals(
     fiscal_period: str,
     fy_start_month: int,
     hubspot_category_map: Mapping[str, Any],
+    hierarchy_goals: Mapping[str, Decimal] | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Compute exact Decimal QTD closed-won, HubSpot bottom-up buckets, and quota per leaf/subtree."""
+    """Compute exact Decimal QTD closed-won, HubSpot bottom-up buckets, and non-double-counting node quotas."""
     _, q_end = period_bounds(fiscal_period, fy_start_month=fy_start_month)
     children_map = index_children(nodes)
     node_by_key = {str(n["node_key"]): n for n in nodes}
+    node_goal_overrides = {
+        str(k): _dec(v) for k, v in (hierarchy_goals or {}).items() if _dec(v) > ZERO
+    }
 
     # Index deals by owner_email once
     deals_by_owner: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
@@ -166,17 +170,30 @@ def compute_node_bottom_up_totals(
                 elif cat == "best_case":
                     open_best_case += amt
 
+        raw_rep_q = quotas_by_email.get(em or "", ZERO)
+        explicit_leaf_q = node_goal_overrides.get(nk)
+        eff_leaf_q = explicit_leaf_q if explicit_leaf_q is not None else raw_rep_q
         leaf_metrics[nk] = {
             "closed_won_qtd": closed_won,
             "open_pipeline": open_pipeline,
             "hs_commit": closed_won + open_commit,
             "hs_most_likely": closed_won + open_most_likely,
             "hs_best_case": closed_won + open_best_case,
-            "quota": quotas_by_email.get(em or "", ZERO),
+            "quota": eff_leaf_q,
+            "raw_rep_quota": raw_rep_q,
+            "children_quota_sum": None,
+            "explicit_node_quota": explicit_leaf_q,
+            "quota_basis": (
+                "explicit_node"
+                if explicit_leaf_q is not None
+                else ("rep" if raw_rep_q > ZERO else "missing")
+            ),
+            "quota_buffer": None,
             "deal_ids": deal_ids,
         }
 
-    # Bottom-up recursive aggregation for arbitrary N layers
+    # Bottom-up recursive aggregation for arbitrary N layers.
+    # Manager effective quota = explicit_override ?? sum(child.effective) (never double-counts nested overrides).
     resolved: dict[str, dict[str, Any]] = {}
 
     def _agg(nk: str) -> dict[str, Any]:
@@ -192,7 +209,8 @@ def compute_node_bottom_up_totals(
         hc = ZERO
         hml = ZERO
         hbc = ZERO
-        qt = ZERO
+        children_q = ZERO
+        raw_rep_q = ZERO
         dids: list[str] = []
         for ch in kids:
             cm = _agg(str(ch["node_key"]))
@@ -201,15 +219,33 @@ def compute_node_bottom_up_totals(
             hc += cm["hs_commit"]
             hml += cm["hs_most_likely"]
             hbc += cm["hs_best_case"]
-            qt += cm["quota"]
+            children_q += cm["quota"]
+            raw_rep_q += cm["raw_rep_quota"]
             dids.extend(cm["deal_ids"])
+        explicit_override = node_goal_overrides.get(nk)
+        eff_q = explicit_override if explicit_override is not None else children_q
+        q_basis = (
+            "explicit_node"
+            if explicit_override is not None
+            else ("children_rollup" if children_q > ZERO else "missing")
+        )
+        q_buffer = (
+            explicit_override - children_q
+            if (explicit_override is not None and children_q > ZERO)
+            else None
+        )
         resolved[nk] = {
             "closed_won_qtd": cw,
             "open_pipeline": op,
             "hs_commit": hc,
             "hs_most_likely": hml,
             "hs_best_case": hbc,
-            "quota": qt,
+            "quota": eff_q,
+            "raw_rep_quota": raw_rep_q,
+            "children_quota_sum": children_q if kids else None,
+            "explicit_node_quota": explicit_override,
+            "quota_basis": q_basis,
+            "quota_buffer": q_buffer,
             "deal_ids": list(dict.fromkeys(dids)),
         }
         return resolved[nk]
@@ -233,6 +269,7 @@ def compute_hierarchy_rollup(
     as_of_dt: datetime,
     variance_gap_threshold_pct: float = 10.0,
     team_goal_total: Decimal | None = None,
+    explicit_team_goal: Decimal | None = None,
     ml_available: bool = True,
     ml_exact_landing: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
@@ -303,7 +340,7 @@ def compute_hierarchy_rollup(
             layer_depth=int(node.get("layer_depth") or 0),
             default_layer_offset_hours=default_offset,
             node_due_offset_hours=node.get("due_offset_hours"),
-            timezone_name=str(program.get("timezone") or "America/Chicago"),
+            timezone_name=str(program.get("timezone") or active_workspace_timezone()),
             business_days_only=biz_days,
             layer_schedules=layer_schedules,
         )
@@ -447,16 +484,45 @@ def compute_hierarchy_rollup(
     hierarchy_rows: list[dict[str, Any]] = []
     human_vs_model_rows: list[dict[str, Any]] = []
 
-    # Pre-check root quota fallback when rep quotas are hidden (Viewer / team-only goals)
+    # Top-line org target resolution:
+    # 1. Explicit `team` (org) target takes precedence even when rep quotas / manager overrides exist.
+    # 2. Otherwise, manager/hierarchy rollup total (`sum(root.effective)`), with legacy `team_goal_total` fallback.
     roots_for_quota = [n for n in nodes if n.get("parent_key") not in node_by_key]
-    sum_root_rep_quota = sum((bottom_up[str(r["node_key"])]["quota"] for r in roots_for_quota), ZERO)
-    apply_team_quota_to_single_root = (
-        sum_root_rep_quota <= ZERO
-        and team_goal_total is not None
-        and team_goal_total > ZERO
-        and len(roots_for_quota) == 1
+    explicit_org_target = (
+        _dec(explicit_team_goal) if explicit_team_goal is not None and _dec(explicit_team_goal) > ZERO else None
     )
-    single_root_key = str(roots_for_quota[0]["node_key"]) if apply_team_quota_to_single_root else None
+    sum_root_effective_quota = sum((bottom_up[str(r["node_key"])]["quota"] for r in roots_for_quota), ZERO)
+    # Manager rollup total:
+    # - Single top-level org root: sum of its direct children's effective targets (distinct from org override & raw reps).
+    # - Multiple top-level roots: sum of top-level roots' effective targets (preserving each top manager's override).
+    if len(roots_for_quota) == 1:
+        rt_bu = bottom_up[str(roots_for_quota[0]["node_key"])]
+        manager_rollup_total = (
+            rt_bu["children_quota_sum"]
+            if rt_bu.get("children_quota_sum") is not None
+            else rt_bu["quota"]
+        )
+    else:
+        manager_rollup_total = sum(
+            (bottom_up[str(rt["node_key"])]["quota"] for rt in roots_for_quota),
+            ZERO,
+        )
+    raw_rep_quota_total = sum(
+        (bottom_up[str(r["node_key"])].get("raw_rep_quota", bottom_up[str(r["node_key"])]["quota"]) for r in roots_for_quota),
+        ZERO,
+    )
+
+    fallback_team_target = (
+        _dec(team_goal_total)
+        if (explicit_org_target is None and sum_root_effective_quota <= ZERO and team_goal_total is not None and _dec(team_goal_total) > ZERO)
+        else None
+    )
+    apply_org_quota_to_single_root = (
+        len(roots_for_quota) == 1
+        and (explicit_org_target is not None or fallback_team_target is not None)
+    )
+    single_root_key = str(roots_for_quota[0]["node_key"]) if apply_org_quota_to_single_root else None
+    single_root_org_quota = explicit_org_target if explicit_org_target is not None else fallback_team_target
 
     for nk in ordered_keys:
         c = computed[nk]
@@ -465,7 +531,19 @@ def compute_hierarchy_rollup(
         depth = int(node.get("layer_depth") or 0)
         indent = "  " * depth
         sub = c["submission"]
-        quota = team_goal_total if (single_root_key is not None and nk == single_root_key and team_goal_total is not None) else bu["quota"]
+        children_q_sum: Decimal | None = bu.get("children_quota_sum")
+        if single_root_key is not None and nk == single_root_key and single_root_org_quota is not None:
+            quota = single_root_org_quota
+            node_quota_basis = "explicit_team"
+            node_quota_buffer: Decimal | None = (
+                (single_root_org_quota - children_q_sum)
+                if (children_q_sum is not None and children_q_sum > ZERO)
+                else None
+            )
+        else:
+            quota = bu["quota"]
+            node_quota_basis = str(bu.get("quota_basis") or ("rep" if quota > ZERO else "missing"))
+            node_quota_buffer = bu.get("quota_buffer")
         gap_to_quota = (c["eff_call"] - quota) if quota > ZERO else None
 
         nd = c["model_dist"]
@@ -496,6 +574,9 @@ def compute_hierarchy_rollup(
             "display_name": f"{indent}{node['display_name']}",
             "owner_email": node.get("owner_email"),
             "quota": _r2(quota),
+            "quota_basis": node_quota_basis,
+            "children_quota_sum": _r2(children_q_sum) if children_q_sum is not None else None,
+            "quota_buffer": _r2(node_quota_buffer) if node_quota_buffer is not None else None,
             "closed_won_qtd": _r2(bu["closed_won_qtd"]),
             "hubspot_bottom_up": _r2(_hs_primary(bu)),
             "children_rollup_commit": _r2(c["children_rollup_commit"]),
@@ -565,9 +646,33 @@ def compute_hierarchy_rollup(
     # Headline rollup summary across top-level root(s)
     root_items = [computed[str(r["node_key"])] for r in roots]
     tot_cw = sum((c["bu"]["closed_won_qtd"] for c in root_items), ZERO)
-    tot_quota = sum((c["bu"]["quota"] for c in root_items), ZERO)
-    if tot_quota <= ZERO and team_goal_total is not None and team_goal_total > ZERO:
-        tot_quota = team_goal_total
+    has_any_node_override = any(
+        bottom_up[nk].get("explicit_node_quota") is not None for nk in ordered_keys
+    )
+    if explicit_org_target is not None:
+        tot_quota = explicit_org_target
+        top_goal_basis = "explicit_team"
+    elif sum_root_effective_quota > ZERO:
+        tot_quota = sum_root_effective_quota
+        if any(bottom_up[str(r["node_key"])].get("explicit_node_quota") is not None for r in roots):
+            top_goal_basis = "explicit_node"
+        elif has_any_node_override:
+            top_goal_basis = "manager_rollup"
+        else:
+            top_goal_basis = "matched_rep_sum"
+    elif fallback_team_target is not None:
+        tot_quota = fallback_team_target
+        top_goal_basis = "explicit_team"
+    else:
+        tot_quota = ZERO
+        top_goal_basis = "missing"
+
+    if tot_quota > ZERO and manager_rollup_total > ZERO and top_goal_basis in {"explicit_team", "explicit_node"}:
+        org_buffer: Decimal | None = tot_quota - manager_rollup_total
+        org_buffer_pct: float | None = round(float((org_buffer / manager_rollup_total) * Decimal("100")), 1)
+    else:
+        org_buffer = None
+        org_buffer_pct = None
     tot_call = sum((c["eff_call"] for c in root_items), ZERO)
     tot_commit = sum((c["eff_commit"] for c in root_items), ZERO)
     tot_ml = sum((c["eff_most_likely"] for c in root_items), ZERO)
@@ -647,6 +752,11 @@ def compute_hierarchy_rollup(
         "totals": {
             "closed_won_qtd": _r2(tot_cw),
             "quota": _r2(tot_quota),
+            "goal_basis": top_goal_basis,
+            "manager_rollup_total": _r2(manager_rollup_total) if manager_rollup_total > ZERO else None,
+            "raw_rep_quota_total": _r2(raw_rep_quota_total) if raw_rep_quota_total > ZERO else None,
+            "org_buffer": _r2(org_buffer) if org_buffer is not None else None,
+            "org_buffer_pct": org_buffer_pct,
             "commit_amount": _r2(tot_commit),
             "most_likely_amount": _r2(tot_ml),
             "best_case_amount": _r2(tot_bc),

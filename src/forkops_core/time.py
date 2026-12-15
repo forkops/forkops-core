@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import calendar
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -15,6 +17,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 DEFAULT_TIMEZONE = "America/Chicago"
 DEFAULT_TZ = ZoneInfo(DEFAULT_TIMEZONE)
 DEFAULT_FY_START_MONTH = 2
+
+_ACTIVE_WORKSPACE_TZ: ContextVar[str | None] = ContextVar("forkops_active_workspace_tz", default=None)
 
 # Matches legacy HubSpot / POSIX IANA aliases canonicalized identically inside forkops_query.v_deals.
 TIMEZONE_ALIASES: dict[str, str] = {
@@ -73,6 +77,27 @@ def canonicalize_timezone(value: str | None, *, default: str = DEFAULT_TIMEZONE)
 
 def resolve_zone(value: str | None, *, default: str = DEFAULT_TIMEZONE) -> ZoneInfo:
     return ZoneInfo(canonicalize_timezone(value, default=default))
+
+
+def active_workspace_timezone() -> str:
+    """Return the active execution workspace timezone (defaults to America/Chicago)."""
+    cur = _ACTIVE_WORKSPACE_TZ.get()
+    return canonicalize_timezone(cur) if cur else DEFAULT_TIMEZONE
+
+
+def active_workspace_zone() -> ZoneInfo:
+    return ZoneInfo(active_workspace_timezone())
+
+
+@contextmanager
+def use_workspace_timezone(tz_name: str | None):
+    """Bind the workspace timezone for pure engine helpers within a single execution pass."""
+    canonical = canonicalize_timezone(tz_name)
+    token = _ACTIVE_WORKSPACE_TZ.set(canonical)
+    try:
+        yield canonical
+    finally:
+        _ACTIVE_WORKSPACE_TZ.reset(token)
 
 
 def validate_fy_start_month(value: int | None) -> int:

@@ -12,7 +12,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from statistics import median
 
 from .calendar import DEFAULT_FY_START_MONTH, period_bounds, period_label
-from .compute import day as chicago_day
+from .compute import day as workspace_day
 from .compute import decimal as to_decimal
 
 SOURCE = "sample"
@@ -57,7 +57,7 @@ def sample_quotas(deals, reps, period, settings, *, cutoff=None, fy_start_month=
     for deal in deals:
         if str(deal.get("dealstage") or "").strip().lower() != "closed won":
             continue
-        closed = chicago_day(deal.get("closedate"))
+        closed = workspace_day(deal.get("closedate"))
         email = (deal.get("owner_email") or "").lower()
         amount = to_decimal(deal.get("amount"))
         if closed is None or email not in owners or amount is None or not start <= closed <= end:

@@ -22,7 +22,12 @@ from forkops_core.packages.config_hooks import (
     parse_sql_pacing_curve_rows,
     validate_hook_query_ref,
 )
-from forkops_core.time import DEFAULT_FY_START_MONTH, chicago_date, validate_fy_start_month
+from forkops_core.time import (
+    DEFAULT_FY_START_MONTH,
+    active_workspace_timezone,
+    local_date,
+    validate_fy_start_month,
+)
 
 
 def _shift_quarter(start: date, offset: int) -> date:
@@ -36,7 +41,7 @@ def _deal_day(value: Any) -> date | None:
         return None
     if isinstance(value, date) and not hasattr(value, "hour"):
         return value
-    return chicago_date(value)
+    return local_date(value, timezone_name=active_workspace_timezone())
 
 
 def _deal_amount(deal: Mapping[str, Any]) -> Decimal | None:

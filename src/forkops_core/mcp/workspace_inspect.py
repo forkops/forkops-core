@@ -37,6 +37,13 @@ def resolve_workspace_scope(
     - When a viewer has active grant(s) that are all explicitly blank `{}`, `allow_blank_active_grant=True`
       permits `get_goals` (where `v_goals` still enforces Member Quota Visibility), whereas
       `inspect_workspace` (`allow_blank_active_grant=False`) fails closed.
+    - Likewise, when `allow_blank_active_grant=True`, a workspace-wide viewer who has ZERO
+      `public.package_members` rows (of any status — never widening a revoked package grant)
+      and holds an active `role='viewer'` row in `public.workspace_memberships` (when that
+      host table exists and is readable) is permitted blank `{}` scope for `get_goals`, where
+      PostgreSQL `v_goals` strictly enforces Member Quota Visibility (team aggregate + own rep
+      quota only; zero peer quotas). `inspect_workspace` (`allow_blank_active_grant=False`)
+      remains strictly fail-closed.
     """
     scope = normalize_row_scope(getattr(reader, "row_scope", None))
     is_demo = bool(getattr(reader.actor, "is_demo", False))
@@ -66,6 +73,44 @@ def resolve_workspace_scope(
         (reader.team_id, actor_user_id, actor_user_id, actor_email, actor_email),
     ).fetchall()
     if not rows:
+        if allow_blank_active_grant and actor_user_id is not None:
+            any_pkg_grant = conn.execute(
+                """
+                SELECT 1
+                FROM public.package_members
+                WHERE team_id = %s
+                  AND (
+                    (%s::uuid IS NOT NULL AND user_id = %s::uuid)
+                    OR (%s::text IS NOT NULL AND member_email = %s::text)
+                  )
+                LIMIT 1
+                """,
+                (reader.team_id, actor_user_id, actor_user_id, actor_email, actor_email),
+            ).fetchone()
+            if any_pkg_grant is None:
+                ws_table = conn.execute(
+                    """
+                    SELECT CASE
+                      WHEN to_regclass('public.workspace_memberships') IS NOT NULL
+                      THEN has_table_privilege(current_user, 'public.workspace_memberships', 'SELECT')
+                      ELSE FALSE
+                    END AS readable
+                    """
+                ).fetchone()
+                if ws_table and ws_table.get("readable"):
+                    ws_viewer = conn.execute(
+                        """
+                        SELECT 1
+                        FROM public.workspace_memberships
+                        WHERE team_id = %s
+                          AND user_id = %s::uuid
+                          AND role = 'viewer'
+                        LIMIT 1
+                        """,
+                        (reader.team_id, actor_user_id),
+                    ).fetchone()
+                    if ws_viewer is not None:
+                        return {}
         raise AccessDeniedError("Viewer has no active package grants permitting workspace access.")
 
     normalized_grants = [
