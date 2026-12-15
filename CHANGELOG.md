@@ -4,6 +4,16 @@ All notable changes to **ForkOps Core** (`forkops-core`) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-15
+
+### Added
+
+- **Native Goals Drawer & Canonical Goals Architecture (`sql/`, `src/forkops_core/goals/`, `src/forkops_core/mcp/`, `packages/`, `ui/`)**
+  - **Persistence, HubSpot Tombstones & Immutable Restore (#3):** Added additive columns (`goal_versions.plan_snapshot`, `goal_version_rows.is_deleted`, `goal_active.is_deleted`) preserving the exact 10-column Read ABI v1.0 `v_goals` signature with zero new `public.*` tables; added positive-only (`> 0`) validation, metric unit/additivity catalog with `bookings`/`revenue`/`quota` -> `closed_won` alias receipts, revert-vs-tombstone clearing on HubSpot-backed targets (keeping HubSpot strictly read-only), untouched-row slice preservation, multi-month HubSpot quarterly rollups, and immutable full-plan restore (`vN+1`).
+  - **Cross-Package Live Goal Resolution & Org Hierarchy (#4):** Switched current/latest `as_of` runs to live effective goals while keeping historical snapshots frozen; enabled team-only pacing (zero rep quotas), positive/negative team buffers, blank-team auto-sum, strict `pipeline_id` isolation across `revenue_pulse`, `ml_forecast`, `human_forecast`, and `forecast_call`, non-double-counting N-layer hierarchy overrides (`hierarchy:<program_slug>`), canonical `workspaces.timezone` across all 4 engines, and workspace-wide Viewer aggregate access.
+  - **App-Only Goals Drawer MCP Endpoints & Strict Viewer Redaction (#5):** Added two `visibility=["app"]` MCP tools (`get_goals_drawer` and owner-only `save_goals_slice` for save + restore), keeping the model-visible tool count unchanged at 21 (`tools/list` = `21,429 / 38,000 B`). Enforced server-side `demo_public` derivation from `reader.actor.is_demo`, live `writer.actor` RBAC fail-closed checks, strict server-side Viewer redaction (zero peer quotas, roster, slices, or history), and dashboard `goals_entry_points` metadata.
+  - **Unified Native Goals Drawer UI (#6):** Built and mounted a single zero-dependency Goals Drawer (`ui/shared/goals-drawer.js`, `ui/design-system/goals-drawer.css`) across Revenue Pulse, Forward Coverage, ML Forecast, Human Forecast, and Forecast Call within strict bundle caps (`forkops-app.js` = `464,842 / 465,000 B`, combined = `563,670 / 565,000 B`). Supports 700–760px inline single-sheet and 1200px sticky split-pane in light & dark themes, shorthand parsing, live reconciliation & 40-tick gauge, HubSpot owner filtering, Other slices & inline Add target, N-layer hierarchy, Version History & restore, Copy CSV, `ui/message` Claude bulk-edit handoff, context-preserving Save/Restore refresh, strict Viewer sheet, and read-only `/demo` preview.
+
 ## [1.0.3] - 2026-12-15
 
 ### Changed
