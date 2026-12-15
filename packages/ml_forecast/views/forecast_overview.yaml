@@ -10,11 +10,9 @@ blocks:
   - label: P50 Landing
     field: p50_landing
     format: money
-    tone: good
   - label: Composite (+C&C)
     field: composite_p50
     format: money
-    tone: info
   - label: P10 Floor
     field: p10_landing
     format: money

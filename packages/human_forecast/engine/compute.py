@@ -17,7 +17,9 @@ from forkops_core.packages.engine_helpers import (
     load_active_goals_for_period,
     load_engine_semantic_profile,
     project_engine_deals,
+    stage_class,
     to_date,
+    to_float,
 )
 from forkops_core.packages.semantic_profile import DEFAULT_REVENUE_FIELD
 from forkops_core.time import DEFAULT_FY_START_MONTH, period_bounds
@@ -47,6 +49,29 @@ from .rollup import (
     extract_model_p50_by_owner,
 )
 from .views import HUMAN_FORECAST_DEFAULT_CONFIG
+
+MAX_OPEN_DEALS = 50
+
+
+def _resolve_actor_role(reader: Any) -> tuple[str, bool]:
+    """Return `(actor_role, is_owner)` cleanly across Postgres readers, demos, and test stubs."""
+    actor_obj = getattr(reader, "actor", None)
+    role = str(
+        getattr(reader, "actor_role", None)
+        or getattr(actor_obj, "actor_role", None)
+        or "owner"
+    ).strip().lower()
+    if not role:
+        role = "owner"
+    return role, role == "owner"
+
+
+def _hubspot_deal_url(portal_id: str, hubspot_id: str) -> str | None:
+    pid = portal_id.strip()
+    hid = hubspot_id.strip()
+    if pid and hid.isdigit():
+        return f"https://app.hubspot.com/contacts/{pid}/record/0-3/{hid}"
+    return None
 
 
 def _load_forecast_store_data(
@@ -212,6 +237,8 @@ def compute_human_forecast(
     sym = fmt.currency_symbol(currency_code)
 
     state = {r["key"]: r["value"] for r in reader.rows("sync_state")}
+    portal_id = str(state.get("hubspot.portal_id") or "").strip()
+    actor_role, is_owner = _resolve_actor_role(reader)
     history_syncing = is_history_syncing(reader, state)
     program_slug = str(cfg.get("program_slug") or "default").strip() or "default"
     variance_thresh = max(1.0, min(50.0, float_opt(cfg.get("variance_gap_threshold_pct"), 10.0)))
@@ -327,6 +354,8 @@ def compute_human_forecast(
                 "status": "cannot_compute",
                 "hierarchy_mode": hierarchy_mode,
                 "actor_scope_tier": "rep" if row_scope else "org",
+                "actor_role": actor_role,
+                "can_write": is_owner,
                 "history_syncing": history_syncing,
                 "applied_config": cfg,
             },
@@ -535,10 +564,10 @@ def compute_human_forecast(
     actor_thread_url = actor_row.get("claude_thread_url") if actor_row else None
     actor_checkin_url, actor_thread_linked = resolve_claude_checkin_url(actor_thread_url)
 
-    # Owner-only admin setup payload & HubSpot roster drift (NEVER serialized to Manager or Rep viewers!)
+    # Owner-only admin setup payload & HubSpot roster drift (NEVER serialized to non-owner viewers!)
     roster_drift: dict[str, Any] | None = None
     program_setup: dict[str, Any] | None = None
-    if actor_scope_tier == "org":
+    if is_owner and actor_scope_tier == "org":
         inactive_nodes = _load_inactive_nodes(reader, stored_program.get("program_id")) if stored_program else []
         roster_drift = detect_roster_drift(
             deals,
@@ -579,6 +608,82 @@ def compute_human_forecast(
             "hubspot_reps": roster_drift["hubspot_reps"],
         }
 
+    # Scoped open pipeline & lightweight open_deals table (reconciles 1:1 with ml_forecast in-quarter open deals)
+    current_quarter_only = bool(cfg.get("current_quarter_only", True))
+    ml_outputs = ml_res.get("outputs") if isinstance(ml_res, Mapping) else ()
+    ml_preds_rows = next(
+        (list(o.get("rows") or ()) for o in (ml_outputs or ()) if isinstance(o, Mapping) and o.get("id") == "deal_predictions"),
+        [],
+    )
+    ml_preds_by_id = {str(r.get("hubspot_id") or ""): r for r in ml_preds_rows if r.get("hubspot_id")}
+    owner_labels = {
+        str(r.get("email") or "").strip().lower(): str(r.get("name") or r.get("email") or "")
+        for r in reps
+        if r.get("email")
+    }
+    visible_node_keys = {str(hr.get("node_key") or "") for hr in rollup_res["hierarchy_rows"]}
+    verdicts_by_deal: dict[str, Mapping[str, Any]] = {}
+    for sub in sorted(
+        current_subs.values(),
+        key=lambda s: (str(s.get("submitted_at") or ""), str(s.get("node_key") or "")),
+        reverse=True,
+    ):
+        nk = str(sub.get("node_key") or "") or node_id_to_key.get(str(sub.get("node_id") or ""), "")
+        if nk not in visible_node_keys:
+            continue
+        for v in sub.get("deal_verdicts") or ():
+            if not isinstance(v, Mapping):
+                continue
+            vhid = str(v.get("hubspot_id") or "").strip()
+            if vhid and vhid not in verdicts_by_deal:
+                verdicts_by_deal[vhid] = v
+
+    open_in_q_deals: list[tuple[float, Mapping[str, Any]]] = []
+    open_pipeline_total = 0.0
+    for d in deals:
+        if stage_class(d.get("dealstage")) != "open":
+            continue
+        cdate = to_date(d.get("closedate"))
+        if current_quarter_only and cdate is not None and cdate > q_end:
+            continue
+        amt = to_float(d.get("amount")) or 0.0
+        open_pipeline_total += amt
+        open_in_q_deals.append((amt, d))
+
+    open_pipeline_r = round(open_pipeline_total, 2)
+    open_in_q_deals.sort(
+        key=lambda pair: (-pair[0], str(pair[1].get("dealname") or pair[1].get("hubspot_id") or ""), str(pair[1].get("hubspot_id") or ""))
+    )
+    open_deals_rows: list[dict[str, Any]] = []
+    for amt, d in open_in_q_deals[:MAX_OPEN_DEALS]:
+        hid = str(d.get("hubspot_id") or "")
+        em = str(d.get("owner_email") or "").strip().lower()
+        oname = str(d.get("owner_name") or owner_labels.get(em) or em or "Unassigned")
+        stage_name = str(d.get("dealstage") or "Open")
+        cdate = to_date(d.get("closedate"))
+        ml_row = ml_preds_by_id.get(hid, {})
+        verdict = verdicts_by_deal.get(hid, {})
+        open_deals_rows.append({
+            "hubspot_id": hid,
+            "dealname": str(d.get("dealname") or hid),
+            "amount": round(amt, 2),
+            "stage": stage_name,
+            "dealstage": stage_name,
+            "close_date": cdate.isoformat() if cdate else None,
+            "owner_email": em,
+            "owner_name": oname,
+            "hubspot_category": str(d.get("forecast_category") or "pipeline"),
+            "human_category": str(verdict.get("category") or "") or None,
+            "human_verdict_note": str(verdict.get("note") or "") or None,
+            "win_probability_pct": ml_row.get("win_probability_pct"),
+            "expected_value": ml_row.get("expected_value"),
+            "risk_flag": str(ml_row.get("risk_flag") or "on_track"),
+            "slip_count": ml_row.get("slip_count"),
+            "days_in_stage": ml_row.get("days_in_stage"),
+            "primary_risk_reason": ml_row.get("primary_risk_reason"),
+            "hubspot_url": _hubspot_deal_url(portal_id, hid),
+        })
+
     tot = rollup_res["totals"]
     summary_row = {
         "program_slug": program_slug,
@@ -608,7 +713,8 @@ def compute_human_forecast(
         "model_median": tot["model_median"],
         "model_p90": tot["model_p90"],
         "top_deal_share_pct": tot["top_deal_share_pct"],
-        "open_deal_count": tot["open_deal_count"],
+        "open_pipeline": open_pipeline_r,
+        "open_deal_count": tot["open_deal_count"] if ml_available else len(open_in_q_deals),
         "range_shape": tot["range_shape"],
         "vs_model_delta": tot["vs_model_delta"],
         "manager_override_delta": tot["manager_override_delta"],
@@ -706,6 +812,19 @@ def compute_human_forecast(
                 "rows": accuracy_res["rows"],
                 "row_count": len(accuracy_res["rows"]),
             },
+            {
+                "id": "open_deals",
+                "title": "Open Deals in Forecast Scope",
+                "columns": [
+                    "hubspot_id", "dealname", "amount", "stage", "dealstage", "close_date",
+                    "owner_email", "owner_name", "hubspot_category", "human_category",
+                    "human_verdict_note", "win_probability_pct", "expected_value",
+                    "risk_flag", "slip_count", "days_in_stage", "primary_risk_reason",
+                    "hubspot_url",
+                ],
+                "rows": open_deals_rows,
+                "row_count": len(open_deals_rows),
+            },
         ],
         "diagnostics": {
             "status": overall_status,
@@ -723,13 +842,15 @@ def compute_human_forecast(
             "total_days_in_quarter": total_days_in_quarter,
             "actor_scope_tier": actor_scope_tier,
             "actor_node_key": actor_node_key,
+            "actor_role": actor_role,
+            "can_write": is_owner,
             "actor_claude_thread_url": actor_thread_url,
             "actor_checkin_url": actor_checkin_url,
             "actor_thread_linked": actor_thread_linked,
             "schedule_layers": schedule_layers,
             "layer_schedules": list(program.get("layer_schedules") or []),
             "field_insights_rollup": field_insights_rollup,
-            **({"roster_drift": roster_drift, "program_setup": program_setup} if actor_scope_tier == "org" else {}),
+            **({"roster_drift": roster_drift, "program_setup": program_setup} if is_owner and actor_scope_tier == "org" else {}),
             "accuracy_status": accuracy_res["status"],
             "completed_checkpoints": accuracy_res["completed_checkpoints"],
             "overall_mape_pct": accuracy_res["overall_mape_pct"],

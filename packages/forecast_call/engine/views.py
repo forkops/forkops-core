@@ -243,7 +243,7 @@ FORECAST_CALL_OUTPUTS_SCHEMA: list[dict[str, Any]] = [
             "human_verdict_note", "win_probability_pct", "expected_value", "risk_flag",
             "what_moved_bucket", "what_moved_delta", "what_moved_note",
             "play_type", "signal_detail", "inspection_question", "recommended_action",
-            "slip_count", "days_in_stage", "concentration_pct",
+            "slip_count", "days_in_stage", "concentration_pct", "hubspot_url",
         ],
         "column_types": [
             "number", "text", "text", "text", "text",
@@ -251,7 +251,7 @@ FORECAST_CALL_OUTPUTS_SCHEMA: list[dict[str, Any]] = [
             "text", "number", "number", "text",
             "text", "number", "text",
             "text", "text", "text", "text",
-            "number", "number", "number",
+            "number", "number", "number", "text",
         ],
     },
     {
@@ -495,7 +495,7 @@ FORECAST_CALL_DEFAULT_WORKFLOWS: list[dict[str, Any]] = [
         ),
         "query_refs": [],
         "starter_metrics": [],
-        "allowed_roles": ["owner", "viewer"],
+        "allowed_roles": ["owner"],
         "output_format": "checklist",
     },
     {
@@ -514,7 +514,7 @@ FORECAST_CALL_DEFAULT_WORKFLOWS: list[dict[str, Any]] = [
         ),
         "query_refs": [],
         "starter_metrics": [],
-        "allowed_roles": ["owner", "viewer"],
+        "allowed_roles": ["owner"],
         "output_format": "memo",
     },
 ]

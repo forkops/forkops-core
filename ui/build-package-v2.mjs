@@ -4,7 +4,7 @@
 // Pass 3: bundle package-v2-entry.js referencing shared viz runtime -> ./dist/forkops-app.js with dual pinned hash banner.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
@@ -128,55 +128,74 @@ for (const adminToken of ['manage_package_access', 'set_package_version', 'renam
 const vizHash = createHash('sha256').update(vizCode, 'utf8').digest('base64');
 writeFileSync(vizOutfile, vizCode, 'utf8');
 
-const sharedVizRuntimePlugin = {
-  name: 'shared-viz-runtime',
-  setup(build) {
-    build.onResolve({ filter: /^forkops-viz-ref$/ }, () => ({
-      path: 'forkops-viz-ref',
-      namespace: 'forkops-viz-rt',
-    }));
-    build.onResolve({ filter: /\.js$/ }, (args) => {
-      if (!args.path.startsWith('.') || !args.resolveDir || args.namespace === 'forkops-viz-rt') return undefined;
-      const resolved = resolve(args.resolveDir, args.path);
-      if (resolved === vizIndexPath) return { path: 'viz-index', namespace: 'forkops-viz-rt' };
-      if (resolved === vizFormatPath) return { path: 'viz-format', namespace: 'forkops-viz-rt' };
-      if (resolved === sharedCurrencyPath) return { path: 'shared-currency', namespace: 'forkops-viz-rt' };
-      return undefined;
-    });
-    build.onLoad({ filter: /^forkops-viz-ref$/, namespace: 'forkops-viz-rt' }, () => ({
-      contents: (
-        'export const VIZ_RT = globalThis.__FORKOPS_VIZ__;\n'
-        + 'if (!VIZ_RT) throw new Error("ForkOps viz runtime not loaded");\n'
-        + 'try { delete globalThis.__FORKOPS_VIZ__; } catch {}\n'
-      ),
-      loader: 'js',
-    }));
-    build.onLoad({ filter: /^viz-index$/, namespace: 'forkops-viz-rt' }, () => ({
-      contents: (
-        'import { VIZ_RT } from "forkops-viz-ref";\n'
-        + vizIndexExports.map(k => `export const ${k} = VIZ_RT.index.${k};`).join('\n')
-        + '\n'
-      ),
-      loader: 'js',
-    }));
-    build.onLoad({ filter: /^viz-format$/, namespace: 'forkops-viz-rt' }, () => ({
-      contents: (
-        'import { VIZ_RT } from "forkops-viz-ref";\n'
-        + vizFormatExports.map(k => `export const ${k} = VIZ_RT.format.${k};`).join('\n')
-        + '\n'
-      ),
-      loader: 'js',
-    }));
-    build.onLoad({ filter: /^shared-currency$/, namespace: 'forkops-viz-rt' }, () => ({
-      contents: (
-        'import { VIZ_RT } from "forkops-viz-ref";\n'
-        + 'export const currencySymbol = VIZ_RT.format.currencySymbol;\n'
-        + 'export const setDefaultCurrency = VIZ_RT.format.setDefaultCurrency;\n'
-      ),
-      loader: 'js',
-    }));
-  },
-};
+function collectImportedNames(filePaths, targetSuffix) {
+  const names = new Set();
+  const re = new RegExp(`import\\s*\\{([^}]+)\\}\\s*from\\s*['"][^'"]*${targetSuffix.replace('.', '\\.')}['"]`, 'g');
+  for (const fp of filePaths) {
+    const src = readFileSync(fp, 'utf8');
+    let m;
+    while ((m = re.exec(src)) !== null) {
+      for (const part of m[1].split(',')) {
+        const cleaned = part.trim().split(/\s+as\s+/)[0].trim();
+        if (cleaned) names.add(cleaned);
+      }
+    }
+  }
+  return names;
+}
+
+function makeSharedVizRuntimePlugin(importerFiles) {
+  const usedIdx = collectImportedNames(importerFiles, 'viz/index.js');
+  const usedFmt = collectImportedNames(importerFiles, 'viz/format.js');
+  const idxList = usedIdx.size ? vizIndexExports.filter(k => usedIdx.has(k)) : vizIndexExports;
+  const fmtList = usedFmt.size ? vizFormatExports.filter(k => usedFmt.has(k)) : vizFormatExports;
+  return {
+    name: 'shared-viz-runtime',
+    setup(build) {
+      build.onResolve({ filter: /^forkops-viz-ref$/ }, () => ({
+        path: 'forkops-viz-ref',
+        namespace: 'forkops-viz-rt',
+      }));
+      build.onResolve({ filter: /\.js$/ }, (args) => {
+        if (!args.path.startsWith('.') || !args.resolveDir || args.namespace === 'forkops-viz-rt') return undefined;
+        const resolved = resolve(args.resolveDir, args.path);
+        if (resolved === vizIndexPath) return { path: 'viz-index', namespace: 'forkops-viz-rt', sideEffects: false };
+        if (resolved === vizFormatPath) return { path: 'viz-format', namespace: 'forkops-viz-rt', sideEffects: false };
+        if (resolved === sharedCurrencyPath) return { path: 'shared-currency', namespace: 'forkops-viz-rt', sideEffects: false };
+        return undefined;
+      });
+      build.onLoad({ filter: /^forkops-viz-ref$/, namespace: 'forkops-viz-rt' }, () => ({
+        contents: (
+          'export const VIZ_RT = globalThis.__FORKOPS_VIZ__;\n'
+          + 'if (!VIZ_RT) throw new Error("ForkOps viz runtime not loaded");\n'
+          + 'try { delete globalThis.__FORKOPS_VIZ__; } catch {}\n'
+        ),
+        loader: 'js',
+      }));
+      build.onLoad({ filter: /^viz-index$/, namespace: 'forkops-viz-rt' }, () => ({
+        contents: (
+          'import { VIZ_RT } from "forkops-viz-ref";\n'
+          + `export const { ${idxList.join(', ')} } = VIZ_RT.index;\n`
+        ),
+        loader: 'js',
+      }));
+      build.onLoad({ filter: /^viz-format$/, namespace: 'forkops-viz-rt' }, () => ({
+        contents: (
+          'import { VIZ_RT } from "forkops-viz-ref";\n'
+          + `export const { ${fmtList.join(', ')} } = VIZ_RT.format;\n`
+        ),
+        loader: 'js',
+      }));
+      build.onLoad({ filter: /^shared-currency$/, namespace: 'forkops-viz-rt' }, () => ({
+        contents: (
+          'import { VIZ_RT } from "forkops-viz-ref";\n'
+          + 'export const { currencySymbol, setDefaultCurrency } = VIZ_RT.format;\n'
+        ),
+        loader: 'js',
+      }));
+    },
+  };
+}
 
 const innerBuild = await esbuild.build({
   entryPoints: [innerEntry],
@@ -188,7 +207,7 @@ const innerBuild = await esbuild.build({
   target: 'es2022',
   legalComments: 'none',
   metafile: true,
-  plugins: [sharedVizRuntimePlugin, externalizeVizStylesPlugin],
+  plugins: [makeSharedVizRuntimePlugin([innerEntry]), externalizeVizStylesPlugin],
   write: false,
 });
 
@@ -229,7 +248,7 @@ const outerBuild = await esbuild.build({
   metafile: true,
   outfile: outerOutfile,
   write: false,
-  plugins: [sharedVizRuntimePlugin, externalizeVizStylesPlugin],
+  plugins: [makeSharedVizRuntimePlugin([fileURLToPath(new URL('./package-v2-shell.js', import.meta.url))]), externalizeVizStylesPlugin],
   banner: {
     js: `/* forkops-inner-sha256:${innerHash} *//* forkops-viz-sha256:${vizHash} */`,
   },

@@ -3,5 +3,5 @@ package: ml_forecast
 upstream: null
 core_abi: '1.0'
 tier: L3
-compiled_spec_sha256: 6fe7cc2e1f2e4945ecc3ed5888b4986f2cb6070f931e04c23e3dfc46c24297fe
+compiled_spec_sha256: 0f1fd0ce97f3f61852a122a1aaad08a5a7ed7862718092cbfe535b0a389e8b78
 health_contract_sha256: 569d1612586075bf6cdfa83b7c53a994300b4397facd827d5b683acdd1bb216d

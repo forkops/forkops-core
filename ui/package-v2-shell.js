@@ -2192,6 +2192,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       activeForecastCtrl = renderForecastSurface(document, stageHost, payload, {
         initialView: activeViewId,
         callServerTool: hasTool() ? actions.callServerTool : undefined,
+        openLink: hasLink() ? actions.openLink : undefined,
         sendMessage: hasMsg() ? (prompt) => sendChatPrompt(prompt) : undefined,
         updateModelContext: actions.updateModelContext,
         refreshPackage: hasTool() && payload.package.preview !== true ? refreshForecastPayload : undefined,

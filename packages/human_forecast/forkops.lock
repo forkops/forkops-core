@@ -3,7 +3,7 @@ package: human_forecast
 upstream: null
 core_abi: '1.0'
 tier: L3
-compiled_spec_sha256: 836370cb2c327847bd381a1511f58bde3b24c27489a0e7d5a644f413a4303acb
+compiled_spec_sha256: a86ae1ac5faa420492df45767f73fe82af4e050f5b64375120276c5a20812565
 health_contract_sha256: 924e0e8ea21322d356a4dca268ca599053c3e64057bf38cca7ee9bf93880f90a
 health_contract:
   core_abi: '1.0'

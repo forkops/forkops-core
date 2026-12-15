@@ -7,7 +7,6 @@ query_refs: []
 starter_metrics: []
 allowed_roles:
 - owner
-- viewer
 output_format: checklist
 ---
 

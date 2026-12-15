@@ -3,6 +3,7 @@
 import {
   compactMoney,
   currencySymbol,
+  formatDate,
   formatTick,
   formatValue,
   inferFormat,
@@ -45,12 +46,12 @@ import {
   };
 
   const NS = 'http://www.w3.org/2000/svg';
-  const rawCreateElementNS = typeof document.createElementNS === 'function'
-    ? document.createElementNS.bind(document)
-    : null;
-  const SAFE_CUSTOM_SVG_TAGS = new Set('svg g rect circle ellipse line polyline polygon path text tspan title defs clipPath linearGradient stop'.split(' '));
-  const SAFE_CUSTOM_SVG_TAGS_LC = new Set([...SAFE_CUSTOM_SVG_TAGS].map((t) => t.toLowerCase()));
-  const BLOCKED_SVG_ATTRS = new Set(['href', 'xlink:href', 'src', 'srcdoc', 'action', 'formaction', 'xmlns']);
+  const oF = Object.freeze;
+  const setOf = s => new Set(s.split(' '));
+  const rawCreateElementNS = typeof document.createElementNS === 'function' ? document.createElementNS.bind(document) : null;
+  const SAFE_CUSTOM_SVG_TAGS = setOf('svg g rect circle ellipse line polyline polygon path text tspan title defs clipPath linearGradient stop');
+  const SAFE_CUSTOM_SVG_TAGS_LC = new Set([...SAFE_CUSTOM_SVG_TAGS].map(t => t.toLowerCase()));
+  const BLOCKED_SVG_ATTRS = setOf('href xlink:href src srcdoc action formaction xmlns');
   const UNSAFE_SVG_VAL_RE = /javascript\s*:|https?:|\/\/[a-z0-9.-]+|expression\s*\(|url\(\s*['"]?\s*(?!#)/i;
 
   function createSafeSvg(tag, attrs, ...children) {
@@ -59,290 +60,128 @@ import {
     const node = rawCreateElementNS ? rawCreateElementNS(NS, t) : document.createElementNS(NS, t);
     if (attrs && typeof attrs === 'object') {
       for (const [k, v] of Object.entries(attrs)) {
-        if (v === undefined || v === null) continue;
-        const kl = String(k).trim().toLowerCase();
-        if (!kl || kl.startsWith('on') || BLOCKED_SVG_ATTRS.has(kl)) {
-          throw new Error(`Disallowed SVG attribute: ${k}`);
-        }
-        const vs = String(v);
-        if (UNSAFE_SVG_VAL_RE.test(vs)) {
-          throw new Error(`Disallowed SVG attribute value for ${k}`);
-        }
+        if (v == null) continue;
+        const kl = String(k).trim().toLowerCase(), vs = String(v);
+        if (!kl || kl.startsWith('on') || BLOCKED_SVG_ATTRS.has(kl) || UNSAFE_SVG_VAL_RE.test(vs)) throw new Error(`Disallowed SVG attribute: ${k}`);
         node.setAttribute(k, vs);
       }
     }
-    const appendKids = (list) => {
-      for (const child of list) {
-        if (child === null || child === undefined || child === false) continue;
-        if (Array.isArray(child)) { appendKids(child); continue; }
-        if (typeof child === 'string' || typeof child === 'number') {
-          node.appendChild(document.createTextNode(String(child)));
-        } else if (child && typeof child === 'object' && child.nodeType === 1 && SAFE_CUSTOM_SVG_TAGS_LC.has(String(child.tagName || '').toLowerCase())) {
-          node.appendChild(child);
-        } else {
-          throw new Error('Disallowed SVG child node');
-        }
+    const appendKids = list => {
+      for (const c of list) {
+        if (c == null || c === false) continue;
+        if (Array.isArray(c)) { appendKids(c); continue; }
+        if (typeof c === 'string' || typeof c === 'number') node.appendChild(document.createTextNode(String(c)));
+        else if (c && typeof c === 'object' && c.nodeType === 1 && SAFE_CUSTOM_SVG_TAGS_LC.has(String(c.tagName || '').toLowerCase())) node.appendChild(c);
+        else throw new Error('Disallowed SVG child node');
       }
     };
     appendKids(children);
     return node;
   }
-  const TAGS = new Set(['rect', 'circle', 'line', 'text', 'polyline', 'path']);
-  const ATTRS = new Set([
-    'x', 'y', 'x1', 'x2', 'y1', 'y2', 'width', 'height',
-    'rx', 'cx', 'cy', 'r', 'font-size', 'stroke-width',
-  ]);
-  const COLORS = new Set([
-    '#18231d', '#68716c', '#cbd1cd', '#e8ece8', '#587a28', '#b44a3a', 'white',
-    '#0c0e12', '#5c5f66', '#888b91', '#e7e5df', '#d6d3cb', '#f6f5f1',
-    '#007240', '#ba8200', '#be260b', '#107c10', '#a86a00', '#5a3fd6',
-    'none', 'var(--ink)', 'var(--muted)', 'var(--ghost)', 'var(--grid)', 'var(--line)',
-    'var(--surface)', 'var(--good)', 'var(--moderate)', 'var(--bad)', 'url(#fo-hatch)',
-  ]);
-  const SVG_CLASSES = new Set([
-    't-ink', 't-surface', 't-sans', 't-good', 't-bad',
-    'grid', 'base', 'ref', 's', 'goal', 's-compare', 's-compare2',
-    'dot', 'bar', 'bar-ink', 'bar-partial', 'hatch-line', 'zero-tick', 'annot',
-    'heat-0', 'heat-1', 'heat-2', 'heat-3', 'heat-4', 'heat-5', 'heat-na',
-  ]);
+  const TAGS = setOf('rect circle line text polyline path');
+  const ATTRS = setOf('x y x1 x2 y1 y2 width height rx cx cy r font-size stroke-width');
+  const COLORS = setOf('#18231d #68716c #cbd1cd #e8ece8 #587a28 #b44a3a white #0c0e12 #5c5f66 #888b91 #e7e5df #d6d3cb #f6f5f1 #007240 #ba8200 #be260b #107c10 #a86a00 #5a3fd6 none var(--ink) var(--muted) var(--ghost) var(--grid) var(--line) var(--surface) var(--good) var(--moderate) var(--bad) url(#fo-hatch)');
+  const SVG_CLASSES = setOf('t-ink t-surface t-sans t-good t-bad grid base ref s goal s-compare s-compare2 dot bar bar-ink bar-partial hatch-line zero-tick annot heat-0 heat-1 heat-2 heat-3 heat-4 heat-5 heat-na');
   const POINTS_RE = /^-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?(?:\s+-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?)*$/;
   const PATH_D_RE = /^[MLHVZmlhvzAa0-9.,\s-]+$/;
   const HEX_RE = /^#[0-9a-fA-F]{6}$/;
-  // Default "forkops" preset; DEFAULT_HEX_TO_TOKEN keys stay the canonical chart hexes.
-  const DEFAULT_COLORS = Object.freeze({
-    ink: '#0c0e12',
-    muted: '#5c5f66',
-    ghost: '#888b91',
-    grid: '#e7e5df',
-    line: '#d6d3cb',
-    surface: '#f6f5f1',
-    accent: '#0c0e12',
-    adverse: '#be260b',
+  const DEFAULT_COLORS = oF({
+    ink: '#0c0e12', muted: '#5c5f66', ghost: '#888b91', grid: '#e7e5df',
+    line: '#d6d3cb', surface: '#f6f5f1', accent: '#0c0e12', adverse: '#be260b',
   });
-  const DEFAULT_HEX_TO_TOKEN = Object.freeze({
-    '#18231d': 'ink',
-    '#68716c': 'muted',
-    '#cbd1cd': 'ghost',
-    '#e8ece8': 'grid',
-    '#587a28': 'accent',
-    '#b44a3a': 'adverse',
-    white: 'white',
+  const DEFAULT_HEX_TO_TOKEN = oF({
+    '#18231d': 'ink', '#68716c': 'muted', '#cbd1cd': 'ghost', '#e8ece8': 'grid',
+    '#587a28': 'accent', '#b44a3a': 'adverse', white: 'white',
   });
   const DASH = new Set(['1 3', '2 3', '3 3', '4 3', '5 4']);
-  const ANCHORS = new Set(['start', 'middle', 'end']);
-  const INTERACTIONS = new Set(['row', 'scrub', 'column']);
-  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const ANCHORS = setOf('start middle end');
+  const INTERACTIONS = setOf('row scrub column');
 
   function freezeTheme(raw) {
-    const rawColors = raw && typeof raw === 'object' && raw.colors && typeof raw.colors === 'object' ? raw.colors : {};
-    const colors = {};
-    const cssVars = {};
-    for (const token of Object.keys(DEFAULT_COLORS)) {
-      const candidate = rawColors[token];
-      const val = typeof candidate === 'string' && HEX_RE.test(candidate) ? candidate.toLowerCase() : DEFAULT_COLORS[token];
-      colors[token] = val;
-      cssVars['--' + token] = val;
+    const rc = raw?.colors && typeof raw.colors === 'object' ? raw.colors : {}, colors = {}, cssVars = {};
+    for (const k of Object.keys(DEFAULT_COLORS)) {
+      const c = rc[k], v = typeof c === 'string' && HEX_RE.test(c) ? c.toLowerCase() : DEFAULT_COLORS[k];
+      colors[k] = v; cssVars['--' + k] = v;
     }
-    return Object.freeze({
-      preset: raw && typeof raw.preset === 'string' ? raw.preset : 'forkops',
-      colors: Object.freeze(colors),
-      css_vars: Object.freeze(cssVars),
-      brand_name: raw && typeof raw.brand_name === 'string' ? raw.brand_name : null,
-      subtitle: raw && typeof raw.subtitle === 'string' ? raw.subtitle : null,
-      logo_data_uri: raw && typeof raw.logo_data_uri === 'string' ? raw.logo_data_uri : null,
-    });
+    const sOr = (k, fb = null) => (typeof raw?.[k] === 'string' ? raw[k] : fb);
+    return oF({ preset: sOr('preset', 'forkops'), colors: oF(colors), css_vars: oF(cssVars), brand_name: sOr('brand_name'), subtitle: sOr('subtitle'), logo_data_uri: sOr('logo_data_uri') });
   }
 
   let currentTheme = freezeTheme(null);
-
   function applyInnerTheme(raw) {
     currentTheme = freezeTheme(raw);
-    const rootStyle = document.documentElement && document.documentElement.style;
-    if (rootStyle && typeof rootStyle.setProperty === 'function') {
-      for (const [k, v] of Object.entries(currentTheme.css_vars)) {
-        rootStyle.setProperty(k, v);
-      }
-      rootStyle.setProperty('--border', currentTheme.colors.ghost);
+    const st = document.documentElement?.style;
+    if (st?.setProperty) {
+      for (const [k, v] of Object.entries(currentTheme.css_vars)) st.setProperty(k, v);
+      st.setProperty('--border', currentTheme.colors.ghost);
     }
   }
-
-  function remapColor(value) {
-    const token = DEFAULT_HEX_TO_TOKEN[value];
-    if (!token || token === 'white') return value;
-    return currentTheme.colors[token] || value;
-  }
-
-  function postError(err) {
-    const raw = err && typeof err === 'object' && 'message' in err ? err.message : err;
-    const msg = String(raw || 'Custom view runtime error').slice(0, 400);
-    postToParent({ type: 'forkops:runtime_error', message: msg });
-  }
-
-  window.addEventListener('error', (event) => {
-    postError(event.error || event.message || 'Custom view runtime error');
-  });
-  window.addEventListener('unhandledrejection', (event) => {
-    postError(event.reason || 'Unhandled promise rejection');
-  });
-
-  // Null-safe formatters returning "Unavailable" for null, undefined, or non-finite inputs.
-  function commaInt(absInt) {
-    const s = String(Math.round(absInt));
-    return s.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  }
-
-  function normalizeZero(n) {
-    return Object.is(n, -0) || n === 0 ? 0 : n;
-  }
+  const remapColor = v => { const t = DEFAULT_HEX_TO_TOKEN[v]; return (!t || t === 'white') ? v : (currentTheme.colors[t] || v); };
+  const postError = err => postToParent({ type: 'forkops:runtime_error', message: String((err && typeof err === 'object' && 'message' in err ? err.message : err) || 'Custom view runtime error').slice(0, 400) });
+  window.addEventListener('error', e => postError(e.error || e.message || 'Custom view runtime error'));
+  window.addEventListener('unhandledrejection', e => postError(e.reason || 'Unhandled promise rejection'));
 
   const MINUS = '−';
-  const numFmt = fn => v => {
-    const n = toFinite(v);
-    return n === null ? 'Unavailable' : fn(normalizeZero(n));
-  };
-  const fmt = Object.freeze({
-    money: numFmt(n => { const r = normalizeZero(Math.round(n)), sym = currencySymbol(); return r < 0 ? `-${sym}${commaInt(-r)}` : `${sym}${commaInt(r)}`; }),
-    signedMoney: numFmt(n => { const r = normalizeZero(Math.round(n)), sym = currencySymbol(); return r > 0 ? `+${sym}${commaInt(r)}` : r < 0 ? `-${sym}${commaInt(-r)}` : `${sym}0`; }),
-    compactMoney: (v, o) => compactMoney(v, o),
-    compactSignedMoney: (v, o) => { const n = toFinite(v); if (n === null) return 'Unavailable'; const z = normalizeZero(n); return (z > 0 ? '+' : '') + compactMoney(z, o); },
-    pts: numFmt(n => { const z = normalizeZero(Number(n.toFixed(1))); return `${z > 0 ? '+' : z < 0 ? MINUS : ''}${Math.abs(z).toFixed(1)} pts`; }),
-    count: numFmt(n => commaInt(normalizeZero(Math.round(n)))),
-    pct: numFmt(n => `${normalizeZero(Number(n.toFixed(1))).toFixed(1)}%`),
-    multiple: numFmt(n => `${normalizeZero(Number(n.toFixed(1))).toFixed(1)}x`),
-    date(value) {
-      if (value instanceof Date) return Number.isFinite(value.getTime()) ? `${value.getUTCDate()} ${MONTHS[value.getUTCMonth()]} ${value.getUTCFullYear()}` : 'Unavailable';
-      if (typeof value !== 'string') return 'Unavailable';
-      const iso = /^(\d{4})-(\d{2})-(\d{2})(?:$|T)/.exec(value.trim());
-      if (!iso) return 'Unavailable';
-      const y = +iso[1], m = +iso[2], d = +iso[3];
-      if (m < 1 || m > 12 || d < 1 || d > 31) return 'Unavailable';
-      const dt = new Date(Date.UTC(y, m - 1, d));
-      return (dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d) ? `${d} ${MONTHS[m - 1]} ${y}` : 'Unavailable';
-    },
+  const normalizeZero = n => (Object.is(n, -0) || n === 0 ? 0 : n);
+  const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}(?:$|T)/;
+  const fv = k => (v, o) => formatValue(v, k, o);
+  const fmt = oF({
+    money: fv('money'), signedMoney: fv('signedMoney'), compactMoney: (v, o) => compactMoney(v, o),
+    compactSignedMoney: fv('compactSignedMoney'), pts: fv('pts'), count: fv('count'), pct: fv('pct'), multiple: fv('multiple'),
+    date: v => (v instanceof Date || (typeof v === 'string' && ISO_DATE_RE.test(v.trim()))) ? formatDate(v) : 'Unavailable',
   });
 
-  // Strict SVG geometry allowlist (1:1 parity with dashboard.js).
-  // Reads each property once into a fresh frozen snapshot so getter mutations cannot TOCTOU.
-  const MAX_CHARTS = 12;
-  const MAX_CHOICES = 32;
+  // Strict SVG geometry allowlist (1:1 parity with dashboard.js; single-read frozen snapshot prevents TOCTOU).
+  const MAX_CHARTS = 12, MAX_CHOICES = 32;
+  const badChart = (m = 'Invalid starter chart') => { throw new Error(m); };
+  const assertText = (v, max = 4000) => (typeof v === 'string' && v.length <= max ? v : badChart());
 
-  function assertText(value, max = 4000) {
-    if (typeof value !== 'string' || value.length > max) throw new Error('Invalid starter chart text');
-    return value;
-  }
-
-  function snapshotShape(shape, allowInteraction = true) {
-    if (!shape || typeof shape !== 'object') throw new Error('Invalid starter chart shape');
-    const kind = shape.kind;
-    const rawAttrs = shape.attrs;
-    if (!TAGS.has(kind) || !rawAttrs || typeof rawAttrs !== 'object') {
-      throw new Error('Invalid starter chart shape');
-    }
-    const cleanAttrs = Object.create(null);
+  function snapshotShape(shape, allowInt = true) {
+    if (!shape || typeof shape !== 'object') badChart();
+    const kind = shape.kind, rawAttrs = shape.attrs;
+    if (!TAGS.has(kind) || !rawAttrs || typeof rawAttrs !== 'object') badChart();
+    const clean = Object.create(null);
     for (const [k, v] of Object.entries(rawAttrs)) {
       const t = typeof v === 'string' ? v.trim() : '';
-      if (ATTRS.has(k) && Number.isFinite(v) && v >= -1e5 && v <= 1e5) cleanAttrs[k] = v;
-      else if (k === 'opacity' && Number.isFinite(v) && v >= 0 && v <= 1) cleanAttrs[k] = v;
-      else if (((k === 'fill' || k === 'stroke') && COLORS.has(v)) || (k === 'stroke-dasharray' && DASH.has(v)) || (k === 'text-anchor' && ANCHORS.has(v))) cleanAttrs[k] = v;
-      else if (k === 'class' && typeof v === 'string' && t.split(/\s+/).every(c => SVG_CLASSES.has(c))) cleanAttrs[k] = t;
-      else if (k === 'points' && kind === 'polyline' && typeof v === 'string' && v.length <= 16000 && POINTS_RE.test(t)) cleanAttrs[k] = t;
-      else if (k === 'd' && kind === 'path' && typeof v === 'string' && v.length <= 2000 && PATH_D_RE.test(t)) cleanAttrs[k] = t;
-      else if (k === 'font-weight' && (v === 400 || v === 500 || v === '400' || v === '500')) cleanAttrs[k] = String(v);
-      else throw new Error(`Disallowed starter chart attribute: ${k}`);
+      if (ATTRS.has(k) && Number.isFinite(v) && v >= -1e5 && v <= 1e5) clean[k] = v;
+      else if (k === 'opacity' && Number.isFinite(v) && v >= 0 && v <= 1) clean[k] = v;
+      else if (((k === 'fill' || k === 'stroke') && COLORS.has(v)) || (k === 'stroke-dasharray' && DASH.has(v)) || (k === 'text-anchor' && ANCHORS.has(v))) clean[k] = v;
+      else if (k === 'class' && typeof v === 'string' && t.split(/\s+/).every(c => SVG_CLASSES.has(c))) clean[k] = t;
+      else if (k === 'points' && kind === 'polyline' && typeof v === 'string' && v.length <= 16000 && POINTS_RE.test(t)) clean[k] = t;
+      else if (k === 'd' && kind === 'path' && typeof v === 'string' && v.length <= 2000 && PATH_D_RE.test(t)) clean[k] = t;
+      else if (k === 'font-weight' && (v === 400 || v === 500 || v === '400' || v === '500')) clean[k] = String(v);
+      else badChart(`Disallowed starter chart attribute: ${k}`);
     }
     const text = shape.text !== undefined ? assertText(shape.text) : undefined;
     const tooltip = shape.tooltip !== undefined ? assertText(shape.tooltip) : undefined;
     const row = shape.row !== undefined ? assertText(String(shape.row)) : undefined;
-
-    let interaction;
-    let highlight;
-    if (allowInteraction && shape.interaction !== undefined) {
-      const rawInteraction = shape.interaction;
-      if (!INTERACTIONS.has(rawInteraction) || kind !== 'rect' || !tooltip) {
-        throw new Error('Invalid starter chart interaction');
-      }
-      const rawHighlight = shape.highlight;
-      if (!Array.isArray(rawHighlight) || rawHighlight.length > 4) {
-        throw new Error('Invalid starter chart highlight');
-      }
-      interaction = rawInteraction;
-      highlight = Object.freeze(rawHighlight.map(item => snapshotShape(item, false)));
-      const rawAnchor = shape.anchor;
-      if (rawAnchor !== undefined && rawAnchor !== null) {
-        snapshotShape({ kind: 'rect', attrs: rawAnchor }, false);
-      }
+    let interaction, highlight;
+    if (allowInt && shape.interaction !== undefined) {
+      const ri = shape.interaction, rh = shape.highlight, ra = shape.anchor;
+      if (!INTERACTIONS.has(ri) || kind !== 'rect' || !tooltip || !Array.isArray(rh) || rh.length > 4) badChart();
+      interaction = ri; highlight = oF(rh.map(it => snapshotShape(it, false)));
+      if (ra != null) snapshotShape({ kind: 'rect', attrs: ra }, false);
     }
-
-    return Object.freeze({
-      kind,
-      attrs: Object.freeze(cleanAttrs),
-      text,
-      tooltip,
-      row,
-      interaction,
-      highlight,
-    });
+    return oF({ kind, attrs: oF(clean), text, tooltip, row, interaction, highlight });
   }
 
   function snapshotChart(chart, narrow = false) {
-    if (!chart || typeof chart !== 'object') throw new Error('Invalid starter chart geometry');
-    const width = chart.width;
-    const height = chart.height;
-    const rawShapes = chart.shapes;
-    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0
-        || !Array.isArray(rawShapes) || rawShapes.length > 2000) {
-      throw new Error('Invalid starter chart geometry');
-    }
-    const copy = {
-      width,
-      height,
-      title: undefined,
-      note: undefined,
-      value: undefined,
-      period: undefined,
-      comparison: undefined,
-      empty: undefined,
-      shapes: Object.freeze(rawShapes.map(shape => snapshotShape(shape, true))),
-      narrow: undefined,
-    };
-    for (const key of ['title', 'note', 'value', 'period', 'comparison', 'empty']) {
-      const val = chart[key];
-      if (val !== undefined && val !== null) copy[key] = assertText(val);
-    }
-    const rawNarrow = chart.narrow;
-    if (rawNarrow !== undefined) {
-      if (narrow) throw new Error('Invalid nested starter chart');
-      copy.narrow = snapshotChart(rawNarrow, true);
-    }
-    return Object.freeze(copy);
+    if (!chart || typeof chart !== 'object') badChart();
+    const { width, height, shapes: rawShapes, narrow: rawNarrow } = chart;
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0 || !Array.isArray(rawShapes) || rawShapes.length > 2000) badChart();
+    const copy = { width, height, shapes: oF(rawShapes.map(s => snapshotShape(s, true))), narrow: undefined };
+    for (const k of ['title', 'note', 'value', 'period', 'comparison', 'empty']) copy[k] = chart[k] != null ? assertText(chart[k]) : undefined;
+    if (rawNarrow !== undefined) { if (narrow) badChart(); copy.narrow = snapshotChart(rawNarrow, true); }
+    return oF(copy);
   }
-
-  function snapshotCharts(items) {
-    if (items === undefined || items === null) return Object.freeze([]);
-    if (!Array.isArray(items) || items.length > MAX_CHARTS) {
-      throw new Error('Invalid starter charts collection');
-    }
-    return Object.freeze(items.map(ch => snapshotChart(ch, false)));
-  }
+  const snapshotCharts = items => (items == null ? oF([]) : (Array.isArray(items) && items.length <= MAX_CHARTS ? oF(items.map(c => snapshotChart(c, false))) : badChart()));
 
   function collectRowDealIds(card, row) {
-    const ids = [];
-    const seen = new Set();
-    if (!row || !Array.isArray(row.evidence)) return ids;
-    const recordsMap = card && card.records && typeof card.records === 'object' ? card.records : null;
-    for (const group of row.evidence) {
-      if (Array.isArray(group.record_ids)) {
-        for (const rid of group.record_ids) {
-          const rec = recordsMap && Object.prototype.hasOwnProperty.call(recordsMap, rid) ? recordsMap[rid] : null;
-          const id = String((rec && (rec.hubspot_id || rec.id)) || rid || '');
-          if (id && !seen.has(id)) { seen.add(id); ids.push(id); }
-        }
-      } else if (Array.isArray(group.records)) {
-        for (const rec of group.records) {
-          const id = String((rec && (rec.hubspot_id || rec.id)) || '');
-          if (id && !seen.has(id)) { seen.add(id); ids.push(id); }
-        }
-      }
+    const ids = [], seen = new Set(), rm = card?.records && typeof card.records === 'object' ? card.records : null;
+    for (const g of Array.isArray(row?.evidence) ? row.evidence : []) {
+      const pushId = id => { const s = String(id || ''); if (s && !seen.has(s)) { seen.add(s); ids.push(s); } };
+      if (Array.isArray(g.record_ids)) for (const rid of g.record_ids) { const rec = rm && Object.hasOwn(rm, rid) ? rm[rid] : null; pushId((rec && (rec.hubspot_id || rec.id)) || rid); }
+      else if (Array.isArray(g.records)) for (const rec of g.records) pushId(rec && (rec.hubspot_id || rec.id));
     }
     return ids;
   }
@@ -404,6 +243,8 @@ import {
     return n;
   };
   const on = (n, ev, fn) => n.addEventListener(ev, fn);
+  const onAct = (n, fn) => { on(n, 'click', fn); on(n, 'keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); } }); };
+  const alCls = a => (a === 'left' || a === 'right' ? 'fk-align-' + a : '');
 
   function renderStarterChart(containerEl, metricId) {
     if (!containerEl || typeof containerEl.appendChild !== 'function' || typeof containerEl.replaceChildren !== 'function') {
@@ -586,8 +427,8 @@ import {
     return () => { listeners.delete(callback); };
   }
 
-  const UI_TONES = new Set(['good', 'warn', 'bad', 'neutral']);
-  const UI_FMTS = new Set(['money', 'signedMoney', 'pct', 'multiple', 'date']);
+  const UI_TONES = setOf('good warn bad neutral');
+  const UI_FMTS = setOf('money signedMoney pct multiple date');
   const formatUiValue = (value, k) => UI_FMTS.has(k) ? fmt[k](value) : (value == null || value === '' ? 'Unavailable' : String(value));
   const normalizeTone = t => (typeof t === 'string' && UI_TONES.has(t) ? t : 'neutral');
   const reqEl = (el, name, method = 'replaceChildren') => {
@@ -646,72 +487,55 @@ import {
       containerEl.replaceChildren();
       const rawRows = Array.isArray(opts.rows) ? opts.rows : [];
       const rawCols = Array.isArray(opts.columns) && opts.columns.length
-        ? opts.columns
-        : (rawRows[0] && typeof rawRows[0] === 'object' ? Object.keys(rawRows[0]).map(k => ({ key: k, label: k })) : []);
+        ? opts.columns : (rawRows[0] && typeof rawRows[0] === 'object' ? Object.keys(rawRows[0]).map(k => ({ key: k, label: k })) : []);
       if (!rawCols.length || !rawRows.length) return void uiKit.emptyState(containerEl, opts.emptyText || 'No rows to display.');
       const cols = rawCols.map(c => (typeof c === 'string' ? { key: c, label: c } : c));
       const pageSize = Math.max(5, Math.min(200, Number(opts.pageSize) || 25));
-      const state = { sortKey: null, sortDir: 1, term: '', expanded: false };
+      const st = { k: null, d: 1, q: '', exp: false };
       const wrap = h('div', '', 'fk-table-block');
-      let searchInput = null;
       if (opts.search) {
         const ph = typeof opts.searchPlaceholder === 'string' ? opts.searchPlaceholder : 'Filter rows…';
-        searchInput = h('input', '', 'fk-table-search', { type: 'search', placeholder: ph, 'aria-label': ph });
-        wrap.appendChild(searchInput);
+        const si = h('input', '', 'fk-table-search', { type: 'search', placeholder: ph, 'aria-label': ph });
+        on(si, 'input', () => { st.q = si.value.trim().toLowerCase(); st.exp = false; renderBody(); });
+        wrap.appendChild(si);
       }
-      const scroll = h('div', '', 'fk-table-scroll'), tbl = h('table', '', 'fk-table'), thead = h('thead'), headRow = h('tr'), thMap = new Map();
+      const scroll = h('div', '', 'fk-table-scroll'), tbl = h('table', '', 'fk-table'), thead = h('thead'), hr = h('tr'), ths = [];
       for (const col of cols) {
-        const th = h('th', '', col.align === 'left' || col.align === 'right' ? 'fk-align-' + col.align : '', { scope: 'col' });
-        const btn = h('button', col.label || col.key, 'fk-sort-btn', { type: 'button' });
-        on(btn, 'click', () => {
-          if (state.sortKey === col.key) state.sortDir = -state.sortDir; else { state.sortKey = col.key; state.sortDir = 1; }
-          renderBody();
-        });
-        th.appendChild(btn); headRow.appendChild(th); thMap.set(col.key, th);
+        const th = h('th', '', alCls(col.align), { scope: 'col' }), btn = h('button', col.label || col.key, 'fk-sort-btn', { type: 'button' });
+        on(btn, 'click', () => { st.d = st.k === col.key ? -st.d : 1; st.k = col.key; renderBody(); });
+        th.appendChild(btn); hr.appendChild(th); ths.push([col.key, th]);
       }
-      thead.appendChild(headRow);
-      const tbody = h('tbody');
-      tbl.append(thead, tbody); scroll.appendChild(tbl);
-      const moreBtn = h('button', '', 'fk-show-more', { type: 'button' });
+      thead.appendChild(hr);
+      const tbody = h('tbody'), moreBtn = h('button', '', 'fk-show-more', { type: 'button' });
       moreBtn.hidden = true;
-      on(moreBtn, 'click', () => { state.expanded = true; renderBody(); });
-      wrap.append(scroll, moreBtn);
+      on(moreBtn, 'click', () => { st.exp = true; renderBody(); });
+      tbl.append(thead, tbody); scroll.appendChild(tbl); wrap.append(scroll, moreBtn);
 
-      function renderBody() {
-        for (const [k, th] of thMap) {
-          if (state.sortKey === k) th.setAttribute('aria-sort', state.sortDir === 1 ? 'ascending' : 'descending');
-          else th.removeAttribute('aria-sort');
-        }
-        let rows = state.term
-          ? rawRows.filter(r => cols.some(c => String(r?.[c.key] ?? '').toLowerCase().includes(state.term.toLowerCase())))
-          : rawRows;
-        if (state.sortKey) {
-          const sk = state.sortKey;
+      const renderBody = () => {
+        for (const [k, th] of ths) st.k === k ? th.setAttribute('aria-sort', st.d === 1 ? 'ascending' : 'descending') : th.removeAttribute('aria-sort');
+        let rows = st.q ? rawRows.filter(r => cols.some(c => String(r?.[c.key] ?? '').toLowerCase().includes(st.q))) : rawRows;
+        if (st.k) {
+          const sk = st.k;
           rows = [...rows].sort((a, b) => {
             const av = a?.[sk], bv = b?.[sk];
-            if (av == null && bv == null) return 0;
-            if (av == null) return 1; if (bv == null) return -1;
+            if (av == null || bv == null) return av == null && bv == null ? 0 : av == null ? 1 : -1;
             const an = toFinite(av), bn = toFinite(bv);
-            return (an !== null && bn !== null ? an - bn : String(av).localeCompare(String(bv))) * state.sortDir;
+            return (an !== null && bn !== null ? an - bn : String(av).localeCompare(String(bv))) * st.d;
           });
         }
-        tbody.replaceChildren();
-        for (const row of (state.expanded ? rows : rows.slice(0, pageSize))) {
+        tbody.replaceChildren(...(st.exp ? rows : rows.slice(0, pageSize)).map(row => {
           const tr = h('tr'), dealId = row && (row.hubspot_id || row.deal_hubspot_id);
           if (typeof opts.onRowClick === 'function' || dealId) {
             tr.className = 'fk-row-clickable'; tr.tabIndex = 0;
-            const go = () => (typeof opts.onRowClick === 'function' ? opts.onRowClick(row) : openDeals([dealId], row.dealname || row.name || String(dealId)));
-            on(tr, 'click', go);
-            on(tr, 'keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+            onAct(tr, () => (typeof opts.onRowClick === 'function' ? opts.onRowClick(row) : openDeals([dealId], row.dealname || row.name || String(dealId))));
           }
-          for (const col of cols) tr.appendChild(h('td', formatUiValue(row?.[col.key], col.format), col.align === 'left' || col.align === 'right' ? 'fk-align-' + col.align : ''));
-          tbody.appendChild(tr);
-        }
-        moreBtn.hidden = state.expanded || rows.length <= pageSize;
+          for (const col of cols) tr.appendChild(h('td', formatUiValue(row?.[col.key], col.format), alCls(col.align)));
+          return tr;
+        }));
+        moreBtn.hidden = st.exp || rows.length <= pageSize;
         if (!moreBtn.hidden) moreBtn.textContent = `Show all ${rows.length} rows`;
         scheduleResize();
-      }
-      if (searchInput) on(searchInput, 'input', () => { state.term = searchInput.value.trim(); state.expanded = false; renderBody(); });
+      };
       containerEl.appendChild(wrap);
       renderBody();
     },
@@ -719,24 +543,21 @@ import {
     barChart(containerEl, opts = {}) {
       reqEl(containerEl, 'barChart');
       containerEl.replaceChildren();
-      const maxBars = Math.max(1, Math.min(40, Number(opts.maxBars) || 12));
-      const items = (Array.isArray(opts.items) ? opts.items.slice(0, maxBars) : []).filter(it => it && typeof it === 'object' && toFinite(it.value) !== null);
+      const items = (Array.isArray(opts.items) ? opts.items.slice(0, Math.max(1, Math.min(40, Number(opts.maxBars) || 12))) : []).filter(it => it && typeof it === 'object' && toFinite(it.value) !== null);
       if (!items.length) return void uiKit.emptyState(containerEl, opts.emptyText || 'No numeric values to chart.');
       const maxVal = Math.max(...items.map(it => Math.abs(toFinite(it.value) || 0)), 1e-9);
       const wrap = h('div', '', 'fk-bar-list'), tip = h('p', '', 'fk-tooltip', { role: 'tooltip' });
       for (const item of items) {
-        const num = toFinite(item.value) || 0, pct = Math.max(0, Math.min(100, (Math.abs(num) / maxVal) * 100));
-        const click = typeof opts.onBarClick === 'function' || (Array.isArray(item.dealIds) && item.dealIds.length > 0);
+        const num = toFinite(item.value) || 0, click = typeof opts.onBarClick === 'function' || item.dealIds?.length > 0;
         const row = h(click ? 'button' : 'div', '', 'fk-bar-row', click ? { type: 'button' } : undefined);
         const track = h('span', '', 'fk-bar-track'), fill = h('span', '', 'fk-bar-fill fk-tone-' + normalizeTone(item.tone || (num < 0 ? 'bad' : 'good')));
-        fill.style.width = pct.toFixed(1) + '%'; track.appendChild(fill);
-        const valStr = item.display != null ? String(item.display) : formatUiValue(num, opts.format || 'money');
-        const barLbl = item.label || 'Unknown';
-        row.append(h('span', barLbl, 'fk-bar-label', { title: barLbl }), track, h('span', valStr, 'fk-bar-val'));
-        const show = () => { tip.textContent = item.tooltip || `${item.label || 'Unknown'}: ${valStr}`; tip.classList.add('is-visible'); };
+        fill.style.width = Math.max(0, Math.min(100, (Math.abs(num) / maxVal) * 100)).toFixed(1) + '%'; track.appendChild(fill);
+        const lbl = item.label || 'Unknown', valStr = item.display != null ? String(item.display) : formatUiValue(num, opts.format || 'money');
+        row.append(h('span', lbl, 'fk-bar-label', { title: lbl }), track, h('span', valStr, 'fk-bar-val'));
+        const show = () => { tip.textContent = item.tooltip || `${lbl}: ${valStr}`; tip.classList.add('is-visible'); };
         const hide = () => tip.classList.remove('is-visible');
         on(row, 'mouseenter', show); on(row, 'focus', show); on(row, 'mouseleave', hide); on(row, 'blur', hide);
-        if (click) on(row, 'click', () => (typeof opts.onBarClick === 'function' ? opts.onBarClick(item) : openDeals(item.dealIds, String(item.label || 'Source deals'))));
+        if (click) on(row, 'click', () => (typeof opts.onBarClick === 'function' ? opts.onBarClick(item) : openDeals(item.dealIds, String(lbl))));
         wrap.appendChild(row);
       }
       wrap.appendChild(tip);
@@ -772,45 +593,22 @@ import {
 
   function wrapViz(fn, isBlockRenderer = false) {
     return function wrappedViz(containerEl, specOrBlock, ctxOrRows) {
-      if (!containerEl || typeof containerEl.appendChild !== 'function') {
-        throw new Error('forkops.viz requires a valid DOM container element');
-      }
+      if (!containerEl?.appendChild) throw new Error('forkops.viz requires a valid DOM container element');
       const rawSpec = specOrBlock && typeof specOrBlock === 'object' ? specOrBlock : {};
-      const isArrRows = Array.isArray(ctxOrRows);
-      const isPlainRowsCtx = !isArrRows && ctxOrRows && typeof ctxOrRows === 'object'
-        && Array.isArray(ctxOrRows.rows) && !ctxOrRows.datasets && !ctxOrRows.queries;
-      const hasSpecRows = !ctxOrRows && Array.isArray(rawSpec.rows);
-      const rawCtx = (!isArrRows && ctxOrRows && typeof ctxOrRows === 'object') ? ctxOrRows : {};
-
-      const baseDatasets = rawCtx.datasets ?? latestData?.datasets ?? latestData?.queries ?? {};
-      const baseQueries = rawCtx.queries ?? latestData?.queries ?? latestData?.datasets ?? {};
-      let block = rawSpec;
-      let datasets = baseDatasets;
-      let queries = baseQueries;
-      if (isArrRows || isPlainRowsCtx || hasSpecRows) {
-        const dsName = rawSpec.dataset || '_inline';
-        const inlineDs = isArrRows ? { rows: ctxOrRows } : (isPlainRowsCtx ? {
-          rows: ctxOrRows.rows,
-          ...(Array.isArray(ctxOrRows.columns) ? { columns: ctxOrRows.columns } : {}),
-          ...(Array.isArray(ctxOrRows.column_types) ? { column_types: ctxOrRows.column_types } : {}),
-          ...(ctxOrRows.lineage_col ? { lineage_col: ctxOrRows.lineage_col } : {}),
-          ...(ctxOrRows.row_count !== undefined ? { row_count: ctxOrRows.row_count } : {}),
-          ...(ctxOrRows.truncated !== undefined ? { truncated: ctxOrRows.truncated } : {}),
-          ...(ctxOrRows.error !== undefined ? { error: ctxOrRows.error } : {}),
-        } : { rows: rawSpec.rows });
+      const isArr = Array.isArray(ctxOrRows);
+      const rawCtx = !isArr && ctxOrRows && typeof ctxOrRows === 'object' ? ctxOrRows : {};
+      const isPlain = !isArr && Array.isArray(rawCtx.rows) && !rawCtx.datasets && !rawCtx.queries;
+      let block = rawSpec, datasets = rawCtx.datasets ?? latestData?.datasets ?? latestData?.queries ?? {};
+      let queries = rawCtx.queries ?? latestData?.queries ?? latestData?.datasets ?? {};
+      if (isArr || isPlain || (!ctxOrRows && Array.isArray(rawSpec.rows))) {
+        const dsName = rawSpec.dataset || '_inline', inlineDs = { rows: isArr ? ctxOrRows : (isPlain ? rawCtx.rows : rawSpec.rows) };
+        if (isPlain) for (const k of ['columns', 'column_types', 'lineage_col', 'row_count', 'truncated', 'error']) if (rawCtx[k] !== undefined) inlineDs[k] = rawCtx[k];
         block = { id: rawSpec.id || 'viz', ...rawSpec, dataset: dsName };
-        datasets = { ...baseDatasets, [dsName]: inlineDs };
-        queries = { ...baseQueries, [dsName]: inlineDs };
+        datasets = { ...datasets, [dsName]: inlineDs }; queries = { ...queries, [dsName]: inlineDs };
       }
-
-      const customDealClick = typeof rawCtx.onDealClick === 'function'
-        ? rawCtx.onDealClick
-        : (typeof rawSpec.onDealClick === 'function' ? rawSpec.onDealClick : null);
-
+      const customDeal = typeof rawCtx.onDealClick === 'function' ? rawCtx.onDealClick : (typeof rawSpec.onDealClick === 'function' ? rawSpec.onDealClick : null);
       const mergedCtx = {
-        ...rawCtx,
-        datasets,
-        queries,
+        ...rawCtx, datasets, queries,
         params: rawCtx.params ?? latestData?.params ?? {},
         dealsById: rawCtx.dealsById ?? rawCtx.deals_by_id ?? latestData?.deals_by_id ?? {},
         geoPacks: Object.assign({}, latestData?.geo_packs, runtimeGeoPacks, rawCtx.geoPacks ?? rawCtx.geo_packs),
@@ -818,41 +616,20 @@ import {
         localControls: rawCtx.localControls !== undefined ? rawCtx.localControls : (latestData?.local_controls ?? []),
         controlState: rawCtx.controlState !== undefined ? rawCtx.controlState : (latestData?.control_state ?? {}),
         crossFilter: rawCtx.crossFilter !== undefined ? rawCtx.crossFilter : (latestData?.cross_filter ?? null),
-        onOpenDeals: rawSpec.drilldown === false
-          ? undefined
-          : (customDealClick
-            ? (ids, title) => customDealClick(ids, title)
-            : (typeof rawCtx.onOpenDeals === 'function' ? rawCtx.onOpenDeals : (ids, title) => openDeals(ids, title))),
-        onOpenLink: typeof rawCtx.onOpenLink === 'function'
-          ? rawCtx.onOpenLink
-          : (url) => { postToParent({ type: 'forkops:open_link', url }); },
+        onOpenDeals: rawSpec.drilldown === false ? undefined : (customDeal ? (i, t) => customDeal(i, t) : (typeof rawCtx.onOpenDeals === 'function' ? rawCtx.onOpenDeals : openDeals)),
+        onOpenLink: typeof rawCtx.onOpenLink === 'function' ? rawCtx.onOpenLink : (url => postToParent({ type: 'forkops:open_link', url })),
         onLoadGeoPack: typeof rawCtx.onLoadGeoPack === 'function' ? rawCtx.onLoadGeoPack : requestGeoPack,
-        onLocalControlChange: (...args) => {
-          rawCtx.onLocalControlChange?.(...args);
+        onLocalControlChange: (...a) => { rawCtx.onLocalControlChange?.(...a); scheduleResize(); },
+        onCrossFilterChange: (cf, ...r) => {
+          if (typeof rawCtx.onCrossFilterChange === 'function') rawCtx.onCrossFilterChange(cf, ...r);
+          else setCrossFilter(cf && typeof cf === 'object' && cf.field ? cf.field : null, cf?.field ? cf.value : null);
           scheduleResize();
         },
-        onCrossFilterChange: (nextCf, ...rest) => {
-          if (typeof rawCtx.onCrossFilterChange === 'function') {
-            rawCtx.onCrossFilterChange(nextCf, ...rest);
-          } else if (nextCf && typeof nextCf === 'object' && nextCf.field) {
-            setCrossFilter(nextCf.field, nextCf.value);
-          } else {
-            setCrossFilter(null, null);
-          }
-          scheduleResize();
-        },
-        onStateChange: (...args) => {
-          rawCtx.onStateChange?.(...args);
-          scheduleResize();
-        },
+        onStateChange: (...a) => { rawCtx.onStateChange?.(...a); scheduleResize(); },
       };
       if (isBlockRenderer) {
-        if (mergedCtx.localControls == null && Array.isArray(rawSpec.local_controls)) {
-          mergedCtx.localControls = rawSpec.local_controls;
-        }
-        if (mergedCtx.controlState == null && rawSpec.control_state && typeof rawSpec.control_state === 'object') {
-          mergedCtx.controlState = rawSpec.control_state;
-        }
+        if (mergedCtx.localControls == null && Array.isArray(rawSpec.local_controls)) mergedCtx.localControls = rawSpec.local_controls;
+        if (mergedCtx.controlState == null && rawSpec.control_state && typeof rawSpec.control_state === 'object') mergedCtx.controlState = rawSpec.control_state;
       }
       const res = fn(containerEl, block, mergedCtx);
       scheduleResize();
@@ -860,61 +637,22 @@ import {
     };
   }
 
-  const vizApi = Object.freeze({
-    kpiStrip: wrapViz(kpiStrip),
-    geoMap: wrapViz(geoMap),
-    funnel: wrapViz(funnel),
-    bar: wrapViz(bar),
-    line: wrapViz(line),
-    area: wrapViz(area),
-    waterfall: wrapViz(waterfall),
-    heatmap: wrapViz(heatmap),
-    scatter: wrapViz(scatter),
-    combo: wrapViz(combo),
-    distribution: wrapViz(distribution),
-    dumbbell: wrapViz(dumbbell),
-    table: wrapViz(table),
-    callout: wrapViz(callout),
-    renderBlock: wrapViz(renderBlock, true),
-  });
+  const vizApi = oF(Object.assign(
+    Object.fromEntries(Object.entries({ kpiStrip, geoMap, funnel, bar, line, area, waterfall, heatmap, scatter, combo, distribution, dumbbell, table, callout }).map(([k, fn]) => [k, wrapViz(fn)])),
+    { renderBlock: wrapViz(renderBlock, true) },
+  ));
 
-  const forkopsApi = Object.freeze({
-    onData,
-    openDeals,
-    openRecords,
-    setCrossFilter,
-    renderStarterChart,
-    svg: createSafeSvg,
-    fmt,
-    ui: uiKit,
-    viz: vizApi,
-    get theme() {
-      return currentTheme;
-    },
-    get queries() {
-      return latestData?.queries || {};
-    },
-    get datasets() {
-      return latestData?.datasets || latestData?.queries || {};
-    },
-    get raw_datasets() {
-      return latestData?.raw_datasets || latestData?.datasets || latestData?.queries || {};
-    },
-    get cross_filter() {
-      return latestData?.cross_filter ?? null;
-    },
-    get control_state() {
-      return latestData?.control_state || {};
-    },
-    get local_controls() {
-      return latestData?.local_controls || [];
-    },
-    get params() {
-      return latestData?.params || {};
-    },
-    get deals_by_id() {
-      return latestData?.deals_by_id || {};
-    },
+  const forkopsApi = oF({
+    onData, openDeals, openRecords, setCrossFilter, renderStarterChart, svg: createSafeSvg, fmt, ui: uiKit, viz: vizApi,
+    get theme() { return currentTheme; },
+    get queries() { return latestData?.queries || {}; },
+    get datasets() { return latestData?.datasets || latestData?.queries || {}; },
+    get raw_datasets() { return latestData?.raw_datasets || latestData?.datasets || latestData?.queries || {}; },
+    get cross_filter() { return latestData?.cross_filter ?? null; },
+    get control_state() { return latestData?.control_state || {}; },
+    get local_controls() { return latestData?.local_controls || []; },
+    get params() { return latestData?.params || {}; },
+    get deals_by_id() { return latestData?.deals_by_id || {}; },
   });
 
   Object.defineProperty(window, 'forkops', {
@@ -965,129 +703,37 @@ import {
   }
   window.addEventListener('resize', scheduleResize);
 
-  const FORBIDDEN_TAGS = new Set([
-    'script',
-    'iframe',
-    'frame',
-    'frameset',
-    'object',
-    'embed',
-    'meta',
-    'base',
-    'link',
-  ]);
-  const rawCreateElement = typeof document.createElement === 'function'
-    ? document.createElement.bind(document)
-    : null;
+  const FORBIDDEN_TAGS = setOf('script iframe frame frameset object embed meta base link');
+  const rawCreateElement = typeof document.createElement === 'function' ? document.createElement.bind(document) : null;
   let hardened = false;
 
   function hardenRuntime() {
     if (hardened) return;
     hardened = true;
-    const blockMethod = (proto, name) => {
-      if (!proto) return;
-      try {
-        Object.defineProperty(proto, name, {
-          value() {
-            throw new Error(`Blocked DOM API: ${name}`);
-          },
-          writable: false,
-          configurable: false,
-        });
-      } catch {
-        // Ignore non-configurable host descriptors in test shims.
-      }
-    };
-    const blockAccessor = (proto, name) => {
-      if (!proto) return;
-      try {
-        Object.defineProperty(proto, name, {
-          get() {
-            return undefined;
-          },
-          set() {
-            throw new Error(`Blocked DOM API: ${name}`);
-          },
-          configurable: false,
-        });
-      } catch {
-        // Ignore non-configurable host descriptors in test shims.
-      }
-    };
+    const def = (t, k, d) => { if (t) try { Object.defineProperty(t, k, { configurable: false, ...d }); } catch {} };
+    const blockM = (t, ns) => ns.split(' ').forEach(n => def(t, n, { writable: false, value() { throw new Error(`Blocked DOM API: ${n}`); } }));
+    const blockA = (t, ns) => ns.split(' ').forEach(n => def(t, n, { get() { return undefined; }, set() { throw new Error(`Blocked DOM API: ${n}`); } }));
     try {
       if (typeof Document !== 'undefined' && Document.prototype) {
-        const origCE = Document.prototype.createElement;
-        const origCENS = Document.prototype.createElementNS;
-        if (typeof origCE === 'function') {
-          Object.defineProperty(Document.prototype, 'createElement', {
-            value(tag, opts) {
-              const s = String(tag ?? '');
-              const norm = s.trim().toLowerCase();
-              if (FORBIDDEN_TAGS.has(norm)) throw new Error(`Blocked element tag: ${norm}`);
-              return arguments.length > 1
-                ? origCE.call(this || document, s, opts)
-                : origCE.call(this || document, s);
-            },
-            writable: false,
-            configurable: false,
-          });
-        }
-        if (typeof origCENS === 'function') {
-          Object.defineProperty(Document.prototype, 'createElementNS', {
-            value(ns, qname, opts) {
-              const nsVal = ns == null ? null : String(ns);
-              const s = String(qname ?? '');
-              const local = s.trim().toLowerCase().split(':').pop();
-              if (FORBIDDEN_TAGS.has(local)) throw new Error(`Blocked element tag: ${local}`);
-              return arguments.length > 2
-                ? origCENS.call(this || document, nsVal, s, opts)
-                : origCENS.call(this || document, nsVal, s);
-            },
-            writable: false,
-            configurable: false,
-          });
-        }
-        for (const m of ['write', 'writeln', 'open', 'parseHTMLUnsafe']) {
-          blockMethod(Document.prototype, m);
-        }
-        blockMethod(Document, 'parseHTMLUnsafe');
+        const origCE = Document.prototype.createElement, origCENS = Document.prototype.createElementNS;
+        if (typeof origCE === 'function') def(Document.prototype, 'createElement', { writable: false, value(tag, opts) { const s = String(tag ?? ''), norm = s.trim().toLowerCase(); if (FORBIDDEN_TAGS.has(norm)) throw new Error(`Blocked element tag: ${norm}`); return arguments.length > 1 ? origCE.call(this || document, s, opts) : origCE.call(this || document, s); } });
+        if (typeof origCENS === 'function') def(Document.prototype, 'createElementNS', { writable: false, value(ns, qn, opts) { const nsVal = ns == null ? null : String(ns), s = String(qn ?? ''), loc = s.trim().toLowerCase().split(':').pop(); if (FORBIDDEN_TAGS.has(loc)) throw new Error(`Blocked element tag: ${loc}`); return arguments.length > 2 ? origCENS.call(this || document, nsVal, s, opts) : origCENS.call(this || document, nsVal, s); } });
+        blockM(Document.prototype, 'write writeln open parseHTMLUnsafe');
+        blockM(Document, 'parseHTMLUnsafe');
       }
-      if (typeof Range !== 'undefined') blockMethod(Range.prototype, 'createContextualFragment');
-      if (typeof DOMImplementation !== 'undefined') blockMethod(DOMImplementation.prototype, 'createHTMLDocument');
-      if (typeof Element !== 'undefined') {
-        blockMethod(Element.prototype, 'insertAdjacentHTML');
-        blockMethod(Element.prototype, 'setHTMLUnsafe');
-        blockAccessor(Element.prototype, 'outerHTML');
-      }
-      if (typeof ShadowRoot !== 'undefined') blockMethod(ShadowRoot.prototype, 'setHTMLUnsafe');
-      if (typeof Node !== 'undefined') blockMethod(Node.prototype, 'getRootNode');
-      if (typeof HTMLIFrameElement !== 'undefined') {
-        for (const k of ['srcdoc', 'contentWindow', 'contentDocument']) {
-          blockAccessor(HTMLIFrameElement.prototype, k);
-        }
-        blockMethod(HTMLIFrameElement.prototype, 'getSVGDocument');
-      }
-      if (typeof UIEvent !== 'undefined') blockAccessor(UIEvent.prototype, 'view');
-      for (const g of ['DOMParser', 'Reflect']) {
-        try {
-          if (g in window) {
-            Object.defineProperty(window, g, {
-              value: undefined,
-              writable: false,
-              configurable: false,
-            });
-          }
-        } catch {
-          // Ignore non-configurable globals in test shims.
-        }
-      }
-    } catch {
-      // Ignore partial environment errors in non-browser DOM shims.
-    }
+      if (typeof Range !== 'undefined') blockM(Range.prototype, 'createContextualFragment');
+      if (typeof DOMImplementation !== 'undefined') blockM(DOMImplementation.prototype, 'createHTMLDocument');
+      if (typeof Element !== 'undefined') { blockM(Element.prototype, 'insertAdjacentHTML setHTMLUnsafe'); blockA(Element.prototype, 'outerHTML'); }
+      if (typeof ShadowRoot !== 'undefined') blockM(ShadowRoot.prototype, 'setHTMLUnsafe');
+      if (typeof Node !== 'undefined') blockM(Node.prototype, 'getRootNode');
+      if (typeof HTMLIFrameElement !== 'undefined') { blockA(HTMLIFrameElement.prototype, 'srcdoc contentWindow contentDocument'); blockM(HTMLIFrameElement.prototype, 'getSVGDocument'); }
+      if (typeof UIEvent !== 'undefined') blockA(UIEvent.prototype, 'view');
+      for (const g of ['DOMParser', 'Reflect']) if (g in window) def(window, g, { value: undefined, writable: false });
+    } catch {}
   }
 
-  const URI_ATTRS = new Set('href xlink:href src action formaction poster background cite data'.split(' '));
-  const ED_KINDS = new Set('bar line area funnel heatmap waterfall scatter combo kpi_strip geo_map table callout distribution dumbbell'.split(' '));
+  const URI_ATTRS = setOf('href xlink:href src action formaction poster background cite data');
+  const ED_KINDS = setOf('bar line area funnel heatmap waterfall scatter combo kpi_strip geo_map table callout distribution dumbbell');
   const ED_FMT = { currency: 'money', signed_money: 'signedMoney', signedmoney: 'signedMoney', compact_money: 'compactMoney', compactmoney: 'compactMoney', compact_signed_money: 'compactSignedMoney', compactsignedmoney: 'compactSignedMoney', percent: 'pct', int: 'integer' };
   const ED_STR_ATTRS = 'x,x-col:x y,y-col:y value,value-col:value_col label,label-col:label_col series,series-col:series stage-col order-col count-col days-col region-col category-col step-col type-col size-col color-col bar-y line-y group-col start-col end-col target-col benchmark-col deal-ids-col deal-id-col map orientation density display variant tone'.split(' ');
   const edState = new WeakMap();
@@ -1132,30 +778,26 @@ import {
     if (f === 'date') { const d = fmt.date(raw); return d === 'Unavailable' ? null : d; }
     const n = toFinite(raw);
     if (n === null) return null;
-    const z = normalizeZero(n);
-    if (f === 'currency' || f === 'money') return dec === null ? fmt.money(z) : (z < 0 ? '-' : '') + currencySymbol() + locFix(Math.abs(z), dec);
-    if (f === 'signed_money' || f === 'signedmoney') return dec === null ? fmt.signedMoney(z) : (z > 0 ? '+' : z < 0 ? '-' : '') + currencySymbol() + locFix(Math.abs(z), dec);
+    const z = normalizeZero(n), a = Math.abs(z);
     if (f === 'compact_money' || f === 'compactmoney' || f === 'compact') {
       const sym = f !== 'compact' || inf === 'money' ? currencySymbol() : '';
-      if (sym && dec === null) return compactMoney(z);
-      if (!sym && dec === null) {
-        const a = Math.abs(z);
-        return a >= 1e3 && a < 1e4 ? (z < 0 ? MINUS : '') + (Math.round(a / 100) / 10).toFixed(1).replace(/\.0$/, '') + 'K' : formatTick(z, 'number');
-      }
-      const a = Math.abs(z), sg = z < 0 ? MINUS : '';
+      if (dec === null) return sym ? compactMoney(z) : (a >= 1e3 && a < 1e4 ? (z < 0 ? MINUS : '') + (Math.round(a / 100) / 10).toFixed(1).replace(/\.0$/, '') + 'K' : formatTick(z, 'number'));
+      const sg = z < 0 ? MINUS : '';
       if (a < (sym ? 1e4 : 1e3)) return sg + sym + locFix(a, dec);
       for (const [dv, sf] of [[1e3, 'K'], [1e6, 'M'], [1e9, 'B']]) {
         const x = a / dv;
         if (x < 1e3 || sf === 'B') return sg + sym + (Math.round((x + Number.EPSILON) * 10 ** dec) / 10 ** dec).toFixed(dec) + sf;
       }
     }
-    if (f === 'percent' || f === 'pct') return fixZ(z, dec ?? 1) + '%';
-    if (f === 'pts') { const d = dec ?? 1, v = normalizeZero(Number(z.toFixed(d))); return `${v > 0 ? '+' : v < 0 ? MINUS : ''}${Math.abs(v).toFixed(d)} pts`; }
-    if (f === 'multiple') return fixZ(z, dec ?? 1) + 'x';
-    if (f === 'days') return commaInt(Math.round(z)) + 'd';
-    if (f === 'integer' || f === 'int' || f === 'count') { const r = normalizeZero(Math.round(z)); return r < 0 ? `-${commaInt(-r)}` : commaInt(r); }
-    if (f === 'number') return dec !== null ? locFix(z, dec) : formatValue(z, 'number');
-    const out = formatValue(raw, ED_FMT[f] || fn);
+    if (dec !== null) {
+      if (f === 'currency' || f === 'money') return (z < 0 ? '-' : '') + currencySymbol() + locFix(a, dec);
+      if (f === 'signed_money' || f === 'signedmoney') return (z > 0 ? '+' : z < 0 ? '-' : '') + currencySymbol() + locFix(a, dec);
+      if (f === 'percent' || f === 'pct') return fixZ(z, dec) + '%';
+      if (f === 'pts') { const v = normalizeZero(Number(z.toFixed(dec))); return `${v > 0 ? '+' : v < 0 ? MINUS : ''}${Math.abs(v).toFixed(dec)} pts`; }
+      if (f === 'multiple') return fixZ(z, dec) + 'x';
+      if (f === 'number') return locFix(z, dec);
+    }
+    const out = formatValue(z, ED_FMT[f] || f);
     return out === 'Unavailable' ? null : out;
   }
 

@@ -259,6 +259,47 @@ test('mcp-app-bridge reports deduped ResizeObserver size changes and responds to
   app.close();
 });
 
+test('mcp-app-bridge honors #package-root scrollHeight floor without preventing height shrink (never latches documentElement.scrollHeight)', async () => {
+  const host = createMockHostWindow({ width: 860, height: 950, withResizeObserver: true });
+  let bodyH = 286;
+  let rootScrollH = 302;
+  let rootHidden = false;
+  host.win.document.documentElement.scrollHeight = 950;
+  host.win.document.body.getBoundingClientRect = () => ({ width: 860, height: bodyH });
+  host.win.document.getElementById = (id) => (id === 'package-root'
+    ? { get hidden() { return rootHidden; }, get scrollHeight() { return rootScrollH; } }
+    : null);
+
+  const app = new App({ name: 'ForkOps Test', version: '1.0.0' }, {}, { autoResize: true, window: host.win });
+  const connectPromise = app.connect();
+  const initReq = host.sentToHost[0].msg;
+  host.emitFromHost({
+    jsonrpc: '2.0',
+    id: initReq.id,
+    result: { protocolVersion: LATEST_PROTOCOL_VERSION, hostInfo: { name: 'Host', version: '1' }, hostCapabilities: {}, hostContext: {} },
+  });
+  await connectPromise;
+
+  const sizeMsgs = () => host.sentToHost.map(x => x.msg).filter(m => m.method === SIZE_CHANGED_METHOD);
+  assert.deepEqual(sizeMsgs().at(-1).params, { width: 860, height: 302 });
+
+  // Grow to tall view (950px), then shrink back to compact view (286px): must shrink cleanly!
+  bodyH = 950; rootScrollH = 950;
+  host.triggerResize();
+  assert.deepEqual(sizeMsgs().at(-1).params, { width: 860, height: 950 });
+
+  bodyH = 286; rootScrollH = 286;
+  host.triggerResize();
+  assert.deepEqual(sizeMsgs().at(-1).params, { width: 860, height: 286 });
+
+  // Hidden #package-root is ignored so status cards measure body height cleanly.
+  rootHidden = true; rootScrollH = 900; bodyH = 180;
+  host.triggerResize();
+  assert.deepEqual(sizeMsgs().at(-1).params, { width: 860, height: 180 });
+
+  app.close();
+});
+
 function sampleNativeDashboard() {
   return {
     schema_version: 1,

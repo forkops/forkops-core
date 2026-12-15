@@ -55,6 +55,27 @@ test('kpi_strip formats money/pct/multiple, renders sparkline, auto-derives item
     datasets: { ds: { columns: ['rep', 'won_amount'], column_types: ['text', 'numeric'], rows: [{ rep: 'Alex', won_amount: 150000 }] } },
   });
   assert.match(r2.textContent, /\$150,000/);
+
+  // Informational tone ('info') without explicit delta does NOT fabricate a "Watch" badge,
+  // while 'info' WITH an explicit delta renders the delta text cleanly.
+  const { root: r3 } = makeHost();
+  renderBlock(r3, {
+    id: 'info_kpi',
+    kind: 'kpi_strip',
+    dataset: 'ds',
+    items: [
+      { label: 'Model Tier', field: 'tier', format: 'text', tone: 'info' },
+      { label: 'Sample Size', field: 'n', format: 'count', tone: 'info', delta: '142 closed' },
+      { label: 'Watch Metric', field: 'n', format: 'count', tone: 'moderate' },
+    ],
+  }, {
+    datasets: { ds: { rows: [{ tier: 'Tier 2', n: 142 }] } },
+  });
+  const infoTiles = [...r3.querySelectorAll('.fv-kpi-tile')];
+  assert.equal(infoTiles[0].querySelector('.fv-kpi-delta'), null);
+  assert.doesNotMatch(infoTiles[0].textContent, /Watch/);
+  assert.equal(infoTiles[1].querySelector('.fv-kpi-delta')?.textContent, '142 closed');
+  assert.equal(infoTiles[2].querySelector('.fv-kpi-delta')?.textContent, 'Watch');
 });
 
 test('funnel sorts by order_col, falls back to count_col, and renders step %', () => {
