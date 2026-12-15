@@ -3,7 +3,7 @@ package: forecast_call
 upstream: null
 core_abi: '1.0'
 tier: L3
-compiled_spec_sha256: ae69bca5d67e636959270a453a2db11ddc5fb6086a0fd483130f8266ec3b8eab
+compiled_spec_sha256: ea795f3c3d4337ae25944ec2761e9bc7300e48ffa0f3de42fd252c89a6460ae8
 health_contract_sha256: 507e33c9a0ee3479e9ac3a4f84f1c42d667332789fbc978aed2ca6b929056579
 health_contract:
   core_abi: '1.0'

@@ -1,7 +1,7 @@
 """Zero-Auth, Zero-Docker in-memory FairHarbor sandbox for `forkops-mcp --demo`.
 
 Loads bundled synthetic FairHarbor fixtures (`fixtures/fairharbor/revenue_pulse_demo.json`)
-directly into an immutable in-memory `Reader` so all 7 official packages, `list_packages`,
+directly into an immutable in-memory `Reader` so all 4 official packages, `list_packages`,
 `describe_package`, `inspect_workspace`, `get_goals`, `get_workspace_profile`, and
 `run_workflow` work in <100ms with zero PostgreSQL or HubSpot credentials.
 All mutating operations fail closed strictly.
@@ -118,8 +118,7 @@ def _build_demo_deal_property_history(
 ) -> list[dict[str, Any]]:
     """Synthesize deterministic stage progression & close-date slip history for FairHarbor Demo deals.
 
-    Powers `mbr_qbr:pipeline_and_funnel` stage-to-stage conversion and dwell times (plus stage dwell
-    and slip history signals across `ml_forecast`, `play_calling`, and `forecast_call`) without
+    Powers stage dwell and slip history signals across `ml_forecast` and `forecast_call` without
     altering any deal's current `amount`, `closedate`, `dealstage`, or bitemporal `snapshot_deals`.
     """
     open_stage_ids = [sid for sid, _slbl, scls, _ord, _prob in _STAGE_DEFINITIONS if scls == "open"]
@@ -636,8 +635,8 @@ def load_fairharbor_memory_tables() -> dict[str, Any]:
         )
 
     # Synthetic active FY27 Q4 & FY28 Q1 open pipeline deals across all 6 reps so
-    # Revenue Pulse coverage/movement/Plan Q+1, ml_forecast, play_calling, mbr_qbr,
-    # human_forecast, forecast_call, and territory_design all showcase realistic books.
+    # Revenue Pulse coverage/movement/Plan Q+1, ml_forecast,
+    # human_forecast, and forecast_call all showcase realistic books.
     open_templates = [
         ("990001", "Harborview Health — Enterprise", "decisionmakerboughtin", "Proposal", "145000", "2026-12-18", "2026-10-12", "maya@fairharbor.example", "HOSPITAL_HEALTH_CARE", "1200"),
         ("990002", "Crestline Logistics — Platform", "contractsent", "Negotiation", "162000", "2026-12-22", "2026-10-08", "priya@fairharbor.example", "LOGISTICS_AND_SUPPLY_CHAIN", "2500"),

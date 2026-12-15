@@ -262,7 +262,7 @@ def test_http_discovery_health_and_fail_closed_401_auth():
         r_card = client.get("/.well-known/mcp.json")
         assert r_card.status_code == 200
         card = r_card.json()
-        assert len(card["official_packages"]) == 7
+        assert len(card["official_packages"]) == len(OFFICIAL_PACKAGE_NAMES)
         assert "run_revenue_pulse" not in card["capabilities"]["universal_tools"]
         assert "get_goals_worksheet_url" not in card["capabilities"]["universal_tools"]
 
@@ -480,8 +480,8 @@ def test_all_7_official_packages_populate_sep1865_shell_blocks_without_unavailab
                             f"{slug}/{view_def['id']}/{blk['id']} has 0 rows in dataset '{ds_name}'"
                         )
 
-            # Five-primitive forecast / executive engines include populated diagnostics & outputs.
-            if slug in {"ml_forecast", "human_forecast", "forecast_call", "play_calling", "mbr_qbr"}:
+            # Five-primitive forecast engines include populated diagnostics & outputs.
+            if slug in {"ml_forecast", "human_forecast", "forecast_call"}:
                 assert isinstance(payload.get("diagnostics"), dict)
                 assert payload["diagnostics"].get("status") == "ok"
                 assert len(payload["outputs"]) >= 4
@@ -597,3 +597,89 @@ def test_revenue_pulse_opt_in_coverage_and_sales_trends_for_forks():
         assert opt_cards[m]["state"] == "ready"
         assert len(opt_cards[m].get("charts") or []) >= 1
         assert len((opt_cards[m].get("table") or {}).get("rows") or []) >= 1
+
+
+def test_deferred_packages_absent_from_registry_mcp_and_cli(tmp_path):
+    """play_calling, mbr_qbr, and territory_design are completely absent from Core, MCP, and CLI."""
+    import asyncio
+    import io
+
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    from forkops_core.cli.sync_cmds import run_pull
+    from forkops_core.mcp.discovery import official_packages_payload
+    from forkops_core.packages.registry import BASE_ENGINE_NAMES, get_base_engine
+
+    expected_four = frozenset({"revenue_pulse", "ml_forecast", "human_forecast", "forecast_call"})
+    deferred = ("play_calling", "mbr_qbr", "territory_design")
+
+    assert OFFICIAL_PACKAGE_NAMES == expected_four
+    assert BASE_ENGINE_NAMES == expected_four - {"revenue_pulse"}
+
+    server = create_server(demo=True)
+
+    async def _run():
+        list_res = await server.call_tool("list_packages", {})
+        listed = {p["name"] for p in list_res.structured_content["packages"]}
+        assert listed == expected_four
+        for slug in deferred:
+            assert slug not in listed
+            assert get_base_engine(slug) is None
+            with pytest.raises(ToolError):
+                await server.call_tool("run_package", {"package": slug, "include_ui": False})
+
+    asyncio.run(_run())
+
+    catalog_names = {p["name"] for p in official_packages_payload()}
+    assert catalog_names == expected_four
+    for slug in deferred:
+        assert slug not in catalog_names
+        buf = io.StringIO()
+        rc = run_pull(package=slug, out_dir=tmp_path, stream=buf)
+        assert rc != 0, f"forkops pull {slug} should fail cleanly"
+
+
+def test_revenue_pulse_presentation_polish_preserves_honesty():
+    """Verify P0 #4 Y-axis margin, P1 #9 omitted empty comparison col & n<5 table, and P1 #10 mix trim."""
+    from forkops_core.mcp.demo_memory import DemoMemoryAuthProvider, DemoMemoryReader
+    from forkops_core.mcp.revenue_presentation import dashboard_builder
+    from forkops_core.packages.official import import_official_engine
+
+    actor = DemoMemoryAuthProvider().resolve_actor()
+    reader = DemoMemoryReader(actor)
+    rp_adapter = import_official_engine("revenue_pulse", "pulse_adapter")
+    rp_res = rp_adapter.run_revenue_pulse(reader, as_of="2026-11-18")
+    bundle = dashboard_builder.build_revenue_pulse_bundle(reader, rp_res, metrics=None)
+    cards = bundle["base_dashboard"]["cards"]
+
+    # P0 #4: Merged pacing chart dynamically widens left margin for $1.25M tick label (left >= 58).
+    pacing_chart = cards["pacing"]["charts"][0]
+    base_line = next(s for s in pacing_chart["shapes"] if s["kind"] == "line" and s["attrs"].get("class") == "base")
+    assert base_line["attrs"]["x1"] >= 58
+
+    # P1 #9A: All-null comparison period (FY26 Q4) omitted from pacing table columns & honestly disclosed.
+    pacing_col_keys = [c["key"] for c in cards["pacing"]["table"]["columns"]]
+    assert "same_quarter_last_year" not in pacing_col_keys
+    assert "FY26 Q4: no history" in cards["pacing"]["table_label"]
+    for row in cards["pacing"]["table"]["rows"]:
+        for key in pacing_col_keys:
+            assert row["cells"][key]["display"] != "Unavailable"
+
+    # P1 #9B: Where we win raw table displays n<5 / n<2 (never "Unavailable") while keeping value=None.
+    www_rows = cards["where_we_win"]["table"]["rows"]
+    low_sample_rows = [r for r in www_rows if r["cells"]["win_rate_pct"]["value"] is None]
+    assert len(low_sample_rows) >= 1
+    for r in low_sample_rows:
+        assert r["cells"]["win_rate_pct"]["display"] in {"n<2", "n<5", "—"}
+        assert r["cells"]["win_rate_pct"]["display"] != "Unavailable"
+
+    # P1 #10: Quarterly mix trims leading $0 quarters (FY27 Q1/Q2) and adds "History starts FY27 Q3." footnote.
+    choice0 = cards["where_we_win"]["explorer"]["choices"][0]
+    mix_lens = next(ln for ln in choice0["lenses"] if ln["id"] == "mix")
+    mix_chart = mix_lens["charts"][0]
+    mix_texts = [s.get("text", "") for s in mix_chart["shapes"] if s["kind"] == "text"]
+    assert "FY27 Q1" not in mix_texts
+    assert "FY27 Q2" not in mix_texts
+    assert "FY27 Q3" in mix_texts
+    assert "History starts FY27 Q3." in mix_chart["note"]
+

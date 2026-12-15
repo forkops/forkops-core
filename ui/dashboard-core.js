@@ -6,13 +6,14 @@ import {
   LOGO_RE,
   THEME_PRESETS,
   applyThemeSvgTokens,
+  isDefaultForkopsColors,
   mapThemeColor,
   resolvedThemeColors,
 } from './design-system/theme.js';
 import { mountFullListView, mountPipelineBridge, mountStoryDrill, readInitialDrill } from './drilldown.js';
 import { mountPackageSwitcher } from './package-switcher.js';
 import { openEvidenceDealsDrawer } from './shared/deals-drawer.js';
-import { bindOverflowTooltips, btn as makeBtn, el as makeEl, on, positionPopover } from './shared/dom.js';
+import { bindOverflowTooltips, btn as makeBtn, el as makeEl, on, positionPopover, safeFocus } from './shared/dom.js';
 import { formatRefreshNotice, dispatchChatPrompt } from './shared/format.js';
 import { createEditButton, createFeedbackItem, createFullscreenButton, createMoreMenu, createRefreshButton, normalizeDisplayModeControl, readWordmarkUri, renderCustomOrForkOpsBrand } from './shared/header.js';
 import { createSyncPoller, renderRefreshNotice } from './shared/sync-poller.js';
@@ -211,7 +212,11 @@ export function renderDashboardCore(document, root, data, actions = {}) {
   const isStoryBlock = Boolean(data.hero && Array.isArray(data.hero.ledger));
   function applyThemeVisuals(themeState, titleOverride) {
     if (themeStateObj.hasThemeApplied || themeState !== themeStateObj.activeTheme) {
-      for (const k of COLOR_TOKENS) root.style?.setProperty?.('--' + k, themeState.colors[k]);
+      const isDef = isDefaultForkopsColors(themeState.colors);
+      for (const k of COLOR_TOKENS) {
+        if (isDef) root.style?.removeProperty?.('--' + k);
+        else root.style?.setProperty?.('--' + k, themeState.colors[k]);
+      }
     }
     applyThemeSvgTokens(root, themeState.colors);
     const effectiveTitle = typeof titleOverride === 'string' && titleOverride.trim() ? titleOverride.trim() : themeStateObj.customTitle;
@@ -279,7 +284,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
   let detailTrigger;
   const closeDetails = (restore = true) => {
     detail.hidden = true;
-    if (restore) detailTrigger?.focus?.();
+    if (restore) safeFocus(detailTrigger);
   };
 
   function openEvidenceDrawer({ mountAfter, ariaLabel, eyebrow, selectedPairs, groups, recordsMap, trigger }) {
@@ -748,8 +753,12 @@ export function renderDashboardCore(document, root, data, actions = {}) {
         proj.append(sp('', 'fo-pace__proj-line', { 'aria-hidden': 'true' }), sp('', 'fo-pace__proj-pip', { 'aria-hidden': 'true' }));
         if (p.projection.tooltip) attachTooltip(proj, () => p.projection.tooltip, { tapToggle: true });
         track.append(proj);
-        if (p.projection.label) {
-          projLbl = sp(p.projection.label, 'fo-prov fo-pace__projlabel');
+        const projText = p.projection.label || (() => {
+          const rr = (hero.ledger || []).find(item => /run[- ]rate/i.test(item?.label || ''))?.value;
+          return rr && rr !== '—' ? rr + ' pace' : '';
+        })();
+        if (projText) {
+          projLbl = sp(projText, 'fo-prov fo-pace__projlabel');
           projLbl.style.left = p.projection.pct + '%';
           track.append(projLbl);
         }
@@ -823,7 +832,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     if (isFlatKpis) {
       execStrip = el('section', '', 'fo-kpis', { 'aria-label': 'Key metrics', 'data-count': String(data.executive_kpis.length) });
       for (const kpi of data.executive_kpis) {
-        const canFocus = Boolean(kpi.metric && (data.cards[kpi.metric] || actions.onFocusMetric));
+        const canFocus = Boolean(kpi.metric && (data.cards[kpi.metric] || (actions.onFocusMetric && (!actions.canFocusMetric || actions.canFocusMetric(kpi.metric)))));
         const tile = canFocus ? button('', 'fo-kpi fo-kpi-btn', { 'data-kpi-id': kpi.id }) : div('fo-kpi', { 'data-kpi-id': kpi.id });
         tile.append(buildRoleLabel(kpi.label_role, kpi.label_subject));
         const valRow = div('fo-kpi__valrow');
@@ -1031,7 +1040,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     if (!fullViewActive) return;
     fullViewActive = false; fullViewHost.hidden = true; fullViewHost.replaceChildren();
     focusView(currentFocusMetric);
-    if (restoreFocus) fullViewRestoreFocus?.focus?.({ preventScroll: true });
+    if (restoreFocus) safeFocus(fullViewRestoreFocus, { preventScroll: true });
     fullViewRestoreFocus = null;
   };
 
@@ -1106,7 +1115,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
       popover.hidden = true; popover.style.left = popover.style.right = popover.style.maxWidth = '';
       popoverPinned = false; infoBtn.setAttribute('aria-expanded', 'false');
       if (activePopoverClose === closeThisPopover) { activePopoverClose = null; activePopoverReposition = null; }
-      if (restore) { suppressFocusOpen = true; infoBtn.focus?.({ preventScroll: true }); suppressFocusOpen = false; }
+      if (restore) { suppressFocusOpen = true; safeFocus(infoBtn, { preventScroll: true }); suppressFocusOpen = false; }
     };
     const openThisPopover = (pin = false) => {
       hideTooltips();
@@ -1188,7 +1197,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
       barLeft.append(unitSeg);
     }
     let currentDealsTooltip = card.table_label || '';
-    const dealsBtn = button('Deals', 'deals-toggle', { 'aria-expanded': 'false' });
+    const dealsBtn = button('Table', 'deals-toggle', { 'aria-expanded': 'false' });
     dealsBtn.hidden = slot.display !== 'both' || hasBridge || hasCoverageLedger;
     attachTooltip(dealsBtn, () => currentDealsTooltip, { tapToggle: false });
     if (barLeft.childElementCount > 0) {
@@ -1497,7 +1506,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
       if (isOpen ? !tablePopulated : true) fillTable();
     };
     on(dealsBtn, 'click', () => { hideUiTip(); setDealsOpen(!disclosure.open); if (disclosure.open) reveal(disclosure); });
-    on(tableClose, 'click', () => { setDealsOpen(false); dealsBtn.focus?.({ preventScroll: true }); });
+    on(tableClose, 'click', () => { setDealsOpen(false); safeFocus(dealsBtn, { preventScroll: true }); });
     on(disclosure, 'toggle', () => {
       if (slot.display !== 'table') disclosure.hidden = !disclosure.open;
       dealsBtn.setAttribute('aria-expanded', String(disclosure.open));
@@ -1576,8 +1585,8 @@ export function renderDashboardCore(document, root, data, actions = {}) {
       if (choice?.stats !== undefined) fillStats(choice.stats);
       tableRows = card.table.rows.filter(row => !choice || choice.row_ids.includes(row.id));
       const tblLabel = string(choice?.table_label || card.table_label || ''), rowWord = tableRows.length + (tableRows.length === 1 ? ' row' : ' rows');
-      tableSummary.textContent = tblLabel; tableTitle.textContent = tblLabel || 'Deals · ' + rowWord; currentDealsTooltip = tblLabel || rowWord;
-      dealsBtn.textContent = hasUnits ? 'Table' : 'Deals';
+      tableSummary.textContent = tblLabel; tableTitle.textContent = tblLabel || 'Table · ' + rowWord; currentDealsTooltip = tblLabel || rowWord;
+      dealsBtn.textContent = 'Table';
       const canShowDeals = slot.display === 'both' && !hasBridge && !hasCoverageLedger && tableRows.length > 0 && card.state !== 'no_goals';
       dealsBtn.hidden = !canShowDeals;
       if (!canShowDeals && slot.display !== 'table') setDealsOpen(false);

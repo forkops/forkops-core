@@ -160,7 +160,7 @@ export const VIZ_CSS = (
   + '~Xlegend-cnt{~C~M;~Q}'
   + '~Xswatch{~09px;~z9px;~I50%;~xinline-block;flex-shrink:0}'
   + '~l-bar{~38px;~U8px}'
-  + '~Xsearch{~A#fff;~P5px 9px;~m180px}'
+  + '~Xsearch{~Avar(--elevated,#fff);~P5px 9px;~m180px}'
   + '~l-wrap{overflow-x:auto}'
   + '~l{~0100%;border-collapse:collapse;~Z13px;~Q}'
   + '~l th{~tleft;~b~D;~P6px 8px;~W600;~C~M;~Z12px;~w}'

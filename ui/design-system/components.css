@@ -22,7 +22,7 @@
 /* Story block: verdict, one number, the pace bar. ------------------- */
 .fo-story { border-top: var(--stroke-rule) solid var(--ink); padding-top: 10px; }
 .fo-story__top { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); }
-.fo-story__grid { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); column-gap: var(--space-8); align-items: center; margin-top: var(--space-3); }
+.fo-story__grid { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); column-gap: var(--space-8); align-items: start; margin-top: 10px; }
 .fo-story__main { min-width: 0; }
 .fo-story__verdict { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-bottom: 10px; }
 .fo-story__verdict-detail { font: 500 12.5px/18px var(--font-sans); color: var(--muted); }
@@ -58,21 +58,21 @@
 .fo-ledger__btn:hover, .fo-ledger__btn:focus-visible { background: var(--grid); }
 .fo-ledger__chev { font: 400 14px/1 var(--font-mono); color: var(--muted); margin-left: 5px; transition: transform 140ms ease, color 140ms ease; }
 .fo-ledger__btn:hover .fo-ledger__chev { color: var(--ink); transform: translateX(2px); }
-.fo-story .fo-prov { margin-top: var(--space-2); }
+.fo-story > .fo-prov { margin-top: var(--space-2); }
 
 /* Pace bar: booked vs the straight-line pace mark. The signature. ----- */
-.fo-pace { position: relative; margin-top: 26px; padding-bottom: 22px; }
+.fo-pace { position: relative; margin-top: 32px; padding-bottom: 22px; }
 .fo-pace__track { position: relative; height: 26px; background: var(--grid); border: 1px solid var(--line); border-radius: var(--radius-sm); }
 .fo-pace__qtick { position: absolute; top: 0; bottom: 0; width: 1px; background: color-mix(in srgb, var(--ink) 8%, transparent); pointer-events: none; z-index: 1; }
 .fo-pace__rem { position: absolute; top: 0; bottom: 0; z-index: 1; border-radius: 0 3px 3px 0; cursor: help; transition: background-color 140ms ease; }
 .fo-pace__rem:hover, .fo-pace__rem:focus-visible { background: color-mix(in srgb, var(--ink) 5%, transparent); outline: none; }
 .fo-pace__fill { position: absolute; left: 0; top: 0; bottom: 0; z-index: 2; padding: 0; border: 0;
-  border-radius: 3px 0 0 3px; background: #C4C0B6; box-shadow: inset -2px 0 0 var(--ink);
+  border-radius: 3px 0 0 3px; background: var(--pace-fill); box-shadow: inset -2px 0 0 var(--ink);
   transition: filter 140ms ease, box-shadow 140ms ease; }   /* architectural stone fill, crisp ink edge */
 .fo-pace__fill--btn { cursor: pointer; }
 .fo-pace__fill:hover, .fo-pace__fill:focus-visible { filter: brightness(0.95); outline: none; }
 .fo-pace__fill:focus-visible { box-shadow: inset 0 0 0 1.5px var(--ink); }
-.fo-pace__fill--moderate, .fo-pace__fill--bad, .fo-pace__fill--neutral { background: #C4C0B6; box-shadow: inset -2px 0 0 var(--ink); }
+.fo-pace__fill--moderate, .fo-pace__fill--bad, .fo-pace__fill--neutral { background: var(--pace-fill); box-shadow: inset -2px 0 0 var(--ink); }
 .fo-pace__fill.is-near-mark { box-shadow: none; }
 .fo-pace__gap { position: absolute; top: 0; bottom: 0; z-index: 3; cursor: help; transition: filter 140ms ease;
   --g1: color-mix(in srgb, var(--moderate) 26%, transparent); --g2: transparent;
@@ -124,7 +124,7 @@
 .fo-kpi__valrow .fo-kpi__value { margin-top: 0; }
 .fo-kpi__suffix { font: 400 12.5px/16px var(--font-sans); color: var(--muted); white-space: nowrap; }
 .fo-kpi__bar { position: relative; height: 5px; background: var(--grid); border-radius: 2px; margin: 1px 0 2px; overflow: visible; }
-.fo-kpi__bar-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; background: #4A4E57; }
+.fo-kpi__bar-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; background: var(--bar-fill); }
 .fo-kpi__bar-target { position: absolute; top: -2px; bottom: -2px; width: 1.5px; margin-left: -0.75px; background: var(--ink); }
 .fo-kpi__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font: 400 12px/16px var(--font-sans); color: var(--muted); }
 .fo-kpi__value--none { color: var(--muted); }
@@ -145,6 +145,7 @@
 .fo-cc { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border: 1px dashed var(--ghost);
   border-radius: var(--radius-sm); font: 400 12px/16px var(--font-mono); color: var(--muted); white-space: nowrap;
   background-image: repeating-linear-gradient(135deg, transparent 0 5px, var(--grid) 5px 6px); }
+.fo-kpis .fo-cc { height: 20px; padding: 0 6px; border: 1px solid var(--line); background: none; font-size: 11px; }
 .fo-cc-field { display: grid; place-items: center; align-content: center; gap: var(--space-2); border: 1px dashed var(--ghost);
   border-radius: var(--radius-xs); min-height: 112px; text-align: center; padding: var(--space-4);
   background-image: repeating-linear-gradient(135deg, transparent 0 7px, var(--grid) 7px 8px); }
@@ -226,9 +227,9 @@
 .fo-bsw b { font-weight: 500; color: var(--muted); font-family: var(--font-sans); font-size: 11.5px; }
 .fo-bsw__val { color: var(--ink); }
 .fo-bsw__chip { display: inline-block; width: 12px; height: 9px; border-radius: 2px; flex-shrink: 0; }
-.fo-bsw__chip--inflow { background: #C8CBCF; border-right: 2px solid #4A4E57; }
+.fo-bsw__chip--inflow { background: var(--inflow-chip); border-right: 2px solid var(--inflow-sub); }
 .fo-bsw__chip--won { background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--good) 38%, var(--surface)) 0 2.5px, transparent 2.5px 5px); border-left: 2px solid var(--good); }
-.fo-bsw__chip--slipped { background: repeating-linear-gradient(-45deg, rgba(138, 121, 88, 0.45) 0 2.5px, transparent 2.5px 5px); border-left: 2px solid #8A7958; }
+.fo-bsw__chip--slipped { background: repeating-linear-gradient(-45deg, rgba(138, 121, 88, 0.45) 0 2.5px, transparent 2.5px 5px); border-left: 2px solid var(--slip-edge); }
 .fo-bsw__chip--erosion { background: color-mix(in srgb, var(--bad) 20%, var(--surface)); border-left: 2px solid color-mix(in srgb, var(--bad) 70%, var(--surface)); }
 
 /* Drillable ledger row (bridge). A row is a door only if it has lineage. */
@@ -260,8 +261,8 @@
 :is(.fo-brow__bar--inflow,.fo-brow__bar--won,.fo-brow__bar--slipped,.fo-brow__bar--erosion) { --ew: 2px; }
 :is(.fo-brow__bar--inflow,.fo-brow__bar--won,.fo-brow__bar--slipped,.fo-brow__bar--erosion).is-subject { --ew: 2.5px; }
 /* Texture + ink carry the bridge: solid charcoal inflows, hatched emerald won, hatched warm taupe slipped, muted clay erosion. */
-.fo-brow__bar--inflow { background: #CFD1D4; border-right: var(--ew) solid #5C5F66; border-radius: 0 2px 2px 0; }
-.fo-brow__bar--inflow.is-subject { background: #4A4E57; border-right-color: var(--ink); }
+.fo-brow__bar--inflow { background: var(--inflow-bar); border-right: var(--ew) solid var(--inflow-edge); border-radius: 0 2px 2px 0; }
+.fo-brow__bar--inflow.is-subject { background: var(--inflow-sub); border-right-color: var(--ink); }
 .fo-brow__bar--won {
   border-left: var(--ew) solid color-mix(in srgb, var(--good) 75%, var(--surface)); border-radius: 2px 0 0 2px;
   background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--good) 24%, var(--surface)) 0 3px, transparent 3px 6px);
@@ -271,11 +272,11 @@
   background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--good) 38%, var(--surface)) 0 3px, color-mix(in srgb, var(--good) 7%, var(--surface)) 3px 6px);
 }
 .fo-brow__bar--slipped {
-  border-left: var(--ew) solid #8E8064; border-radius: 2px 0 0 2px;
+  border-left: var(--ew) solid var(--slip-edge); border-radius: 2px 0 0 2px;
   background: repeating-linear-gradient(-45deg, rgba(142, 128, 100, 0.28) 0 3px, transparent 3px 6px);
 }
 .fo-brow__bar--slipped.is-subject {
-  border-left-color: #6B5D42;
+  border-left-color: var(--slip-sub);
   background: repeating-linear-gradient(-45deg, rgba(124, 108, 76, 0.42) 0 3px, rgba(142, 128, 100, 0.08) 3px 6px);
 }
 .fo-brow__bar--erosion {
@@ -295,16 +296,16 @@
 
 /* The panel behind a number: indented one step, ends with a tie-out row. */
 .fo-panel { margin-left: 16px; padding: 2px 0 10px; }
-.fo-panel__head, .fo-drow, .fo-panel__total { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.05fr) minmax(0, 1.95fr) minmax(0, 1.15fr) 92px 16px; column-gap: 12px; align-items: center; }
-.fo-panel__head { font: 400 11px/14px var(--font-mono); color: var(--muted); padding: 6px 0; border-bottom: var(--stroke-rule) solid var(--line); }
+.fo-panel__head, .fo-drow, .fo-panel__total { display: grid; grid-template-columns: minmax(0, 2.35fr) minmax(0, 0.85fr) minmax(0, 1.75fr) minmax(0, 1.05fr) 92px 16px; column-gap: 12px; align-items: center; }
+.fo-panel__head { font: 400 11px/14px var(--font-mono); color: var(--muted); padding: 6px; border-bottom: var(--stroke-rule) solid var(--line); }
 .fo-panel__head span:nth-child(5) { text-align: right; }
-.fo-drow { appearance: none; width: calc(100% + 16px); margin: 0 -8px; padding: 0 8px; height: 30px; border: 0; border-bottom: var(--stroke-rule) solid var(--grid);
+.fo-drow { appearance: none; width: 100%; margin: 0; padding: 0 6px; height: 30px; border: 0; border-bottom: var(--stroke-rule) solid var(--grid);
   background: none; font: 400 13px/18px var(--font-sans); text-align: left; cursor: pointer; }
 .fo-drow:hover, .fo-drow[aria-expanded="true"] { background: var(--grid); }
 .fo-drow > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fo-drow .m { color: var(--muted); }
 .fo-drow .n { font-family: var(--font-mono); text-align: right; }
-.fo-panel__total { padding: 6px 0 0; font: 400 12px/16px var(--font-sans); color: var(--muted); }
+.fo-panel__total { padding: 6px 6px 0; font: 400 12px/16px var(--font-sans); color: var(--muted); }
 .fo-panel__total .n { grid-column: 5; text-align: right; color: var(--ink); font-family: var(--font-mono); }
 .fo-panel__more { margin-top: 6px; font-size: 12px; }
 .fo-panel .fo-link, .fo-detail .fo-link { font-size: 12px; }
@@ -334,7 +335,7 @@
 .fo-date-bar[hidden] { display: none; }
 .fo-date-field { display: inline-flex; align-items: center; gap: 6px; font: 400 11px/1 var(--font-mono); color: var(--muted); }
 .fo-date-input { height: 26px; padding: 0 7px; border: var(--stroke-rule) solid var(--line); border-radius: var(--radius-xs);
-  background: var(--bg); color: var(--ink); font: 400 12px/1 var(--font-mono); color-scheme: light; }
+  background: var(--bg); color: var(--ink); font: 400 12px/1 var(--font-mono); color-scheme: inherit; }
 .fo-date-input:focus-visible { outline: var(--stroke-series) solid var(--ink); outline-offset: -1px; }
 .fo-date-sep { color: var(--ghost); font: 400 12px/1 var(--font-mono); }
 .fo-date-apply { appearance: none; height: 26px; padding: 0 10px; border: var(--stroke-rule) solid var(--ink); border-radius: var(--radius-xs);

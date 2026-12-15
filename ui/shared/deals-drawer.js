@@ -1,6 +1,6 @@
 // Unified Source Deals / Evidence drawer supporting inline records & paginated get_package_deals.
 import { currencySymbol } from './currency.js';
-import { btn, el, on } from './dom.js';
+import { btn, el, on, safeFocus } from './dom.js';
 import { errDetail, safeHubSpotUrl } from './format.js';
 
 const PAGE_SIZE = 50;
@@ -37,7 +37,7 @@ function initDealsDrawer(doc, detail, opts) {
   const mountAndFocus = (msg) => {
     if (mountAfter && detail.parentElement !== mountAfter) mountAfter.append(detail);
     detail.hidden = false;
-    heading.focus?.({ preventScroll: true });
+    safeFocus(heading, { preventScroll: true });
     scrollTo?.(detail, 'nearest');
     reveal?.(detail);
     if (announce && msg) announce.textContent = msg;
@@ -107,7 +107,7 @@ export function openEvidenceDealsDrawer(doc, detail, opts) {
       showAll.textContent = 'Show all ' + matching.length + ' deals';
     };
     on(showAll, 'click', () => {
-      state.expanded = true; populate(); wrapper.tabIndex = -1; wrapper.focus?.({ preventScroll: true });
+      state.expanded = true; populate(); wrapper.tabIndex = -1; safeFocus(wrapper, { preventScroll: true });
       if (announce) announce.textContent = 'All matching source deals shown.';
     });
     groupPopulators.push(() => { state.expanded = false; populate(); });

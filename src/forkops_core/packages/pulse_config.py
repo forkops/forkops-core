@@ -1,7 +1,7 @@
 """Canonical Revenue Pulse configuration schema, validation, and override diffing.
 
 Brings `revenue_pulse@v1` onto the same self-describing `config_schema` +
-`default_config` contract as `ml_forecast@v1` and `territory_design@v1` while
+`default_config` contract as `ml_forecast@v1` and `human_forecast@v1` while
 retaining 100% backwards compatibility with existing flat fork config keys
 (`goal_pacing`, `compare`, `exclude_deal_types`, `min_deal_amount`,
 `coverage_green`, `coverage_amber`, `flat_base_tabs`, `threshold_overrides`).

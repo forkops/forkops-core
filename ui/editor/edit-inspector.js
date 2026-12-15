@@ -31,7 +31,7 @@ export function buildReorderOps(view, blockId, delta) {
   return [{ op: 'reorder_blocks', view_id: view.id, order }];
 }
 
-export function mountEditInspector(doc, { root, topbarHost, workspaceHost, canvasHost, inspectorHost, controller, getDisplayMode = () => 'inline', getDatasetFallback = () => null, onSwitchView, onAskClaude, onAnnounce } = {}) {
+export function mountEditInspector(doc, { root, topbarHost, workspaceHost, canvasHost, inspectorHost, controller, getDisplayMode = () => 'inline', getDatasetFallback = () => null, onSwitchView, onAskClaude, onAnnounce, showTopbarDone = true } = {}) {
   const win = doc.defaultView;
   let drawerOpen = true, backdropEl = null, lastDocked = null, lastAnchorTop = 8, posRaf = 0, pendingDeleteViewId = '', draftPrompt = '';
   const isDocked = () => getDisplayMode() === 'fullscreen' || (workspaceHost?.getBoundingClientRect?.()?.width || root?.getBoundingClientRect?.()?.width || win?.innerWidth || 0) >= DOCK_W;
@@ -189,7 +189,7 @@ export function mountEditInspector(doc, { root, topbarHost, workspaceHost, canva
       addBarBtn('Publish Draft', ' is-primary', 'publish', st.saving, () => { void controller.publishDraft(); });
       addBarBtn('Discard', ' is-danger', 'discard', st.saving, () => { void controller.discardDraft(); });
     }
-    addBarBtn('Done', ' is-done', 'done', false, () => { controller.exit(); onAnnounce?.('Exited edit mode.'); });
+    if (showTopbarDone) addBarBtn('Done', ' is-done', 'done', false, () => { controller.exit(); onAnnounce?.('Exited edit mode.'); });
     topbarHost.append(left, right);
   }
 

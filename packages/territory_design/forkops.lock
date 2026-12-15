@@ -1,7 +1,0 @@
-lock_version: 1
-package: territory_design
-upstream: null
-core_abi: '1.0'
-tier: L3
-compiled_spec_sha256: c92275da5dc68a7ba7e22718d151163debe6c3bf1cc8c7dfd570b5116ded57f1
-health_contract_sha256: 5065f7823221a29490e19a3d4f13ea4a4e46c2540bc112ab468022ab33605606

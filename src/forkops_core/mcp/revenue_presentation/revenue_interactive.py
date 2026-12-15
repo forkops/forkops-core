@@ -1371,12 +1371,14 @@ def _build_win_lenses(data, indexed, shown, dimension, title, owner_labels, *, b
                 mix_shapes.append(primitive("line", x1=left_x, x2=right_x, y1=ty, y2=ty, **{"class": "base" if tick == 0 else "grid"}))
                 mix_shapes.append(caption(f"{tick}%", left_x - 8, round(ty + 4, 1), anchor="end"))
 
-            q_count = len(q_specs)
+            first_pop = pop_qs[0]
+            shown_qs = [(qi, q_specs[qi]) for qi in range(first_pop, len(q_specs))]
+            q_count = len(shown_qs)
             slot_w = (right_x - left_x) / max(1, q_count)
             bar_w = round(min(84.0, slot_w * 0.52), 1)
 
-            for qi, q in enumerate(q_specs):
-                cx = round(left_x + (qi + 0.5) * slot_w, 1)
+            for slot_idx, (qi, q) in enumerate(shown_qs):
+                cx = round(left_x + (slot_idx + 0.5) * slot_w, 1)
                 bx = round(cx - bar_w / 2.0, 1)
                 q_tot = _q_total(q)
                 q_lbl = f"{q['quarter']} QTD" if q.get("quarter_to_date") else q["quarter"]
@@ -1423,7 +1425,7 @@ def _build_win_lenses(data, indexed, shown, dimension, title, owner_labels, *, b
                     mix_shapes.append(caption(_fmt_vol(0), cx, round(top_y - 8, 1), anchor="middle", size=11))
                     q_lines.append("No closed-won deals in this quarter.")
 
-                c_left = round(left_x + qi * slot_w, 1)
+                c_left = round(left_x + slot_idx * slot_w, 1)
                 mix_shapes.append(column_band(None, "\n".join(q_lines), c_left, round(slot_w, 1), top_y - 4, round(plot_h + 8, 1), cx, round(top_y + 14, 1)))
 
             basis_word = "won revenue" if by_dollars else "won deals"
@@ -1432,6 +1434,8 @@ def _build_win_lenses(data, indexed, shown, dimension, title, owner_labels, *, b
                 if need_other
                 else f"100% share of quarterly {basis_word} by {title.lower()}."
             )
+            if first_pop > 0:
+                mix_note += f" History starts {q_specs[first_pop]['quarter']}."
             mix_chart = {"width": width, "height": chart_h, "svg_class": "fo-chart", "shapes": mix_shapes, "note": mix_note, "empty": None}
         else:
             shown_mix = unit_sorted[:7]
@@ -2213,7 +2217,7 @@ def pacing_card(card, data, owners, result=None):
             groups, tips = [], [f"{aligned['label']} · {position}"]
             for key, part in data['periods'].items():
                 point = row['aligned'][key]
-                cells[key] = cell(point['bookings'] if point else None, 'money')
+                cells[key] = cell(point['bookings'], 'money') if point else {'value': None, 'display': '—'}
                 detail = f"{part['label']} ({part['period']})"
                 if point:
                     stamp = date.fromisoformat(point['date']).strftime('%d %b %Y').replace(' ', '\u00a0')
@@ -2282,6 +2286,23 @@ def pacing_card(card, data, owners, result=None):
             )
         choices.append(choice)
     callout = _callout_line(result) if result is not None else ""
+    active_period_cols = [
+        {'key': key, 'label': part['period']}
+        for key, part in data['periods'].items()
+        if key == 'current' or any(r['cells'].get(key, {}).get('value') is not None for r in rows)
+    ]
+    missing_period_labels = [
+        part['period']
+        for key, part in data['periods'].items()
+        if key != 'current' and not any(r['cells'].get(key, {}).get('value') is not None for r in rows)
+    ]
+    missing_hist_note = f"{', '.join(missing_period_labels)}: no history" if missing_period_labels else ""
+    table_label = (
+        f"View aligned days & source deals · {days} rows ({missing_hist_note})"
+        if missing_hist_note
+        else f"View aligned days & source deals · {days} rows"
+    )
+    pacing_notes = [data['basis'], *([missing_hist_note] if missing_hist_note else [])]
     card.update({
         'label_role': 'Bookings pace',
         'label_subject': '',
@@ -2294,12 +2315,11 @@ def pacing_card(card, data, owners, result=None):
         'callout': callout,
         'charts': choices[0]['charts'],
         'stats': choices[0].get('stats') or [],
-        'notes': [data['basis']],
+        'notes': pacing_notes,
         'details': base_details,
         'records': {r['id']: r for r in detail_rows(data['lineage'], owners)},
-        'table': {'columns': [{'key': 'position', 'label': 'Aligned day'},
-                              *[{'key': key, 'label': part['period']} for key, part in data['periods'].items()]], 'rows': rows},
-        'table_label': f"View aligned days & source deals · {days} rows",
+        'table': {'columns': [{'key': 'position', 'label': 'Aligned day'}, *active_period_cols], 'rows': rows},
+        'table_label': table_label,
     })
     if result is not None:
         card['meta'] = choices[0]['meta']
@@ -3768,6 +3788,10 @@ def _build_card_inner(result, metric):
                    ("won_count", "Wins", "number"), ("closed_count", "Closed", "number"), ("won_amount", "Won", "money")]
         owner_labels = result.get("owner_labels", {})
         card["table"] = table(data, columns, rows, owner_labels)
+        for t_row, src_row in zip(card["table"]["rows"], rows, strict=True):
+            if src_row.get("win_rate_pct") is None and "win_rate_pct" in t_row["cells"]:
+                n_closed = int(src_row.get("closed_count") or 0)
+                t_row["cells"]["win_rate_pct"]["display"] = "n<2" if n_closed < 2 else ("n<5" if n_closed < 5 else "—")
         card["label_role"] = "Where we win" if metric == "where_we_win" else "Win rate by rep"
         card["label_subject"] = "Trailing 4Q"
         card["provenance"] = f"{data['overall']['closed_count']:,} closed deals"

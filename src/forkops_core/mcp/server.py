@@ -60,8 +60,8 @@ STAGE1_INSTRUCTIONS = (
     "Distinguish cannot_compute from zero, label demo data, disclose freshness/stale timestamps, "
     "and cite package name@version and parent.\n"
     "Surface:\n"
-    "- Use list_packages and describe_package to discover the 7 official packages "
-    "(revenue_pulse, ml_forecast, human_forecast, play_calling, mbr_qbr, forecast_call, territory_design) "
+    "- Use list_packages and describe_package to discover the 4 official packages "
+    "(revenue_pulse, ml_forecast, human_forecast, forecast_call) "
     "and any workspace forks.\n"
     "- Use run_package for all packages. Default include_ui=true ALREADY returns BOTH the interactive "
     "SEP-1865 MCP App AND full governed JSON metrics for analysis: call run_package once per turn "
@@ -165,7 +165,7 @@ def create_server(
     @apps.tool(
         name="list_packages",
         title="List Packages",
-        description="List all 7 official ForkOps GTM packages and accessible workspace forks.",
+        description="List all 4 official ForkOps GTM packages and accessible workspace forks.",
         resource_uri=app_shell.URI,
         visibility=["model", "app"],
         annotations=READ_ONLY,

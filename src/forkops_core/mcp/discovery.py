@@ -1,7 +1,7 @@
 """Public machine-readable agent discovery endpoints (`/.well-known/mcp.json`, `/llms.txt`, catalog).
 
 Exposes zero tenant/workspace data — strictly public server metadata, universal
-MCP capabilities, and all 7 Apache-2.0 official ForkOps packages.
+MCP capabilities, and all 4 Apache-2.0 official ForkOps packages.
 """
 
 from __future__ import annotations
@@ -51,7 +51,7 @@ UNIVERSAL_MODEL_TOOLS: tuple[str, ...] = (
 
 @lru_cache(maxsize=1)
 def official_packages_payload() -> list[dict[str, Any]]:
-    """Build canonical public metadata for all 7 official ForkOps packages."""
+    """Build canonical public metadata for all 4 official ForkOps packages."""
     entries: list[dict[str, Any]] = []
     rp_manifest_path = builtin_packages_dir() / "revenue_pulse" / "forkops.yaml"
     rp_manifest: dict[str, Any] = {}
@@ -144,8 +144,8 @@ def build_mcp_server_card(
         "core_abi": ABI_VERSION,
         "title": "ForkOps — Open-Source, Agent-First Governed RevOps & GTM Engine",
         "description": (
-            "Read-only CRM analytics, 7 official forkable GTM packages (Revenue Pulse, Pipeline Forecast, "
-            "Human Forecast, Play Calling, MBR/QBR, Forecast Call, Territory Design), governed SQL, "
+            "Read-only CRM analytics, 4 official forkable GTM packages (Revenue Pulse, Pipeline Forecast, "
+            "Human Forecast, Weekly Forecast Call), governed SQL, "
             "versioned workflows, and unified SEP-1865 MCP Apps."
         ),
         "license": "Apache-2.0",

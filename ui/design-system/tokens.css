@@ -1,4 +1,4 @@
-/* ForkOps tokens, generated from tokens.json. Light theme only. */
+/* ForkOps tokens: warm stone light theme + deep slate dark theme parity. */
 @font-face { font-family: 'Instrument Sans'; src: url('fonts/InstrumentSans-Variable.ttf') format('truetype'); font-weight: 400 700; font-style: normal; font-display: swap; }
 :root {
   color-scheme: light;
@@ -18,6 +18,15 @@
   --accent: var(--ink);
   --adverse: var(--bad);
   --chip-lime: #C6F135;
+  --elevated: #fff;
+  --pace-fill: #C4C0B6;
+  --bar-fill: #4A4E57;
+  --inflow-chip: #C8CBCF;
+  --inflow-bar: #CFD1D4;
+  --inflow-edge: #5C5F66;
+  --inflow-sub: #4A4E57;
+  --slip-edge: #8E8064;
+  --slip-sub: #6B5D42;
   --heat-1: #B1ADA6;
   --heat-2: #8F8C84;
   --heat-3: #6D6A63;
@@ -41,6 +50,72 @@
   --font-sans: "Instrument Sans", "Helvetica Neue", Arial, sans-serif;
   --font-mono: var(--font-sans);
   --font-code: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  html:not([data-host-theme="light"]) {
+    color-scheme: dark;
+    --surface: #191A1C;
+    --bg: #191A1C;
+    --ink: #F6F5F1;
+    --muted: #B8B9C0;
+    --ghost: #989BA2;
+    --grid: #242528;
+    --line: #505359;
+    --good: #63DB9B;
+    --moderate: #EDBC51;
+    --bad: #FF927B;
+    --good-tint: rgba(99,219,155,.16);
+    --moderate-tint: rgba(237,188,81,.18);
+    --bad-tint: rgba(255,146,123,.18);
+    --accent: #F6F5F1;
+    --adverse: #FF927B;
+    --elevated: #242528;
+    --pace-fill: #3E4047;
+    --bar-fill: #989BA2;
+    --inflow-chip: #464850;
+    --inflow-bar: #3A3D45;
+    --inflow-edge: #989BA2;
+    --inflow-sub: #6E727D;
+    --slip-edge: #C2AF88;
+    --slip-sub: #D6C39A;
+    --heat-1: #323338;
+    --heat-2: #4A4C54;
+    --heat-3: #6C707A;
+    --heat-4: #9A9EA8;
+    --heat-5: #D5D7DE;
+  }
+}
+html[data-host-theme="dark"] {
+  color-scheme: dark;
+  --surface: #191A1C;
+  --bg: #191A1C;
+  --ink: #F6F5F1;
+  --muted: #B8B9C0;
+  --ghost: #989BA2;
+  --grid: #242528;
+  --line: #505359;
+  --good: #63DB9B;
+  --moderate: #EDBC51;
+  --bad: #FF927B;
+  --good-tint: rgba(99,219,155,.16);
+  --moderate-tint: rgba(237,188,81,.18);
+  --bad-tint: rgba(255,146,123,.18);
+  --accent: #F6F5F1;
+  --adverse: #FF927B;
+  --elevated: #242528;
+  --pace-fill: #3E4047;
+  --bar-fill: #989BA2;
+  --inflow-chip: #464850;
+  --inflow-bar: #3A3D45;
+  --inflow-edge: #989BA2;
+  --inflow-sub: #6E727D;
+  --slip-edge: #C2AF88;
+  --slip-sub: #D6C39A;
+  --heat-1: #323338;
+  --heat-2: #4A4C54;
+  --heat-3: #6C707A;
+  --heat-4: #9A9EA8;
+  --heat-5: #D5D7DE;
 }
 .num-hero { font-family: var(--font-sans); font-size: 96px; line-height: 92px; font-weight: 600; letter-spacing: -0.035em; font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
 .num-kpi { font-family: var(--font-sans); font-size: 28px; line-height: 32px; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }

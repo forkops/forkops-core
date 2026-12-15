@@ -1,4 +1,4 @@
-"""Uniform official package registry for all 7 Apache-2.0 GTM packages and local L3 engines."""
+"""Uniform official package registry for all 4 Apache-2.0 GTM packages and local L3 engines."""
 
 from __future__ import annotations
 
@@ -11,19 +11,13 @@ OFFICIAL_PACKAGE_NAMES: frozenset[str] = frozenset({
     "revenue_pulse",
     "ml_forecast",
     "human_forecast",
-    "play_calling",
-    "mbr_qbr",
     "forecast_call",
-    "territory_design",
 })
 
 BASE_ENGINE_NAMES: frozenset[str] = frozenset({
     "ml_forecast",
     "human_forecast",
-    "play_calling",
-    "mbr_qbr",
     "forecast_call",
-    "territory_design",
 })
 
 

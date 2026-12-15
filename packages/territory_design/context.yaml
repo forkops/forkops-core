@@ -1,8 +1,0 @@
-methodology: Deterministic load-balancing across active reps (and optional open AE
-  reqs) minimizing absolute deviation from equal target pipeline subject to max_reassignment_pct.
-cannot_compute: Requires at least 1 active rep and 1 open deal in the selected pipeline.
-reading_guidance:
-- Quote before/after imbalance ratios, target pipeline per rep, and exact reassignment
-  counts from diagnostics.
-- Never modify HubSpot directly; treat reassignment_proposals as a governed plan for
-  leadership review.

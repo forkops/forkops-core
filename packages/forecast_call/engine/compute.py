@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from datetime import datetime
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from forkops_core.packages.engine_helpers import (
@@ -23,11 +24,10 @@ from forkops_core.time import DEFAULT_TZ as TZ
 from ...human_forecast.engine import compute_human_forecast
 from ...human_forecast.engine.compute import _load_forecast_store_data, _resolve_actor_role
 from ...human_forecast.engine.hierarchy import expand_row_scope_for_hierarchy
-from ...mbr_qbr.engine import compute_mbr_qbr
-from ...mbr_qbr.engine.analytics import _index_history_by_deal
 from ...ml_forecast.engine import compute_ml_forecast
-from ...play_calling.engine import compute_play_calling
 from ...revenue_pulse.engine import formatters as fmt
+from ._history import _index_history_by_deal
+from ._signals import compute_call_signals
 from .orchestrator import (
     _dec,
     _fmt_money,
@@ -93,7 +93,7 @@ def compute_forecast_call(
     requested_period = str((params or {}).get("period") or (params or {}).get("quarter") or cfg.get("fiscal_period") or "").strip()
     requested_cycle_key = str((params or {}).get("cycle_key") or "").strip() or None
     fiscal_period = requested_period or fiscal_quarter_label(as_of_date, fy_start_month=fy_start_month)
-    _, q_end = period_bounds(fiscal_period, fy_start_month=fy_start_month)
+    q_start, q_end = period_bounds(fiscal_period, fy_start_month=fy_start_month)
 
     program_slug = str(cfg.get("program_slug") or "default").strip().lower()
     primary_cat = str(cfg.get("primary_call_category") or "most_likely").strip().lower()
@@ -270,7 +270,7 @@ def compute_forecast_call(
         if k in cfg and cfg[k] is not None:
             pc_cfg[k] = cfg[k]
 
-    pc_res = compute_play_calling(
+    sig_res = compute_call_signals(
         reader,
         config=pc_cfg,
         params={"period": fiscal_period},
@@ -279,38 +279,10 @@ def compute_forecast_call(
         sql_hook_results=pc_sub_hook_results,
         precomputed_hf=hf_res,
     )
-    pc_outs = {str(o["id"]): list(o.get("rows") or ()) for o in (pc_res.get("outputs") or ())}
-    pc_summary = (pc_outs.get("play_summary") or [{}])[0]
-    pc_ranked = pc_outs.get("ranked_plays") or []
-    pc_deals = pc_outs.get("play_deals") or []
-    pc_rep_matrix = pc_outs.get("rep_play_matrix") or []
-
-    qtd_win_rate_pct: float | None = None
-    if include_mbr:
-        try:
-            mbr_cfg: dict[str, Any] = {
-                **shared_filter_cfg,
-                "program_slug": program_slug,
-                "review_cadence": "qbr",
-                "period_mode": "in_flight",
-                "period": fiscal_period,
-                "include_play_outlook": False,
-            }
-            for k in ("min_sample_size", "segment_dimensions"):
-                if k in cfg and cfg[k] is not None:
-                    mbr_cfg[k] = cfg[k]
-            mbr_res = compute_mbr_qbr(
-                reader,
-                config=mbr_cfg,
-                row_scope=effective_deal_scope,
-                as_of=as_of_iso,
-                sql_hook_results=sub_hook_results,
-            )
-            mbr_outs = {str(o["id"]): list(o.get("rows") or ()) for o in (mbr_res.get("outputs") or ())}
-            mbr_sc = (mbr_outs.get("exec_scorecard") or [{}])[0]
-            qtd_win_rate_pct = mbr_sc.get("win_rate_pct")
-        except Exception:
-            qtd_win_rate_pct = None
+    pc_summary = sig_res["summary"]
+    pc_ranked = sig_res["ranked_plays"]
+    pc_deals = sig_res["play_deals"]
+    pc_rep_matrix = sig_res["rep_play_matrix"]
 
     # 2. Load scoped deals, history, and forecast store records for What-Moved & Decisions Ledger
     deals = project_engine_deals(
@@ -322,6 +294,29 @@ def compute_forecast_call(
         row_scope=effective_deal_scope,
         allowed_deal_ids=allowed_deal_ids,
     )
+    qtd_win_rate_pct: float | None = None
+    if include_mbr:
+        effective_end = min(as_of_date, q_end)
+        qtd_won = sum(
+            1
+            for d in deals
+            if stage_class(d.get("dealstage")) == "closed_won"
+            and (cd := to_date(d.get("closedate"))) is not None
+            and q_start <= cd <= effective_end
+        )
+        qtd_lost = sum(
+            1
+            for d in deals
+            if stage_class(d.get("dealstage")) == "closed_lost"
+            and (cd := to_date(d.get("closedate"))) is not None
+            and q_start <= cd <= effective_end
+        )
+        if qtd_won + qtd_lost > 0:
+            qtd_win_rate_pct = float(
+                ((Decimal(qtd_won) / Decimal(qtd_won + qtd_lost)) * Decimal("100")).quantize(
+                    Decimal("0.1"), rounding=ROUND_HALF_UP
+                )
+            )
     owner_labels: dict[str, str] = {}
     try:
         for r in reader.rows("reps"):
@@ -646,8 +641,7 @@ def compute_forecast_call(
             "revenue_field": rev_field,
             "currency_code": currency_code or "USD",
             "applied_config": cfg,
-            "sub_engines": ["revenue_pulse:what_moved", "ml_forecast@v1", "human_forecast@v1", "play_calling@v1"]
-            + (["mbr_qbr@v1"] if include_mbr else []),
+            "sub_engines": ["revenue_pulse:what_moved", "ml_forecast@v1", "human_forecast@v1"],
         },
         "deal_ids": deal_ids,
     }

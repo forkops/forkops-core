@@ -2,7 +2,7 @@
 // and Option A in-App full-list view ("Open all N as a view").
 // Strictly DOM APIs (textContent only), zero client metric math, exact server tie-out.
 
-import { btn as makeBtn, el as makeEl, on } from './shared/dom.js';
+import { btn as makeBtn, el as makeEl, on, safeFocus } from './shared/dom.js';
 import { safeHubSpotUrl } from './shared/format.js';
 
 const MAX_INLINE_ROWS = 8;
@@ -196,7 +196,7 @@ export function mountPipelineBridge({
         } else {
           updateSegChecked();
         }
-        fromInput?.focus?.({ preventScroll: true });
+        safeFocus(fromInput, { preventScroll: true });
       });
       segButtons.push({ key: 'custom', btn: cb });
       windowSegEl.append(cb);
@@ -297,11 +297,11 @@ export function mountPipelineBridge({
     const items = [];
     if (!st.l1) items.push({ label: rootLbl, role: true, current: true });
     else {
-      items.push({ label: rootLbl, role: true, onClick: () => { const p = st.l1; st.l1 = st.l2 = null; render(false); host.querySelector('[data-bucket="' + p + '"]')?.focus?.(); } });
+      items.push({ label: rootLbl, role: true, onClick: () => { const p = st.l1; st.l1 = st.l2 = null; render(false); safeFocus(host.querySelector('[data-bucket="' + p + '"]')); } });
       const b = bucketOf(st.l1), bLabel = b?.label || st.l1;
       if (!st.l2) items.push({ label: bLabel, current: true });
       else {
-        items.push({ label: bLabel, onClick: () => { const p = st.l2; st.l2 = null; render(false); host.querySelector('[data-deal="' + p + '"]')?.focus?.(); } });
+        items.push({ label: bLabel, onClick: () => { const p = st.l2; st.l2 = null; render(false); safeFocus(host.querySelector('[data-deal="' + p + '"]')); } });
         const d = (b?.deals || []).find(x => x.id === st.l2);
         if (d) items.push({ label: d.co || d.name, current: true });
       }
@@ -451,9 +451,9 @@ export function mountPipelineBridge({
   }
 
   const handleEscape = () => {
-    if (st.l2) { const p = st.l2; st.l2 = null; render(false); host.querySelector('[data-deal="' + p + '"]')?.focus?.(); return true; }
-    if (st.l1) { const p = st.l1; st.l1 = null; render(false); host.querySelector('[data-bucket="' + p + '"]')?.focus?.(); return true; }
-    if (st.customOpen) { st.customOpen = false; if (dateBar) dateBar.hidden = true; updateSegChecked(); windowSegEl?.querySelector('[data-w="custom"]')?.focus?.(); return true; }
+    if (st.l2) { const p = st.l2; st.l2 = null; render(false); safeFocus(host.querySelector('[data-deal="' + p + '"]')); return true; }
+    if (st.l1) { const p = st.l1; st.l1 = null; render(false); safeFocus(host.querySelector('[data-bucket="' + p + '"]')); return true; }
+    if (st.customOpen) { st.customOpen = false; if (dateBar) dateBar.hidden = true; updateSegChecked(); safeFocus(windowSegEl?.querySelector('[data-w="custom"]')); return true; }
     return false;
   };
   const reset = () => {
@@ -552,8 +552,8 @@ export function mountStoryDrill({
   });
 
   const handleEscape = () => {
-    if (st.repId) { const p = st.repId; st.repId = null; render(); panelHost.querySelector('[data-rep="' + p + '"]')?.focus?.(); return true; }
-    if (st.open) { st.open = false; render(); triggerBtn.focus?.(); return true; }
+    if (st.repId) { const p = st.repId; st.repId = null; render(); safeFocus(panelHost.querySelector('[data-rep="' + p + '"]')); return true; }
+    if (st.open) { st.open = false; render(); safeFocus(triggerBtn); return true; }
     return false;
   };
   const reset = () => { st.open = false; st.repId = null; render(); };
@@ -631,6 +631,6 @@ export function mountFullListView({ document: doc, host, spec, openLink, onBack,
   populate();
   if (spec.excludedNote) wrap.append(el('p', spec.excludedNote, 'fo-prov'));
   host.append(wrap);
-  backBtn.focus?.({ preventScroll: true });
+  safeFocus(backBtn, { preventScroll: true });
   if (announce) announce.textContent = 'Opened full view: ' + (spec.title || '') + '.';
 }

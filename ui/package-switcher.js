@@ -140,8 +140,20 @@ export function mountPackageSwitcher(doc, {
       }
     };
 
-    if (!custom.length && !runnableOfficial.length) menu.append(pEl('No packages available yet.', 'pkg-switcher-empty'));
-    else { addSection('Your packages', custom); addSection('Official template', runnableOfficial); }
+    if (!custom.length && !runnableOfficial.length) {
+      if (currentSlug) {
+        addSection('Current package', [{
+          name: currentSlug,
+          title: trimStr(buttonLabel) || currentSlug,
+          version: 'v1',
+          source: 'repo',
+          accent: '#3a4a2a',
+          views: [],
+          role: 'owner',
+          runnable: true,
+        }]);
+      } else menu.append(pEl('No packages available yet.', 'pkg-switcher-empty'));
+    } else { addSection('Your packages', custom); addSection('Official template', runnableOfficial); }
 
     if (typeof onOpenLibrary === 'function') {
       const foot = div('pkg-switcher-footer'), allBtn = makeBtn(doc, 'Browse all packages →', 'pkg-switcher-all');

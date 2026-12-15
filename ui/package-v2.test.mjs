@@ -24,7 +24,9 @@ import { renderDashboardCore, renderDashboardCore as renderDashboard } from './d
 import { validate as validateDashboard, validateBridgeWindow, validateMovementRangeResponse } from './dashboard-validate.js';
 import { createEditController } from './editor/edit-controller.js';
 import { mountStandaloneEditor } from './editor/edit-inspector.js';
-import { extractPackagesFromToolResult, renderPackageLibrary } from './package-switcher.js';
+import { extractPackagesFromToolResult, mountPackageSwitcher, renderPackageLibrary } from './package-switcher.js';
+import { mountFullListView } from './drilldown.js';
+import { openEvidenceDealsDrawer } from './shared/deals-drawer.js';
 import { unpackPayload } from './payload.js';
 import { baseSectionFlips, createLayoutContextMenu, tweakPrompt } from './shared/context-menu.js';
 import { createHostMessenger, extractToolError, extractToolJson, formatRefreshNotice, showPromptCopyBox } from './shared/format.js';
@@ -6931,10 +6933,152 @@ test('Issue 2: Pipeline Movement "syncing" state validates and renders calm .fo-
   assert.match(builtDsCss, /prefers-reduced-motion:\s*reduce/);
 });
 
-test('Wave 1A shell CSS zeroes .sr-only / #status.sr-only geometry and scopes dark drawer tokens to Forecast Surface', () => {
+test('Wave 1A + Revenue Pulse shell CSS: .sr-only geometry, global dark-theme parity, calm KPI chip, clip-free .fo-drow & unified block rhythm', () => {
   const builtCss = readFileSync(new URL('./dist/forkops.css', import.meta.url), 'utf8');
+  const builtDsCss = readFileSync(new URL('./dist/forkops-ds.css', import.meta.url), 'utf8');
   assert.match(builtCss, /\.sr-only,#status\.sr-only\{position:absolute;top:0;left:0;width:1px;height:1px;margin:0;padding:0;border:0;/);
-  assert.match(builtCss, /html\[data-host-theme=dark\] body\.is-forecast-surface\{[^}]*--surface:\s*#191a1c/i);
-  assert.match(builtCss, /prefers-color-scheme:\s*dark\)\{[^}]*body\.is-forecast-surface\{[^}]*--surface:\s*#191a1c/i);
+  // Global dark theme parity applies to both revenue_pulse and Forecast Suite (not scoped to body.is-forecast-surface)
+  assert.match(builtDsCss, /html\[data-host-theme=dark\]\{[^}]*--surface:\s*#191a1c/i);
+  assert.match(builtDsCss, /prefers-color-scheme:\s*dark\)\{html:not\(\[data-host-theme=light\]\)\{[^}]*--surface:\s*#191a1c/i);
+  assert.match(builtCss, /html\[data-host-theme=dark\] \.fo-wordmark\{filter:/i);
+  assert.match(builtCss, /prefers-color-scheme:\s*dark\)\{[^}]*html:not\(\[data-host-theme=light\]\)\{[^}]*--surface:\s*#191a1c/i);
+  // P0 #2, #3, #6 & P1 #10 CSS guards
+  assert.match(builtDsCss, /\.fo-story>\.fo-prov\{margin-top:8px\}/);
+  assert.match(builtDsCss, /\.fo-kpis \.fo-cc\{height:20px;padding:0 6px;border:1px solid var\(--line\);background:none;font-size:11px\}/);
+  assert.match(builtCss, /\.fo-drow\{[^}]*width:100%;margin:0;padding:0 6px/);
+  assert.match(builtCss, /\.blocks-grid-host>\.fv-grid\{row-gap:22px\}/);
+});
+
+test('Revenue Pulse Visual Polish (P0 #1/#5/#7, P1 #8/#9, P2 #13/#14): toolbar/done dedupe, non-dead coverage KPI, demo_public header, Table label, focus hygiene, switcher fallback & pace projection label', async () => {
+  const makeRpBase = (extraCard = false, extraPkg = {}) => ({
+    schema_version: 2,
+    view_id: 'revenue_pulse',
+    package: { name: 'revenue_pulse', title: 'Revenue Pulse', version: 'v1', citation: 'revenue_pulse@v1', role: 'owner', preview: false, ...extraPkg },
+    views: [{
+      id: 'revenue_pulse',
+      title: 'Revenue Pulse',
+      mode: 'blocks',
+      blocks: [
+        { id: 'story', kind: 'native_story', span: 12 },
+        { id: 'kpis', kind: 'native_kpi_strip', span: 12 },
+        { id: 'pace', kind: 'native_card', card: 'revenue_pulse:bookings_pace', span: 12 },
+        ...(extraCard ? [{ id: 'cov', kind: 'native_card', card: 'revenue_pulse:coverage', span: 12 }] : []),
+      ],
+    }],
+    base_dashboard: {
+      hero: {
+        label_role: 'Quarter pace',
+        label_subject: 'FY27 Q4',
+        value: '21%',
+        ledger: [{ label: 'Run-rate landing', value: '$1.37M' }],
+        progress: {
+          fill_pct: 21, marker_pct: 19, marker_label: 'even pace', end_label: '$1.25M goal',
+          booked_label: '$269K booked', projection: { pct: 100, label: '', over_target: true, tooltip: 'Run-rate landing $1.37M' },
+        },
+      },
+      executive_kpis: [
+        { id: 'kpi_pace', label_role: 'Bookings', label_subject: 'QTD', value: '$269K', metric: 'bookings_pace' },
+        { id: 'kpi_cov', label_role: 'Pipeline coverage', label_subject: 'vs remaining', value: '5.5x', metric: 'coverage' },
+      ],
+      cards: {
+        bookings_pace: {
+          title: 'Bookings pace',
+          headline: 'On pace vs Q3',
+          table_label: 'Bookings pace table',
+          charts: [],
+          table: { columns: [{ key: 'day', label: 'Day' }], rows: [] },
+        },
+        coverage: {
+          title: 'Pipeline coverage',
+          headline: '5.5x coverage',
+          table_label: 'Coverage table',
+          charts: [],
+          table: { columns: [{ key: 'rep', label: 'Rep' }], rows: [] },
+        },
+      },
+    },
+    ...extraPkg._root,
+  });
+
+  // 1. Live single-tab owner (with callServerTool + sendMessage): 0 .view-toolbar-row, non-clickable coverage KPI, clickable pace KPI, 'Table' toggle, '$1.37M pace' projection label, default forkops theme omits inline light vars (so dark mode works!), KPI click sets focus highlight, and 0 duplicate Done in edit-topbar
+  const dom1 = parseHTML('<!doctype html><html><body><main id="root"></main></body></html>');
+  const root1 = dom1.document.getElementById('root');
+  renderPackageV2(dom1.document, root1, makeRpBase(false, { _root: { theme: { preset: 'forkops', colors: { ...THEME_PRESETS.forkops } } } }), {
+    sendMessage: () => {},
+    callServerTool: async () => ({ isError: false, content: [{ type: 'text', text: JSON.stringify({ package: { name: 'revenue_pulse', version: 'v1', title: 'Revenue Pulse' }, views: [] }) }] }),
+  });
+  assert(!root1.style.getPropertyValue('--ink'), 'Default forkops theme must NOT stamp inline --ink light hex (would clobber dark mode)');
+  assert(!root1.style.getPropertyValue('--surface'), 'Default forkops theme must NOT stamp inline --surface light hex (would clobber dark mode)');
+  assert(!root1.style.getPropertyValue('--grid'), 'Default forkops theme must NOT stamp inline --grid light hex (would clobber dark mode)');
+  assert.equal(root1.querySelector('.view-toolbar-row'), null, 'Single-tab live owner must omit redundant floating Edit with Claude bar when masthead Edit button exists');
+  assert.equal(root1.querySelector('[data-kpi-id="kpi_pace"]').tagName, 'BUTTON', 'Mounted bookings_pace KPI must stay clickable button');
+  assert.equal(root1.querySelector('[data-kpi-id="kpi_cov"]').tagName, 'DIV', 'Unmounted coverage KPI must render as static div (no dead click)');
+  root1.querySelector('[data-kpi-id="kpi_pace"]').click();
+  assert.equal(root1.querySelector('[data-metric="bookings_pace"]').getAttribute('data-kpi-focused'), 'true', 'Clicking mounted KPI must mark target card for visual focus feedback');
+  assert.equal(root1.querySelector('.deals-toggle')?.textContent, 'Table', 'Bookings pace toggle must say Table, not Deals');
+  assert.equal(root1.querySelector('.fo-pace__projlabel')?.textContent, '$1.37M pace', 'Empty projection.label must derive short pace label from hero.ledger');
+  // Enter Edit Mode -> masthead button is Done, .edit-topbar omits duplicate Done
+  root1.querySelector('.edit-mode-button').click();
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(root1.querySelector('.edit-topbar [data-edit-action="done"]'), null, 'Edit topbar must not duplicate masthead Done button');
+
+  // 2. When coverage card IS mounted in viewDef.blocks, coverage KPI automatically becomes clickable BUTTON
+  const dom2 = parseHTML('<!doctype html><html><body><main id="root"></main></body></html>');
+  const root2 = dom2.document.getElementById('root');
+  renderPackageV2(dom2.document, root2, makeRpBase(true), { sendMessage: () => {} });
+  assert.equal(root2.querySelector('[data-kpi-id="kpi_cov"]').tagName, 'BUTTON');
+  assert(root2.querySelector('.view-toolbar-row'), 'Chat-only host without callServerTool preserves fallback Edit with Claude bar');
+
+  // 3. demo_public omits redundant fork/ops wordmark + / separator + Demo badge while keeping package title & v1 pill
+  const dom3 = parseHTML('<!doctype html><html><body><main id="root"></main></body></html>');
+  const root3 = dom3.document.getElementById('root');
+  renderPackageV2(dom3.document, root3, makeRpBase(false, { _root: { is_demo: true, demo_public: true } }));
+  assert(root3.querySelector('.pkg-header').classList.contains('is-demo-public'));
+  assert.equal(root3.querySelector('.fo-wordmark'), null);
+  assert.equal(root3.querySelector('.fo-masthead__sep'), null);
+  assert(!root3.querySelector('.fo-masthead').textContent.includes('Demo'));
+  assert(root3.querySelector('.fo-masthead').textContent.includes('Revenue Pulse'));
+
+  // 4. P2 #13: Package switcher renders active package cleanly when listPackages() returns []
+  const dom4 = parseHTML('<!doctype html><html><body><div id="h"></div></body></html>');
+  const sw = mountPackageSwitcher(dom4.document, {
+    currentSlug: 'revenue_pulse',
+    buttonLabel: 'Revenue Pulse',
+    listPackages: async () => [],
+  });
+  dom4.document.getElementById('h').append(sw.element);
+  sw.element.querySelector('.pkg-switcher-trigger').click();
+  await new Promise(r => setTimeout(r, 10));
+  assert(!sw.element.textContent.includes('No packages available yet.'));
+  assert(sw.element.textContent.includes('Revenue Pulse') && sw.element.textContent.includes('Active'));
+
+  // 5. P0 #5: Focus hygiene skips programmatic .focus() when navigator.userActivation.isActive === false, and focuses when isActive === true
+  const dom5 = parseHTML('<!doctype html><html><body><div id="mount"></div><section id="det"></section></body></html>');
+  let focusCalls = 0;
+  const fakeView = { navigator: { userActivation: { isActive: false } } };
+  Object.defineProperty(dom5.document, 'defaultView', { value: fakeView, configurable: true });
+  const origCreate = dom5.document.createElement.bind(dom5.document);
+  dom5.document.createElement = (...args) => {
+    const node = origCreate(...args);
+    node.focus = () => { focusCalls += 1; };
+    return node;
+  };
+  openEvidenceDealsDrawer(dom5.document, dom5.document.getElementById('det'), {
+    view: fakeView, eyebrow: 'Bookings', groups: [{ title: 'Deals', records: [] }], recordsMap: {},
+  });
+  mountFullListView({
+    document: dom5.document, host: dom5.document.getElementById('mount'),
+    spec: { title: 'All deals', columns: [{ key: 'n', label: 'Deal' }], rows: [] },
+  });
+  assert.equal(focusCalls, 0, 'Programmatic focus must be suppressed when userActivation.isActive === false');
+  fakeView.navigator.userActivation.isActive = true;
+  openEvidenceDealsDrawer(dom5.document, dom5.document.getElementById('det'), {
+    view: fakeView, eyebrow: 'Bookings', groups: [{ title: 'Deals', records: [] }], recordsMap: {},
+  });
+  mountFullListView({
+    document: dom5.document, host: dom5.document.getElementById('mount'),
+    spec: { title: 'All deals', columns: [{ key: 'n', label: 'Deal' }], rows: [] },
+  });
+  assert.equal(focusCalls, 2, 'Focus must still run normally during active user activation');
 });
 

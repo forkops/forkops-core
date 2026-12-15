@@ -57,7 +57,7 @@ Then try asking your assistant:
 
 - *"Run `revenue_pulse` for the current quarter and explain what moved."*
 - *"Compare `ml_forecast` and `human_forecast` for this week's forecast call."*
-- *"Run `play_calling` and show the highest-dollar pipeline actions."*
+- *"Run `forecast_call` and walk through the top deals on the inspection docket."*
 
 ## Self-Hosted Single-Tenant Stack (Docker Compose + PostgreSQL 16 + HubSpot)
 
@@ -88,17 +88,16 @@ forkops-worker --once
 
 ## Official Package Suite (Apache-2.0)
 
-All 7 official packages run through the universal `run_package` tool (with `include_ui=false` headless JSON parity) and follow the lossless Git layout (`forkops.yaml`, `forkops.lock`, `config.yaml`, `context.yaml`, `AGENT.md`, `views/`, `workflows/`, `engine/`):
+All 4 official packages run through the universal `run_package` tool (with `include_ui=false` headless JSON parity) and follow the lossless Git layout (`forkops.yaml`, `forkops.lock`, `config.yaml`, `context.yaml`, `AGENT.md`, `views/`, `workflows/`, `engine/`):
 
 | Package | Description |
 | --- | --- |
 | [`revenue_pulse@v1`](packages/revenue_pulse/) | Executive quota pacing, What Moved bridge, STLQ and dynamic Q+1 forward coverage, sales trends, and win-rate diagnostics |
 | [`ml_forecast@v1`](packages/ml_forecast/) | Empirical Bayes stage+slip quarter-end landing distribution (P10/P50/P90), create-and-close composite, deal risk scoring, and backtesting |
 | [`human_forecast@v1`](packages/human_forecast/) | Arbitrary N-layer human forecast roll-up, cascading cadence deadlines, manager overrides, WoW waterfall, and accuracy tracking |
-| [`play_calling@v1`](packages/play_calling/) | Dollar-ranked GTM signal detection (stalled commits, serial slippers, Q+1 gaps, rep coaching) and forkable SQL plays |
-| [`mbr_qbr@v1`](packages/mbr_qbr/) | Governed Monthly/Quarterly Business Review deck with executive scorecard, revenue bridges, funnel dwell, and rep dispersion |
-| [`forecast_call@v1`](packages/forecast_call/) | Weekly Forecast Call composite orchestrator joining Pulse, ML, Human, Play Calling, and MBR/QBR with 3-phase BYO-token workflows |
-| [`territory_design@v1`](packages/territory_design/) | Open-pipeline territory balance diagnostics, imbalance ratios, and constrained rebalancing scenarios |
+| [`forecast_call@v1`](packages/forecast_call/) | Weekly Forecast Call composite orchestrator joining Revenue Pulse, ML Forecast, Human Forecast, and deal inspection signals with 3-phase BYO-token workflows |
+
+*Coming soon: Play Calling, MBR / QBR, and Territory Design.*
 
 ## CLI & Server Entrypoints
 
