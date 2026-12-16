@@ -2000,7 +2000,7 @@ test('v1.1.3: Calibrated Capsule + Live Scrub, Soft Backplate Seals, Schedule ca
   host.querySelector('[data-go="roll"]').click();
   host.querySelector('[data-go="detail:vp_west"]').click();
   assert.ok(host.querySelector('.av-title .fo-av--lg'));
-  assert.ok(host.querySelector('.bp-box .cap-card .cap-svg'));
+  assert.ok(host.querySelector('.bp-box .cap-card .cap-rail'));
   assert.equal(host.querySelectorAll('.cap-ledger .cap-cell').length, 4);
   assert(host.querySelector('.cap-flank').textContent.includes('Worst Case'));
   assert(host.querySelector('.cap-flank').textContent.includes('Best Case'));
@@ -2059,4 +2059,95 @@ test('v1.1.3: Calibrated Capsule + Live Scrub, Soft Backplate Seals, Schedule ca
   cDom.host.querySelector('[data-go="detail:vp_west"]').click();
   assert.equal(cDom.host.querySelector('.cap-lbl').textContent, 'Commit');
   cCtrl.destroy();
+});
+
+test('v1.1.4: Option 2 inline tree expand in Team roll-up + Option 3 1:1 Calibrated Capsule live hero swap & Soft Backplate mini-tile', () => {
+  // Build a 14-node org (>12 triggers Leaders/Overdue/All tabs): Dana -> Ellis (6 reps), Leila (2 reps), Nate (2 reps)
+  const nodes = [
+    { node_key: 'cro', parent_node_key: null, layer_depth: 0, dfs_order: 0, node_type: 'rollup', display_name: 'Dana Voss · CRO', layer_label: 'CRO', owner_email: 'cro@acme.io', closed_won_qtd: 1860000, commit_amount: 4200000, most_likely_amount: 4720000, best_case_amount: 5300000, model_p50: 4630000, quota: 5000000, manager_override_delta: -72000, submission_status: 'submitted_on_time', has_submission: true, children_rollup_most_likely: 4792000, children_submitted_count: 3, children_total_count: 3 },
+    { node_key: 'vp_comm', parent_node_key: 'cro', layer_depth: 1, dfs_order: 1, node_type: 'rollup', display_name: 'Ellis Park · Commercial & Strategic', layer_label: 'VP', owner_email: 'ellis@acme.io', closed_won_qtd: 0, commit_amount: 91000, most_likely_amount: 123000, best_case_amount: 174000, model_p50: 124200, quota: 210000, manager_override_delta: -6000, submission_status: 'submitted_on_time', has_submission: true, children_rollup_most_likely: 129000, children_submitted_count: 6, children_total_count: 6 },
+    ...['Harper Ruiz', 'Devon Kim', 'Priya Nair', 'Tobias Ward', 'Sienna Brooks', 'Omar Hassan'].map((nm, i) => ({
+      node_key: `c_${i}`, parent_node_key: 'vp_comm', layer_depth: 2, dfs_order: 2 + i, node_type: 'rep', display_name: nm, layer_label: 'AE', owner_email: `c${i}@acme.io`, closed_won_qtd: 0, commit_amount: 15000, most_likely_amount: 21500, best_case_amount: 29000, model_p50: 20700, quota: 35000, submission_status: 'submitted_on_time', has_submission: true,
+    })),
+    { node_key: 'vp_west', parent_node_key: 'cro', layer_depth: 1, dfs_order: 8, node_type: 'rollup', display_name: 'Leila Okonkwo · Enterprise West', layer_label: 'VP', owner_email: 'leila@acme.io', closed_won_qtd: 889700, commit_amount: 2120000, most_likely_amount: 2410000, best_case_amount: 2680000, model_p50: 2300000, quota: 2400000, manager_override_delta: -49000, submission_status: 'submitted_on_time', has_submission: true, children_rollup_most_likely: 2459000, children_submitted_count: 2, children_total_count: 2 },
+    { node_key: 'w_1', parent_node_key: 'vp_west', layer_depth: 2, dfs_order: 9, node_type: 'rep', display_name: 'Maya Chen', layer_label: 'AE', owner_email: 'maya@acme.io', closed_won_qtd: 495000, commit_amount: 1120000, most_likely_amount: 1280000, best_case_amount: 1410000, model_p50: 1180000, quota: 1200000, submission_status: 'submitted_on_time', has_submission: true },
+    { node_key: 'w_2', parent_node_key: 'vp_west', layer_depth: 2, dfs_order: 10, node_type: 'rep', display_name: 'Jordan Patel', layer_label: 'AE', owner_email: 'jordan@acme.io', closed_won_qtd: 394700, commit_amount: 1000000, most_likely_amount: 1179000, best_case_amount: 1270000, model_p50: 1120000, quota: 1200000, submission_status: 'submitted_on_time', has_submission: true },
+    { node_key: 'vp_east', parent_node_key: 'cro', layer_depth: 1, dfs_order: 11, node_type: 'rollup', display_name: 'Nate Crowley · Enterprise East', layer_label: 'VP', owner_email: 'nate@acme.io', closed_won_qtd: 974300, commit_amount: 1985000, most_likely_amount: 2260000, best_case_amount: 2530000, model_p50: 2210000, quota: 2350000, manager_override_delta: -82000, submission_status: 'submitted_on_time', has_submission: true, children_rollup_most_likely: 2342000, children_submitted_count: 2, children_total_count: 2 },
+    { node_key: 'e_1', parent_node_key: 'vp_east', layer_depth: 2, dfs_order: 12, node_type: 'rep', display_name: 'Claire Lin', layer_label: 'AE', owner_email: 'claire@acme.io', closed_won_qtd: 510000, commit_amount: 1020000, most_likely_amount: 1180000, best_case_amount: 1290000, model_p50: 1130000, quota: 1200000, submission_status: 'submitted_on_time', has_submission: true },
+    { node_key: 'e_2', parent_node_key: 'vp_east', layer_depth: 2, dfs_order: 13, node_type: 'rep', display_name: 'Marcus Bell', layer_label: 'AE', owner_email: 'marcus@acme.io', closed_won_qtd: 464300, commit_amount: 965000, most_likely_amount: 1162000, best_case_amount: 1240000, model_p50: 1080000, quota: 1150000, submission_status: 'submitted_on_time', has_submission: true },
+  ];
+  const payload = {
+    package: { name: 'human_forecast', version: 'v1', role: 'owner' },
+    views: [{ id: 'rollup_overview', mode: 'native' }],
+    outputs: [
+      { id: 'rollup_summary', rows: [{ fiscal_period: 'FY27 Q4', cycle_label: 'Week 7', cycle_week_index: 7, submitted_nodes: 14, total_nodes: 14, overdue_nodes: 0, stale_nodes: 0, actor_scope_tier: 'org', actor_node_key: 'cro' }] },
+      { id: 'hierarchy_rollup', rows: nodes },
+    ],
+    diagnostics: { can_write: true },
+  };
+  const { window, doc, host } = makeDom();
+  const ctrl = renderForecastSurface(doc, host, payload);
+
+  // 1) Option 2 inline tree expand: Leaders tab shows 4 leaders, NO caret on Dana (her VPs are already visible), carets + counts on Ellis (6), Leila (2), Nate (2)
+  host.querySelector('[data-go="roll"]').click();
+  assert.equal(host.querySelectorAll('.rows .roll.row').length, 4);
+  assert.equal(host.querySelector('[data-go="rtog:cro"]'), null, 'Dana Voss must not duplicate already-visible VP rows');
+  assert.ok(host.querySelector('[data-go="rtog:vp_comm"]'), 'Ellis Park must expose inline expand caret');
+  assert.equal(host.querySelector('[data-go="detail:vp_comm"] .rcnt').textContent, '6');
+
+  // Expand Ellis Park inline -> 4 + 6 = 10 rows with 6 .is-child rows right below Ellis
+  host.querySelector('[data-go="rtog:vp_comm"]').click();
+  const expRows = [...host.querySelectorAll('.rows .roll.row')];
+  assert.equal(expRows.length, 10);
+  assert.equal(host.querySelectorAll('.rows .roll.row.is-child').length, 6);
+  assert.ok(host.querySelector('[data-go="detail:vp_comm"].is-open'));
+  assert.equal(expRows[2].querySelector('.who-txt b').textContent, 'Harper Ruiz');
+
+  // Click into Harper Ruiz detail, then Back -> Ellis stays expanded!
+  expRows[2].click();
+  assert.equal(host.querySelector('h2').textContent, 'Harper Ruiz');
+  // Rep detail Col 3 is Quota (data-cap="quota") and focuses live hero swap
+  const qCell = host.querySelector('.cap-cell[data-cap="quota"]');
+  assert.ok(qCell);
+  qCell.dispatchEvent(new window.Event('focusin', { bubbles: true }));
+  assert.equal(host.querySelector('.cap-lbl').textContent, 'Quota Target');
+  assert.equal(host.querySelector('.cap-hero').textContent, '$35K');
+  assert.ok(qCell.classList.contains('is-on'));
+  qCell.dispatchEvent(new window.Event('focusout', { bubbles: true }));
+  assert.equal(host.querySelector('.cap-lbl').textContent, 'Most Likely');
+
+  host.querySelector('[data-go="back"]').click();
+  assert.equal(host.querySelectorAll('.rows .roll.row.is-child').length, 6, 'Back returns with Ellis still expanded');
+
+  // 2) Option 3 Calibrated Capsule on Ellis Park: close Model ($124.2K) vs Most Likely ($123K) sets .is-close; live hero swap on track & ledger cells
+  host.querySelector('[data-go="detail:vp_comm"]').click();
+  const card = host.querySelector('.cap-card.has-dim');
+  assert.ok(card, 'Option 3 spotlight-dim cap-card must mount');
+  assert.ok(card.querySelector('.cap-rail .c-dot'), '1:1 HTML/CSS Most Likely dot must render');
+  assert.ok(card.querySelector('.cap-rail .c-md-h.is-close .c-dia'), 'Close Model diamond must tuck cleanly via .is-close');
+  assert.equal(card.querySelector('.cap-svg'), null, 'Stretched SVG capsule must be retired');
+
+  // Hover/focus Model diamond -> swaps Hero to Model P50 ($124.2K) & lights up Model Soft Backplate mini-tile
+  const mdHit = card.querySelector('.c-md-h[data-cap="model"]');
+  mdHit.dispatchEvent(new window.Event('pointerover', { bubbles: true }));
+  assert.equal(card.getAttribute('data-hi'), 'model');
+  assert.equal(card.querySelector('.cap-lbl').textContent, 'Model P50');
+  assert.equal(card.querySelector('.cap-hero').textContent, '$124.2K');
+  assert.ok(card.querySelector('.cap-cell[data-cap="model"].is-on'));
+
+  // Hover Team sum ledger cell -> swaps Hero to Team Sum ($129K) & spotlights capsule range
+  const tmCell = card.querySelector('.cap-cell[data-cap="team"]');
+  tmCell.dispatchEvent(new window.Event('pointerover', { bubbles: true }));
+  assert.equal(card.getAttribute('data-hi'), 'team');
+  assert.equal(card.querySelector('.cap-lbl').textContent, 'Team Sum');
+  assert.equal(card.querySelector('.cap-hero').textContent, '$129K');
+  assert.ok(tmCell.classList.contains('is-on'));
+
+  // Leave card -> restores Most Likely ($123K) cleanly
+  tmCell.dispatchEvent(new window.Event('pointerout', { bubbles: true }));
+  assert.equal(card.getAttribute('data-hi'), null);
+  assert.equal(card.querySelector('.cap-lbl').textContent, 'Most Likely');
+  assert.equal(card.querySelector('.cap-hero').textContent, '$123K');
+  assert.equal(card.querySelectorAll('.cap-cell.is-on').length, 0);
+  ctrl.destroy();
 });

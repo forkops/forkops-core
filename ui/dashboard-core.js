@@ -13,13 +13,13 @@ import {
 import { mountFullListView, mountPipelineBridge, mountStoryDrill, readInitialDrill } from './drilldown.js';
 import { mountPackageSwitcher } from './package-switcher.js';
 import { openEvidenceDealsDrawer } from './shared/deals-drawer.js';
-import { bindOverflowTooltips, btn as makeBtn, el as makeEl, on, positionPopover, safeFocus } from './shared/dom.js';
+import { AE, AH, AL, AP, bindOverflowTooltips, btn as makeBtn, el as makeEl, isArr, on, positionPopover, sa, safeFocus } from './shared/dom.js';
 import { formatRefreshNotice, dispatchChatPrompt } from './shared/format.js';
 import { createEditButton, createFeedbackItem, createFullscreenButton, createMoreMenu, createRefreshButton, normalizeDisplayModeControl, readWordmarkUri, renderCustomOrForkOpsBrand } from './shared/header.js';
 import { createSyncPoller, renderRefreshNotice } from './shared/sync-poller.js';
 
 const NS = 'http://www.w3.org/2000/svg';
-const [AL, AH, AP, AE, CLK] = 'aria-label|aria-hidden|aria-pressed|aria-expanded|click'.split('|');
+const CLK = 'click';
 const cleanups = new WeakMap();
 const S = s => new Set(s.split(' '));
 export const TAGS = S('rect circle line text polyline path');
@@ -101,7 +101,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
   let focusedTooltip, visibleTooltip, activeHighlight, activeTouchMark = null, activePopoverClose = null, activePopoverReposition = null, pinnedUiTipTrigger = null;
 
   const uiTip = el('p', '', 'tooltip ui-tooltip', { role: 'tooltip', [AH]: 'true' });
-  const hideUiTip = () => { uiTip.classList.remove('is-visible'); uiTip.setAttribute(AH, 'true'); pinnedUiTipTrigger = null; };
+  const hideUiTip = () => { uiTip.classList.remove('is-visible'); sa(uiTip, AH, 'true'); pinnedUiTipTrigger = null; };
   const hideTooltips = () => {
     visibleTooltip?.classList.remove('is-visible'); activeHighlight?.classList.remove('is-active');
     visibleTooltip = activeHighlight = undefined; activeTouchMark = null; hideUiTip();
@@ -142,7 +142,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     hideTooltips();
     setTooltipLines(uiTip, content);
     placeTooltip(uiTip, root, trigger, true, 360);
-    uiTip.classList.add('is-visible'); uiTip.setAttribute(AH, 'false');
+    uiTip.classList.add('is-visible'); sa(uiTip, AH, 'false');
     pinnedUiTipTrigger = pin ? trigger : null;
   };
 
@@ -177,7 +177,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
 
   const svgEl = (tag, attrs = {}) => {
     const n = document.createElementNS(NS, tag);
-    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+    for (const [k, v] of Object.entries(attrs)) sa(n, k, String(v));
     return n;
   };
   let hatchMounted = false;
@@ -210,7 +210,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     return lbl;
   }
 
-  const isStoryBlock = Boolean(data.hero && Array.isArray(data.hero.ledger));
+  const isStoryBlock = Boolean(data.hero && isArr(data.hero.ledger));
   const canEditGoals = data.is_owner !== false && !data.demo_public;
   const gBtn = typeof actions.openGoals === 'function' ? (lbl, cls, f = 'team') => {
     const b = button(lbl, cls, { 'aria-haspopup': 'dialog' }), ep = data.goals_entry_points;
@@ -272,13 +272,13 @@ export function renderDashboardCore(document, root, data, actions = {}) {
         || (k === 'd' && shape.kind === 'path' && typeof v === 'string' && v.length <= 4000 && PATH_D_RE.test(v));
       if (!ok) throw new Error('Invalid shape attribute');
       if ((k === 'fill' || k === 'stroke') && Object.hasOwn(DEFAULT_HEX_TO_TOKEN, v)) {
-        mark.setAttribute('data-' + k + '-token', DEFAULT_HEX_TO_TOKEN[v]);
-        mark.setAttribute(k, mapThemeColor(v, themeStateObj.activeTheme.colors));
-      } else mark.setAttribute(k, String(v));
+        sa(mark, 'data-' + k + '-token', DEFAULT_HEX_TO_TOKEN[v]);
+        sa(mark, k, mapThemeColor(v, themeStateObj.activeTheme.colors));
+      } else sa(mark, k, String(v));
     }
     if (shape.text !== undefined) mark.textContent = string(shape.text);
-    if (shape.series) mark.setAttribute('data-series', shape.series);
-    if (shape.legend) mark.setAttribute('data-legend-series', shape.legend);
+    if (shape.series) sa(mark, 'data-series', shape.series);
+    if (shape.legend) sa(mark, 'data-legend-series', shape.legend);
     return mark;
   };
 
@@ -346,9 +346,9 @@ export function renderDashboardCore(document, root, data, actions = {}) {
       renderRefreshNotice(document, refreshNotice, nextState);
       if (refreshBtn) {
         const busy = refreshInFlight || Boolean(nextState.syncing);
-        if (busy) refreshBtn.setAttribute('aria-busy', 'true');
+        if (busy) sa(refreshBtn, 'aria-busy', 'true');
         else refreshBtn.removeAttribute('aria-busy');
-        refreshBtn.setAttribute(AL, refreshInFlight ? 'Refreshing…' : nextState.syncing ? 'Syncing in background…' : 'Refresh');
+        sa(refreshBtn, AL, refreshInFlight ? 'Refreshing…' : nextState.syncing ? 'Syncing in background…' : 'Refresh');
       }
       if (nextState.text) announce.textContent = nextState.text;
     },
@@ -404,14 +404,14 @@ export function renderDashboardCore(document, root, data, actions = {}) {
       if (refreshBtn.disabled) return;
       syncPoller.cancel({ clearNotice: true });
       refreshInFlight = true;
-      refreshBtn.disabled = true; refreshBtn.setAttribute('aria-busy', 'true'); refreshBtn.setAttribute(AL, 'Refreshing…');
+      refreshBtn.disabled = true; sa(refreshBtn, 'aria-busy', 'true'); sa(refreshBtn, AL, 'Refreshing…');
       refreshError.hidden = true; refreshError.textContent = '';
       announce.textContent = 'Refreshing Revenue Pulse with latest synced data…';
       try {
         const res = await actions.refresh();
         refreshInFlight = false;
         if (refreshBtn.isConnected) {
-          refreshBtn.disabled = false; refreshBtn.removeAttribute('aria-busy'); refreshBtn.setAttribute(AL, 'Refresh');
+          refreshBtn.disabled = false; refreshBtn.removeAttribute('aria-busy'); sa(refreshBtn, AL, 'Refresh');
           const outcome = res && typeof res === 'object' ? (res.refresh_outcome ?? (typeof res.status === 'string' ? res : null)) : null;
           if (outcome) {
             syncPoller.startFromOutcome(outcome);
@@ -426,7 +426,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
       catch (err) {
         refreshInFlight = false;
         if (refreshBtn.isConnected) {
-          refreshBtn.disabled = false; refreshBtn.removeAttribute('aria-busy'); refreshBtn.setAttribute(AL, 'Refresh');
+          refreshBtn.disabled = false; refreshBtn.removeAttribute('aria-busy'); sa(refreshBtn, AL, 'Refresh');
           const msg = typeof err?.message === 'string' && err.message ? err.message : 'Could not refresh Revenue Pulse. Ask Claude to run it again.';
           refreshError.textContent = msg; refreshError.hidden = false; announce.textContent = msg;
         }
@@ -478,7 +478,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     const canFs = displayModeCtrl.canFullscreen();
     if (canFs && !fullscreenBtnCtrl) {
       fullscreenBtnCtrl = createFullscreenButton(document, displayModeCtrl, { menuItem: true });
-      fullscreenBtnCtrl.button.setAttribute('role', 'menuitem');
+      sa(fullscreenBtnCtrl.button, 'role', 'menuitem');
       fullscreenBtnCtrl.button.classList.add('menu-item');
       if (more?.menu) {
         more.menu.prepend(fullscreenBtnCtrl.button);
@@ -519,7 +519,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     const cal = data.calibration, calBar = el('section', '', 'fo-calibration-bar', { role: 'status', [AL]: 'Workspace calibration' });
     const copy = div('fo-calibration-bar__copy');
     copy.append(sp('Assumptions', 'fo-calibration-bar__eyebrow'), sp(cal.summary, 'fo-calibration-bar__summary'));
-    if (Array.isArray(cal.assumptions) && cal.assumptions.length) {
+    if (isArr(cal.assumptions) && cal.assumptions.length) {
       const details = sp('Details', 'fo-calibration-bar__details', { tabindex: '0' });
       attachTooltip(details, () => cal.assumptions.join(' · '), { tapToggle: true });
       copy.append(details);
@@ -538,13 +538,13 @@ export function renderDashboardCore(document, root, data, actions = {}) {
         const b = button(lbl, 'fo-cal-pill' + (m === curFy ? ' is-active' : ''), { [AP]: String(m === curFy) });
         on(b, CLK, () => {
           pending.fiscal_year_start_month = m;
-          for (const x of fyBtns) { x.classList.toggle('is-active', x === b); x.setAttribute(AP, String(x === b)); }
+          for (const x of fyBtns) { x.classList.toggle('is-active', x === b); sa(x, AP, String(x === b)); }
         });
         fyGrp.append(b);
         return b;
       });
       quick.append(fyGrp);
-      const topQ = Array.isArray(cal.questions) ? cal.questions[0] : null;
+      const topQ = isArr(cal.questions) ? cal.questions[0] : null;
       if (topQ?.options?.length) {
         const qGrp = div('fo-cal-grp');
         qGrp.append(sp(topQ.topic + ':', 'fo-cal-lbl'));
@@ -552,7 +552,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
           const b = button(o.label, 'fo-cal-pill', { [AP]: 'false' });
           on(b, CLK, () => {
             Object.assign(pending, o.patch);
-            for (const x of qBtns) { x.classList.toggle('is-active', x === b); x.setAttribute(AP, String(x === b)); }
+            for (const x of qBtns) { x.classList.toggle('is-active', x === b); sa(x, AP, String(x === b)); }
           });
           qGrp.append(b);
           return b;
@@ -849,7 +849,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
   }
 
   let execStrip = null;
-  if (Array.isArray(data.executive_kpis) && data.executive_kpis.length) {
+  if (isArr(data.executive_kpis) && data.executive_kpis.length) {
     const isFlatKpis = Boolean(data.executive_kpis[0]?.label_role);
     if (isFlatKpis) {
       execStrip = el('section', '', 'fo-kpis', { [AL]: 'Key metrics', 'data-count': String(data.executive_kpis.length) });
@@ -896,7 +896,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
         const canFocus = Boolean(kpi.metric && data.cards[kpi.metric]), tone = kpi.tone || 'neutral';
         const item = button('', canFocus ? 'exec-kpi is-interactive' : 'exec-kpi', { 'data-kpi-id': kpi.id, 'data-tone': tone });
         item.append(sp(kpi.label, 'exec-kpi-label'));
-        const valRow = div('exec-kpi-row'), detailed = Array.isArray(kpi.rows);
+        const valRow = div('exec-kpi-row'), detailed = isArr(kpi.rows);
         valRow.append(el('strong', kpi.value, kpi.value === 'Unavailable' ? 'exec-kpi-value unavailable-value' : 'exec-kpi-value'));
         if (kpi.delta && !detailed) valRow.append(sp(kpi.delta, 'exec-kpi-delta is-' + tone));
         item.append(valRow);
@@ -911,7 +911,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
   }
 
   let attentionStrip = null;
-  if (Array.isArray(data.attention_signals) && data.attention_signals.length) {
+  if (isArr(data.attention_signals) && data.attention_signals.length) {
     if (isStoryBlock) {
       attentionStrip = el('section', '', 'fo-signals', { [AL]: 'Watchouts' });
       attentionStrip.append(sp('Watchouts', 'fo-signals__lead'));
@@ -956,7 +956,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
 
   let recStrip = null;
   if (data.is_owner !== false && typeof actions.sendMessage === 'function'
-      && Array.isArray(data.recommended_views) && data.recommended_views.length) {
+      && isArr(data.recommended_views) && data.recommended_views.length) {
     const recTone = { forecast_risk: 'risk', deal_rescue: 'risk', next_quarter_cliff: 'watch', operating_leverage: 'good', strategic_shift: 'shift' };
     const tr = v => v?.trim() || '';
     recStrip = el('section', '', 'fo-recs', { [AL]: 'Outlook and levers' });
@@ -967,7 +967,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     for (const rec of data.recommended_views.slice(0, 3)) {
       const tone = recTone[rec.category] || '';
       const btn = button('', 'fo-rec' + (tone ? ' is-' + tone : ''), { 'data-rec-id': rec.id });
-      if (rec.category) btn.setAttribute('data-category', rec.category);
+      if (rec.category) sa(btn, 'data-category', rec.category);
       const rawCta = tr(rec.cta_label) || 'Model levers';
       const ctaLabel = rawCta.endsWith('↗') ? rawCta : rawCta + ' ↗';
       const act = sp(ctaLabel, 'fo-rec__act');
@@ -1053,14 +1053,14 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     hideTooltips(); closePopovers(); closeDetails(false);
     for (const s of states) {
       s.section.hidden = !!metric && s.metric !== metric;
-      s.nav.setAttribute(AP, String(s.metric === metric));
+      sa(s.nav, AP, String(s.metric === metric));
       s.focus.textContent = s.metric === metric ? '← Overview' : 'Explore ↗';
-      s.focus.setAttribute(AL, s.metric === metric ? 'Back to overview' : 'Explore ' + s.card.title);
+      sa(s.focus, AL, s.metric === metric ? 'Back to overview' : 'Explore ' + s.card.title);
     }
     hideOverview(!!metric);
     if (align) scrollTo(toolbar, 'start');
     reveal(grid);
-    overview.setAttribute(AP, String(!metric));
+    sa(overview, AP, String(!metric));
     root.classList.toggle('is-focused', !!metric);
     announce.textContent = metric ? ('Exploring ' + data.cards[metric].title + '. Same saved run and metric definitions.') : 'Showing the complete dashboard.';
   }
@@ -1142,7 +1142,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     let popoverPinned = false, suppressFocusOpen = false, infoPtrType = '';
     const closeThisPopover = (restore = false) => {
       popover.hidden = true; popover.style.left = popover.style.right = popover.style.maxWidth = '';
-      popoverPinned = false; infoBtn.setAttribute(AE, 'false');
+      popoverPinned = false; sa(infoBtn, AE, 'false');
       if (activePopoverClose === closeThisPopover) { activePopoverClose = null; activePopoverReposition = null; }
       if (restore) { suppressFocusOpen = true; safeFocus(infoBtn, { preventScroll: true }); suppressFocusOpen = false; }
     };
@@ -1153,7 +1153,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
       const align = () => positionPopover(infoBtn, popover, { preferAlign: 'right' });
       align();
       if (pin) popoverPinned = true;
-      infoBtn.setAttribute(AE, 'true');
+      sa(infoBtn, AE, 'true');
       activePopoverClose = closeThisPopover;
       activePopoverReposition = align;
     };
@@ -1186,7 +1186,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
         const chip = button('', 'kpi-chip metric-stat' + (st.value === 'Unavailable' || st.value === '—' ? ' unavailable-value' : ''));
         chip.append(sp(st.label, 'stat-label'), el('strong', st.value, 'stat-value'));
         const tip = st.tooltip || [st.context, st.detail].filter(Boolean).join('\n');
-        if (tip) { chip.setAttribute(AL, st.label + ' ' + st.value + ' — ' + tip.replace(/\n/g, ' · ')); attachTooltip(chip, () => tip, { tapToggle: true }); }
+        if (tip) { sa(chip, AL, st.label + ' ' + st.value + ' — ' + tip.replace(/\n/g, ' · ')); attachTooltip(chip, () => tip, { tapToggle: true }); }
         stats.append(chip);
       }
       stats.hidden = !stats.childElementCount;
@@ -1206,7 +1206,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
             if (tip) attachTooltip(opt, () => tip, { tapToggle: false });
             on(opt, CLK, () => {
               choose(choice);
-              for (const x of toggles) x.button.setAttribute(AP, String(x.id === choice.id));
+              for (const x of toggles) sa(x.button, AP, String(x.id === choice.id));
               announce.textContent = card.title + ': ' + choice.label + '. Server-computed view and headline selected.';
             });
             toggles.push({ id: choice.id, button: opt }); toggle.append(opt);
@@ -1275,7 +1275,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
       const loadCustomRange = typeof actions.loadMovementRange === 'function'
         ? async (req) => {
             const res = await actions.loadMovementRange(req);
-            if (!res || typeof res !== 'object' || !res.window || !['ready', 'zero', 'cant_compute', 'syncing'].includes(res.window.state) || !Array.isArray(res.window.buckets)) {
+            if (!res || typeof res !== 'object' || !res.window || !['ready', 'zero', 'cant_compute', 'syncing'].includes(res.window.state) || !isArr(res.window.buckets)) {
               throw new Error('Invalid custom movement range response.');
             }
             return res;
@@ -1383,20 +1383,20 @@ export function renderDashboardCore(document, root, data, actions = {}) {
             if (shape.legend && !shape.toggle_series) track(legendMarks, shape.legend, mark);
             let highlight, anchor = mark;
             if (shape.interaction) {
-              mark.setAttribute('class', 'hit-target ' + shape.interaction + '-target');
+              sa(mark, 'class', 'hit-target ' + shape.interaction + '-target');
               highlight = svgEl('g', { class: `chart-highlight ${shape.interaction}-highlight`, [AH]: 'true' });
               for (const item of shape.highlight) { const hMark = chartMark(item); track(seriesMarks, item.series, hMark); highlight.append(hMark); }
               if (shape.interaction === 'row' || shape.interaction === 'column') svg.prepend(highlight); else svg.append(highlight);
-              if (shape.anchor) { anchor = chartMark({ kind: 'rect', attrs: shape.anchor }); anchor.setAttribute('class', 'tooltip-anchor'); svg.append(anchor); }
+              if (shape.anchor) { anchor = chartMark({ kind: 'rect', attrs: shape.anchor }); sa(anchor, 'class', 'tooltip-anchor'); svg.append(anchor); }
             }
             if (shape.toggle_series) {
               const id = shape.toggle_series, label = shape.toggle_label || id;
-              for (const [k, v] of [['class', 'hit-target legend-toggle'], ['role', 'button'], ['tabindex', 0], [AP, 'true'], [AL, 'Toggle ' + label]]) mark.setAttribute(k, String(v));
+              for (const [k, v] of [['class', 'hit-target legend-toggle'], ['role', 'button'], ['tabindex', 0], [AP, 'true'], [AL, 'Toggle ' + label]]) sa(mark, k, String(v));
               on(mark, CLK, e => { e.stopPropagation(); toggleSeriesById(id, label, mark); });
               on(mark, 'keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleSeriesById(id, label, mark); } });
             }
             if (shape.tooltip) {
-              mark.setAttribute('tabindex', '0'); mark.setAttribute(AL, shape.tooltip);
+              sa(mark, 'tabindex', '0'); sa(mark, AL, shape.tooltip);
               let markPtrType = '';
               on(mark, 'pointerdown', e => { markPtrType = e.pointerType || ''; });
               const show = () => {
@@ -1416,7 +1416,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
               on(mark, 'blur', () => { focusedTooltip = undefined; if (activeTouchMark !== mark) hide(); });
               const row = rowsById.get(shape.row);
               if (row) {
-                mark.setAttribute('role', 'button');
+                sa(mark, 'role', 'button');
                 on(mark, CLK, e => {
                   if (markPtrType === 'touch') {
                     e.stopPropagation();
@@ -1455,7 +1455,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
       for (const r of scorecard.rows) {
         const rowEl = el('tr', '', r.is_total ? 'fo-total is-team' : ''), nameTd = el('td');
         const boundRow = r.row_id ? rowsById.get(r.row_id) : null;
-        const openIds = Array.isArray(r.open_ids) ? r.open_ids : [];
+        const openIds = isArr(r.open_ids) ? r.open_ids : [];
         const hasOpen = openIds.length > 0, hasClosed = Boolean(boundRow?.evidence?.length);
         if (!r.is_total && (hasOpen || hasClosed)) {
           const rbtn = button(r.name, 'row-button', { [AL]: 'Source deals for ' + r.name });
@@ -1532,14 +1532,14 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     }
     const setDealsOpen = (isOpen) => {
       disclosure.open = isOpen; disclosure.hidden = slot.display === 'table' ? false : !isOpen;
-      dealsBtn.setAttribute(AE, String(isOpen));
+      sa(dealsBtn, AE, String(isOpen));
       if (isOpen ? !tablePopulated : true) fillTable();
     };
     on(dealsBtn, CLK, () => { hideUiTip(); setDealsOpen(!disclosure.open); if (disclosure.open) reveal(disclosure); });
     on(tableClose, CLK, () => { setDealsOpen(false); safeFocus(dealsBtn, { preventScroll: true }); });
     on(disclosure, 'toggle', () => {
       if (slot.display !== 'table') disclosure.hidden = !disclosure.open;
-      dealsBtn.setAttribute(AE, String(disclosure.open));
+      sa(dealsBtn, AE, String(disclosure.open));
       if (disclosure.open && !tablePopulated) fillTable();
     });
     on(tableSearch, 'input', () => { searchTerm = tableSearch.value.trim().toLowerCase(); fillTable(); });
@@ -1551,8 +1551,8 @@ export function renderDashboardCore(document, root, data, actions = {}) {
           const l = a.cells[sortKey].value, r = b.cells[sortKey].value;
           return l === r ? 0 : l === null ? 1 : r === null ? -1 : (l < r ? -1 : 1) * (ascending ? 1 : -1);
         });
-        for (const h of headings) h.setAttribute('aria-sort', 'none');
-        th.setAttribute('aria-sort', ascending ? 'ascending' : 'descending'); fillTable();
+        for (const h of headings) sa(h, 'aria-sort', 'none');
+        sa(th, 'aria-sort', ascending ? 'ascending' : 'descending'); fillTable();
       });
       headings.push(th); th.append(sort); tr.append(th);
     }
@@ -1577,7 +1577,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
             });
             lensBtns.push({ id: l.id, btn: lb }); lensSeg.append(lb);
           }
-        } else for (const item of lensBtns) item.btn.setAttribute('aria-checked', String(item.id === (lens?.id || activeLensId)));
+        } else for (const item of lensBtns) sa(item.btn, 'aria-checked', String(item.id === (lens?.id || activeLensId)));
       }
       const hasUnits = Boolean(lens?.units && (lens.units.dollars || lens.units.deals));
       const activeUnit = hasUnits
@@ -1623,7 +1623,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
       if (!canShowDeals && slot.display !== 'table') setDealsOpen(false);
       chartBar.hidden = hasBridge || (!barLeft.childElementCount && dealsBtn.hidden);
       searchTerm = ''; tableSearch.value = ''; sortKey = undefined;
-      for (const h of headings) h.setAttribute('aria-sort', 'none');
+      for (const h of headings) sa(h, 'aria-sort', 'none');
       caption.textContent = choice?.scope ? (choice.label + ' · Select a row to inspect source deals.') : 'Select a row to inspect source deals.';
       const activeCharts = activeView?.charts || choice?.charts || card.charts;
       drawCharts(activeCharts); if (hasWinLenses) drawWinScorecard(activeView?.scorecard, choice?.label);
@@ -1637,7 +1637,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     const resetCard = () => {
       activeLensId = card.default_lens || 'momentum';
       for (const k of Object.keys(unitByLens)) delete unitByLens[k];
-      for (const item of toggles) item.button.setAttribute(AP, String(item.id === card.explorer.default));
+      for (const item of toggles) sa(item.button, AP, String(item.id === card.explorer.default));
       if (selector) {
         for (const o of selector.options) o.selected = false;
         [...selector.options].find(o => o.value === card.explorer.default).selected = true;

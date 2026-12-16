@@ -1,6 +1,7 @@
 // Shared Prompt-First starter chips & contextual Relevant Tweaks renderer (AC-PLT-32).
 // Reused by both the floating Prompt-First Edit bar and the post-assistant recent_edit strip.
-import { btn, el, on } from '../shared/dom.js';
+import { AL, AP, btn, el, isArr, on, sa } from '../shared/dom.js';
+const MW = 'monthly_weights', ETC = 'edit-tweak-choice', ETCS = 'edit-tweak-choices';
 import { getAdjacentLooks } from '../studio/adjacent-looks.js';
 import { validateMonthlyWeights } from './edit-assumptions.js';
 
@@ -33,7 +34,7 @@ export function buildFlipLookOp(viewId, block, opt) {
 }
 
 export function buildReorderViewOps(views, viewId, delta) {
-  const vs = Array.isArray(views) ? views : [];
+  const vs = isArr(views) ? views : [];
   const idx = vs.findIndex(v => v?.id === viewId), nxt = idx + delta;
   if (idx < 0 || nxt < 0 || nxt >= vs.length) return null;
   const order = vs.map(v => v.id);
@@ -42,7 +43,7 @@ export function buildReorderViewOps(views, viewId, delta) {
 }
 
 export function buildStarterChips({ block, views, blockScoped, extendsRp } = {}) {
-  const visTabs = (Array.isArray(views) ? views : []).filter(v => v && !v.hidden);
+  const visTabs = (isArr(views) ? views : []).filter(v => v && !v.hidden);
   if (blockScoped && block) {
     if (isSalesTrendsBlock(block)) {
       return [
@@ -85,7 +86,7 @@ export function buildStarterChips({ block, views, blockScoped, extendsRp } = {})
 }
 
 export function inferTweakControls({ scope, block, recentEdit } = {}) {
-  if (Array.isArray(recentEdit?.controls) && recentEdit.controls.length) return recentEdit.controls;
+  if (isArr(recentEdit?.controls) && recentEdit.controls.length) return recentEdit.controls;
   if (scope === 'assumptions') return ['pacing_curve'];
   if (scope === 'tabs') return ['tabs_strip'];
   if (scope === 'block' && block) {
@@ -99,7 +100,7 @@ export function inferTweakControls({ scope, block, recentEdit } = {}) {
 }
 
 function pickTopLooks(visual, limit, block) {
-  if (!Array.isArray(visual) || visual.length <= limit) return Array.isArray(visual) ? visual : [];
+  if (!isArr(visual) || visual.length <= limit) return isArr(visual) ? visual : [];
   const picked = [], seenId = new Set(), seenKind = new Set();
   const add = (opt) => { if (opt && !seenId.has(opt.id) && picked.length < limit) { seenId.add(opt.id); picked.push(opt); } };
   const cur = visual.find(o => o?.isCurrent) || (block?.kind ? visual.find(o => o?.kind === block.kind) : null);
@@ -139,20 +140,20 @@ export function renderRelevantTweaks(doc, container, opts = {}) {
   for (const key of controls) {
     if (key === 'paired_layout' && block && isSalesTrendsBlock(block)) {
       const cur = ['stacked', 'side_by_side'].includes(block.layout) ? block.layout : 'auto';
-      const seg = el(doc, 'div', '', 'edit-tweak-choices', { role: 'group', 'aria-label': 'Chart layout' });
+      const seg = el(doc, 'div', '', ETCS, { role: 'group', [AL]: 'Chart layout' });
       for (const [val, lbl] of [['auto', 'Auto'], ['stacked', 'Stacked'], ['side_by_side', 'Side by side']]) {
-        const b = btn(doc, lbl, 'edit-tweak-choice' + (cur === val ? ' is-current' : ''), { 'data-tweak-layout': val, 'aria-pressed': String(cur === val) });
+        const b = btn(doc, lbl, ETC + (cur === val ? ' is-current' : ''), { 'data-tweak-layout': val, [AP]: String(cur === val) });
         b.disabled = busy;
         on(b, 'click', () => { if (!busy && cur !== val) onPatchBlock?.(viewId, block.id, { layout: val === 'auto' ? null : val }, 'Chart layout: ' + lbl); });
         seg.append(b);
       }
       mkGroup('Layout', seg, key);
     } else if (key === 'looks' && block && looks?.visual?.length) {
-      const row = el(doc, 'div', '', 'edit-tweak-choices', { role: 'group', 'aria-label': 'Visual look' });
+      const row = el(doc, 'div', '', ETCS, { role: 'group', [AL]: 'Visual look' });
       for (const opt of pickTopLooks(looks.visual, compact ? 4 : 6, block)) {
         const isAct = Boolean(opt.isCurrent || (block.kind === 'geo_map' && !block.variant && opt.id === 'geo_albers'));
-        const lb = btn(doc, opt.label, 'edit-tweak-choice' + (isAct ? ' is-current' : ''), {
-          'data-flip-look': opt.id, 'data-flip-kind': opt.kind, 'aria-pressed': String(isAct),
+        const lb = btn(doc, opt.label, ETC + (isAct ? ' is-current' : ''), {
+          'data-flip-look': opt.id, 'data-flip-kind': opt.kind, [AP]: String(isAct),
         });
         lb.disabled = busy;
         on(lb, 'click', () => {
@@ -165,10 +166,10 @@ export function renderRelevantTweaks(doc, container, opts = {}) {
       mkGroup('Look', row, key);
     } else if (key === 'span' && block) {
       const curSp = Number.isInteger(block.span) ? block.span : 12;
-      const seg = el(doc, 'div', '', 'edit-tweak-choices', { role: 'group', 'aria-label': 'Block width' });
+      const seg = el(doc, 'div', '', ETCS, { role: 'group', [AL]: 'Block width' });
       const optsSp = compact ? [[6, '½'], [12, 'Full']] : [[4, '⅓'], [6, '½'], [8, '⅔'], [12, 'Full']];
       for (const [sv, sl] of optsSp) {
-        const sb = btn(doc, sl, 'edit-tweak-choice' + (curSp === sv ? ' is-current' : ''), { 'data-edit-span': String(sv), 'aria-pressed': String(curSp === sv) });
+        const sb = btn(doc, sl, ETC + (curSp === sv ? ' is-current' : ''), { 'data-edit-span': String(sv), [AP]: String(curSp === sv) });
         sb.disabled = busy;
         on(sb, 'click', () => { if (!busy && curSp !== sv) onPatchBlock?.(viewId, block.id, { span: sv }, `Width ${sv}/12`); });
         seg.append(sb);
@@ -176,9 +177,9 @@ export function renderRelevantTweaks(doc, container, opts = {}) {
       mkGroup('Width', seg, key);
     } else if (key === 'display' && block && looks?.organization?.display?.supported) {
       const curD = looks.organization.display.current;
-      const seg = el(doc, 'div', '', 'edit-tweak-choices', { role: 'group', 'aria-label': 'Display mode' });
+      const seg = el(doc, 'div', '', ETCS, { role: 'group', [AL]: 'Display mode' });
       for (const [dv, dl] of [['chart', 'Chart'], ['both', 'Both'], ['table', 'Table']]) {
-        const db = btn(doc, dl, 'edit-tweak-choice' + (curD === dv ? ' is-current' : ''), { 'data-tweak-display': dv, 'aria-pressed': String(curD === dv) });
+        const db = btn(doc, dl, ETC + (curD === dv ? ' is-current' : ''), { 'data-tweak-display': dv, [AP]: String(curD === dv) });
         db.disabled = busy;
         on(db, 'click', () => { if (!busy && curD !== dv) onPatchBlock?.(viewId, block.id, { display: dv }, 'Display: ' + dl); });
         seg.append(db);
@@ -186,7 +187,7 @@ export function renderRelevantTweaks(doc, container, opts = {}) {
       mkGroup('Display', seg, key);
     } else if (key === 'format' && block && looks?.formatting?.number_format?.supported && !compact) {
       const isKpi = FMT_KINDS.has(block.kind);
-      const sel = el(doc, 'select', '', 'edit-select edit-select--sm', { 'data-tweak-format': 'true', 'aria-label': 'Number format' });
+      const sel = el(doc, 'select', '', 'edit-select edit-select--sm', { 'data-tweak-format': 'true', [AL]: 'Number format' });
       sel.disabled = busy;
       const curF = isKpi ? (block.format || '') : (block.number_format || 'auto');
       for (const [fv, fl] of (isKpi ? KPI_FMTS : NUM_FMTS)) {
@@ -200,7 +201,7 @@ export function renderRelevantTweaks(doc, container, opts = {}) {
     } else if (key === 'sort_limit' && block && !compact && (looks?.organization?.sort?.supported || looks?.organization?.supportsLimit)) {
       const row = el(doc, 'div', '', 'edit-tweak-inline-row');
       if (looks.organization.sort.supported) {
-        const sel = el(doc, 'select', '', 'edit-select edit-select--sm', { 'data-tweak-sort': 'true', 'aria-label': 'Sort' });
+        const sel = el(doc, 'select', '', 'edit-select edit-select--sm', { 'data-tweak-sort': 'true', [AL]: 'Sort' });
         sel.disabled = busy;
         const curS = typeof block.sort === 'string' ? block.sort : 'none';
         for (const o of looks.organization.sort.options) { const op = el(doc, 'option', o.label); op.value = o.value; if (curS === o.value) op.selected = true; sel.append(op); }
@@ -208,14 +209,14 @@ export function renderRelevantTweaks(doc, container, opts = {}) {
         row.append(sel);
       }
       if (looks.organization.supportsLimit) {
-        const li = el(doc, 'input', '', 'edit-input edit-input--sm', { type: 'number', 'data-tweak-limit': 'true', 'aria-label': 'Top N', min: '1', max: '50', placeholder: 'Top N' });
+        const li = el(doc, 'input', '', 'edit-input edit-input--sm', { type: 'number', 'data-tweak-limit': 'true', [AL]: 'Top N', min: '1', max: '50', placeholder: 'Top N' });
         li.value = Number.isInteger(block.limit) ? String(block.limit) : ''; li.disabled = busy;
         on(li, 'change', () => { const s = li.value.trim(), n = s ? parseInt(s, 10) : null; if (s === '' || (Number.isInteger(n) && n >= 1 && n <= 50)) onPatchBlock?.(viewId, block.id, { limit: n }, 'Update limit'); });
         row.append(li);
       }
       mkGroup('Order & Top N', row, key);
     } else if (key === 'title_inline' && block && !compact) {
-      const inp = el(doc, 'input', '', 'edit-input edit-input--sm', { type: 'text', 'data-tweak-title': 'true', 'aria-label': 'Card title', maxlength: '128', placeholder: blkLabel(block) });
+      const inp = el(doc, 'input', '', 'edit-input edit-input--sm', { type: 'text', 'data-tweak-title': 'true', [AL]: 'Card title', maxlength: '128', placeholder: blkLabel(block) });
       inp.value = typeof block.title === 'string' ? block.title : ''; inp.disabled = busy;
       const commit = () => { const nv = inp.value.trim(), pv = typeof block.title === 'string' ? block.title.trim() : ''; if (nv !== pv) onPatchBlock?.(viewId, block.id, { title: nv || null }, 'Rename card'); };
       on(inp, 'keydown', e => { if (e.key === 'Enter') { e.preventDefault(); commit(); } });
@@ -223,18 +224,18 @@ export function renderRelevantTweaks(doc, container, opts = {}) {
       mkGroup('Title', inp, key);
     } else if (key === 'pacing_curve') {
       const curve = config?.pacing?.curve || config?.pacing_curve || { type: 'linear' };
-      let cType = curve.type === 'monthly_weights' ? 'monthly_weights' : 'linear';
-      let rW = (Array.isArray(curve.weights) && curve.weights.length === 3 ? curve.weights : [25, 30, 45]).map(String);
+      let cType = curve.type === MW ? MW : 'linear';
+      let rW = (isArr(curve.weights) && curve.weights.length === 3 ? curve.weights : [25, 30, 45]).map(String);
       const box = el(doc, 'div', '', 'edit-tweak-pacing');
-      const seg = el(doc, 'div', '', 'edit-tweak-choices', { role: 'group', 'aria-label': 'Pacing mode' });
-      const bLin = btn(doc, 'Linear', 'edit-tweak-choice' + (cType === 'linear' ? ' is-current' : ''), { 'data-tweak-curve': 'linear', 'aria-pressed': String(cType === 'linear') });
-      const bMon = btn(doc, 'Monthly %', 'edit-tweak-choice' + (cType === 'monthly_weights' ? ' is-current' : ''), { 'data-tweak-curve': 'monthly_weights', 'aria-pressed': String(cType === 'monthly_weights') });
+      const seg = el(doc, 'div', '', ETCS, { role: 'group', [AL]: 'Pacing mode' });
+      const bLin = btn(doc, 'Linear', ETC + (cType === 'linear' ? ' is-current' : ''), { 'data-tweak-curve': 'linear', [AP]: String(cType === 'linear') });
+      const bMon = btn(doc, 'Monthly %', ETC + (cType === MW ? ' is-current' : ''), { 'data-tweak-curve': MW, [AP]: String(cType === MW) });
       bLin.disabled = bMon.disabled = busy;
       seg.append(bLin, bMon);
 
       const wRow = el(doc, 'div', '', 'edit-tweak-weights');
       const wIns = ['M1', 'M2', 'M3'].map((lbl, i) => {
-        const inp = el(doc, 'input', '', 'edit-input edit-input--sm edit-tweak-w-in', { type: 'number', 'data-tweak-weight': String(i), 'aria-label': `Month ${i + 1} %`, min: '0', max: '100', step: 'any' });
+        const inp = el(doc, 'input', '', 'edit-input edit-input--sm edit-tweak-w-in', { type: 'number', 'data-tweak-weight': String(i), [AL]: `Month ${i + 1} %`, min: '0', max: '100', step: 'any' });
         inp.value = rW[i]; inp.disabled = busy;
         wRow.append(el(doc, 'span', lbl, 'edit-tweak-w-lbl'), inp);
         return inp;
@@ -243,27 +244,27 @@ export function renderRelevantTweaks(doc, container, opts = {}) {
       wRow.append(apBtn);
       const syncP = () => {
         bLin.classList.toggle('is-current', cType === 'linear');
-        bMon.classList.toggle('is-current', cType === 'monthly_weights');
-        bLin.setAttribute('aria-pressed', String(cType === 'linear'));
-        bMon.setAttribute('aria-pressed', String(cType === 'monthly_weights'));
-        wRow.hidden = cType !== 'monthly_weights';
-        if (cType === 'monthly_weights') apBtn.disabled = busy || !validateMonthlyWeights(rW).ok;
+        bMon.classList.toggle('is-current', cType === MW);
+        sa(bLin, AP, String(cType === 'linear'));
+        sa(bMon, AP, String(cType === MW));
+        wRow.hidden = cType !== MW;
+        if (cType === MW) apBtn.disabled = busy || !validateMonthlyWeights(rW).ok;
       };
       on(bLin, 'click', () => {
         if (busy) return;
         cType = 'linear'; syncP();
         onApplyOps?.([{ op: 'set_config', config: { pacing: { curve: { type: 'linear' } } } }], { undoLabel: 'Set linear pacing' });
       });
-      on(bMon, 'click', () => { if (!busy) { cType = 'monthly_weights'; syncP(); } });
+      on(bMon, 'click', () => { if (!busy) { cType = MW; syncP(); } });
       wIns.forEach((inp, i) => on(inp, 'input', () => { rW[i] = inp.value; syncP(); }));
       on(apBtn, 'click', () => {
         const v = validateMonthlyWeights(rW);
-        if (!busy && v.ok) onApplyOps?.([{ op: 'set_config', config: { pacing: { curve: { type: 'monthly_weights', weights: v.weights } } } }], { undoLabel: `Pacing ${v.weights.join('/')}` });
+        if (!busy && v.ok) onApplyOps?.([{ op: 'set_config', config: { pacing: { curve: { type: MW, weights: v.weights } } } }], { undoLabel: `Pacing ${v.weights.join('/')}` });
       });
       syncP();
       box.append(seg, wRow);
       mkGroup('Pacing curve', box, key);
-    } else if (key === 'tabs_strip' && Array.isArray(views) && views.length) {
+    } else if (key === 'tabs_strip' && isArr(views) && views.length) {
       const visCount = views.filter(v => v && !v.hidden).length;
       const strip = el(doc, 'div', '', 'edit-tweak-tabs');
       views.forEach((v, idx) => {
@@ -277,7 +278,7 @@ export function renderRelevantTweaks(doc, container, opts = {}) {
         on(nameBtn, 'click', () => { if (!v.hidden) onSwitchView?.(v.id); });
         const acts = el(doc, 'span', '', 'edit-tweak-tab-acts');
         if (!compact && views.length > 1) {
-          const mvL = btn(doc, '←', 'edit-tweak-tab-act', { 'data-tweak-tab-act': 'left', 'aria-label': `Move ${v.title || v.id} left` });
+          const mvL = btn(doc, '←', 'edit-tweak-tab-act', { 'data-tweak-tab-act': 'left', [AL]: `Move ${v.title || v.id} left` });
           mvL.disabled = busy || idx <= 0;
           on(mvL, 'click', () => { const ops = buildReorderViewOps(views, v.id, -1); if (ops) onApplyOps?.(ops, { undoLabel: `Move ${v.title || v.id}` }); });
           acts.append(mvL);
@@ -290,7 +291,7 @@ export function renderRelevantTweaks(doc, container, opts = {}) {
         });
         acts.append(hBtn);
         if (!isBase) {
-          const dBtn = btn(doc, confirming ? 'Confirm' : '×', 'edit-tweak-tab-act' + (confirming ? ' is-confirm' : ' is-danger'), { 'data-tweak-tab-act': 'delete', 'aria-label': confirming ? `Confirm delete ${v.title || v.id}` : `Delete ${v.title || v.id}` });
+          const dBtn = btn(doc, confirming ? 'Confirm' : '×', 'edit-tweak-tab-act' + (confirming ? ' is-confirm' : ' is-danger'), { 'data-tweak-tab-act': 'delete', [AL]: confirming ? `Confirm delete ${v.title || v.id}` : `Delete ${v.title || v.id}` });
           dBtn.disabled = busy || isLastVis;
           on(dBtn, 'click', () => {
             if (!confirming) { onPendingDeleteChange?.(v.id); return; }

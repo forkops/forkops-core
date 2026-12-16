@@ -14,6 +14,9 @@ export function btn(doc, text, className, attrs) {
 }
 
 export const on = (node, ev, fn) => node.addEventListener(ev, fn);
+export const isArr = Array.isArray;
+export const sa = (node, k, v) => node.setAttribute(k, v);
+export const [AL, AH, AP, AE] = 'aria-label|aria-hidden|aria-pressed|aria-expanded'.split('|');
 
 export function splitPersonLabel(l, r = '') {
   const s = `${l ?? ''}`.trim(), m = /^(.+?)\s*[·•—–|]\s*(.+)$/.exec(s);

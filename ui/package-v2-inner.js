@@ -34,6 +34,8 @@ import {
   waterfall,
 } from './viz/index.js';
 
+const isArr = Array.isArray;
+
 (() => {
   const parentWin = window.parent;
   let frameId = null;
@@ -69,9 +71,9 @@ import {
     const appendKids = list => {
       for (const c of list) {
         if (c == null || c === false) continue;
-        if (Array.isArray(c)) { appendKids(c); continue; }
-        if (typeof c === 'string' || typeof c === 'number') node.appendChild(document.createTextNode(String(c)));
-        else if (c && typeof c === 'object' && c.nodeType === 1 && SAFE_CUSTOM_SVG_TAGS_LC.has(String(c.tagName || '').toLowerCase())) node.appendChild(c);
+        if (isArr(c)) { appendKids(c); continue; }
+        if (typeof c === 'string' || typeof c === 'number') node.append(document.createTextNode(String(c)));
+        else if (c && typeof c === 'object' && c.nodeType === 1 && SAFE_CUSTOM_SVG_TAGS_LC.has(String(c.tagName || '').toLowerCase())) node.append(c);
         else throw new Error('Disallowed SVG child node');
       }
     };
@@ -158,7 +160,7 @@ import {
     let interaction, highlight;
     if (allowInt && shape.interaction !== undefined) {
       const ri = shape.interaction, rh = shape.highlight, ra = shape.anchor;
-      if (!INTERACTIONS.has(ri) || kind !== 'rect' || !tooltip || !Array.isArray(rh) || rh.length > 4) badChart();
+      if (!INTERACTIONS.has(ri) || kind !== 'rect' || !tooltip || !isArr(rh) || rh.length > 4) badChart();
       interaction = ri; highlight = oF(rh.map(it => snapshotShape(it, false)));
       if (ra != null) snapshotShape({ kind: 'rect', attrs: ra }, false);
     }
@@ -168,20 +170,20 @@ import {
   function snapshotChart(chart, narrow = false) {
     if (!chart || typeof chart !== 'object') badChart();
     const { width, height, shapes: rawShapes, narrow: rawNarrow } = chart;
-    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0 || !Array.isArray(rawShapes) || rawShapes.length > 2000) badChart();
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0 || !isArr(rawShapes) || rawShapes.length > 2000) badChart();
     const copy = { width, height, shapes: oF(rawShapes.map(s => snapshotShape(s, true))), narrow: undefined };
     for (const k of ['title', 'note', 'value', 'period', 'comparison', 'empty']) copy[k] = chart[k] != null ? assertText(chart[k]) : undefined;
     if (rawNarrow !== undefined) { if (narrow) badChart(); copy.narrow = snapshotChart(rawNarrow, true); }
     return oF(copy);
   }
-  const snapshotCharts = items => (items == null ? oF([]) : (Array.isArray(items) && items.length <= MAX_CHARTS ? oF(items.map(c => snapshotChart(c, false))) : badChart()));
+  const snapshotCharts = items => (items == null ? oF([]) : (isArr(items) && items.length <= MAX_CHARTS ? oF(items.map(c => snapshotChart(c, false))) : badChart()));
 
   function collectRowDealIds(card, row) {
     const ids = [], seen = new Set(), rm = card?.records && typeof card.records === 'object' ? card.records : null;
-    for (const g of Array.isArray(row?.evidence) ? row.evidence : []) {
+    for (const g of isArr(row?.evidence) ? row.evidence : []) {
       const pushId = id => { const s = String(id || ''); if (s && !seen.has(s)) { seen.add(s); ids.push(s); } };
-      if (Array.isArray(g.record_ids)) for (const rid of g.record_ids) { const rec = rm && Object.hasOwn(rm, rid) ? rm[rid] : null; pushId((rec && (rec.hubspot_id || rec.id)) || rid); }
-      else if (Array.isArray(g.records)) for (const rec of g.records) pushId(rec && (rec.hubspot_id || rec.id));
+      if (isArr(g.record_ids)) for (const rid of g.record_ids) { const rec = rm && Object.hasOwn(rm, rid) ? rm[rid] : null; pushId((rec && (rec.hubspot_id || rec.id)) || rid); }
+      else if (isArr(g.records)) for (const rec of g.records) pushId(rec && (rec.hubspot_id || rec.id));
     }
     return ids;
   }
@@ -191,7 +193,7 @@ import {
 
   function openRecords(entityType, ids, title) {
     const type = typeof entityType === 'string' && entityType.trim() ? entityType.trim().toLowerCase() : 'deal';
-    const raw = Array.isArray(ids) ? ids : [];
+    const raw = isArr(ids) ? ids : [];
     const cleanIds = [];
     const seen = new Set();
     for (const id of raw) {
@@ -254,26 +256,26 @@ import {
     const key = typeof metricId === 'string' ? metricId : '';
     const card = latestData?.starter_cards && Object.hasOwn(latestData.starter_cards, key) ? latestData.starter_cards[key] : null;
     if (!card || typeof card !== 'object') {
-      containerEl.appendChild(h('p', 'Starter chart unavailable for this metric.', 'fk-chart-empty'));
+      containerEl.append(h('p', 'Starter chart unavailable for this metric.', 'fk-chart-empty'));
       return void scheduleResize();
     }
 
     const wrap = h('section', '', 'fk-starter-card');
     if (card.title) {
       const head = h('div', '', 'fk-card-head');
-      head.appendChild(h('span', assertText(card.title), 'fk-card-label'));
-      if (card.period_label) head.appendChild(h('span', assertText(card.period_label), 'fk-card-period'));
-      wrap.appendChild(head);
+      head.append(h('span', assertText(card.title), 'fk-card-label'));
+      if (card.period_label) head.append(h('span', assertText(card.period_label), 'fk-card-period'));
+      wrap.append(head);
     }
     const headline = card.headline ? h('h3', assertText(card.headline), 'fk-card-headline') : null;
-    if (headline) wrap.appendChild(headline);
+    if (headline) wrap.append(headline);
 
     const rowsById = new Map();
     for (const row of card.table?.rows || []) if (row && typeof row.id === 'string') rowsById.set(row.id, row);
 
     const baseCharts = snapshotCharts(card.charts);
     let safeChoices = null;
-    if (Array.isArray(card.explorer?.choices)) {
+    if (isArr(card.explorer?.choices)) {
       if (card.explorer.choices.length > MAX_CHOICES) throw new Error('Invalid starter chart explorer choices');
       if (card.explorer.choices.length > 1) {
         safeChoices = card.explorer.choices.map(c => {
@@ -291,21 +293,21 @@ import {
     const chartsHost = h('div', '', 'fk-charts');
     const drawCharts = (items) => {
       chartsHost.replaceChildren();
-      if (!Array.isArray(items) || !items.length) {
-        if (card.empty) chartsHost.appendChild(h('p', assertText(card.empty), 'fk-chart-empty'));
+      if (!isArr(items) || !items.length) {
+        if (card.empty) chartsHost.append(h('p', assertText(card.empty), 'fk-chart-empty'));
         return;
       }
       for (const chart of items) {
         const figure = h('figure', '', 'fk-figure');
         if (chart.title) {
           const ch = h('div', '', 'fk-chart-head');
-          ch.appendChild(h('strong', chart.title));
-          if (chart.period) ch.appendChild(h('span', chart.period, 'fk-card-period'));
-          figure.appendChild(ch);
+          ch.append(h('strong', chart.title));
+          if (chart.period) ch.append(h('span', chart.period, 'fk-card-period'));
+          figure.append(ch);
         }
         if (chart.empty) {
-          figure.appendChild(h('p', chart.empty, 'fk-chart-empty'));
-          chartsHost.appendChild(figure);
+          figure.append(h('p', chart.empty, 'fk-chart-empty'));
+          chartsHost.append(figure);
           continue;
         }
         const tooltip = h('p', '', 'fk-tooltip', { role: 'tooltip' });
@@ -329,9 +331,9 @@ import {
             if (shape.interaction) {
               mark.setAttribute('class', `fk-hit fk-${shape.interaction}-target`);
               highlight = svgEl('g', { class: `fk-highlight fk-${shape.interaction}-highlight`, 'aria-hidden': 'true' });
-              for (const item of shape.highlight) highlight.appendChild(makeMark(item));
+              for (const item of shape.highlight) highlight.append(makeMark(item));
               if (shape.interaction === 'row' || shape.interaction === 'column') svg.prepend(highlight);
-              else svg.appendChild(highlight);
+              else svg.append(highlight);
             }
             if (shape.tooltip) {
               mark.setAttribute('tabindex', '0');
@@ -353,17 +355,17 @@ import {
                 on(mark, 'keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); triggerDeals(); } });
               }
             }
-            if (shape.interaction) interactive.push(mark); else svg.appendChild(mark);
+            if (shape.interaction) interactive.push(mark); else svg.append(mark);
           }
           svg.append(...interactive);
-          figure.appendChild(svg);
+          figure.append(svg);
         };
 
         drawSvg(chart, chart.narrow ? 'fk-chart-wide' : '');
         if (chart.narrow) drawSvg(chart.narrow, 'fk-chart-narrow');
-        if (chart.note) figure.appendChild(h('figcaption', chart.note, 'fk-figcaption'));
-        figure.appendChild(tooltip);
-        chartsHost.appendChild(figure);
+        if (chart.note) figure.append(h('figcaption', chart.note, 'fk-figcaption'));
+        figure.append(tooltip);
+        chartsHost.append(figure);
       }
     };
 
@@ -383,34 +385,34 @@ import {
             for (const b of buttons) b.btn.setAttribute('aria-pressed', String(b.id === c.id));
             applyChoice(c);
           });
-          group.appendChild(btn);
+          group.append(btn);
           return { id: c.id, btn };
         });
-        controls.appendChild(group);
+        controls.append(group);
       } else {
         const sel = h('select', '', 'fk-select', { 'aria-label': card.explorer.label || 'Breakdown' });
         for (const c of safeChoices) {
           const opt = h('option', c.label);
           opt.value = c.id;
           opt.selected = c.id === defaultId;
-          sel.appendChild(opt);
+          sel.append(opt);
         }
         on(sel, 'change', () => { const f = safeChoices.find(c => c.id === sel.value); if (f) applyChoice(f); });
-        controls.appendChild(sel);
+        controls.append(sel);
       }
-      wrap.appendChild(controls);
+      wrap.append(controls);
       drawCharts((safeChoices.find(c => c.id === defaultId) || safeChoices[0]).charts);
     } else {
       drawCharts(baseCharts);
     }
 
-    wrap.appendChild(chartsHost);
-    if (Array.isArray(card.notes) && card.notes.length) {
+    wrap.append(chartsHost);
+    if (isArr(card.notes) && card.notes.length) {
       const notes = h('div', '', 'fk-notes');
-      for (const note of card.notes) notes.appendChild(h('p', assertText(note)));
-      wrap.appendChild(notes);
+      for (const note of card.notes) notes.append(h('p', assertText(note)));
+      wrap.append(notes);
     }
-    containerEl.appendChild(wrap);
+    containerEl.append(wrap);
     scheduleResize();
   }
 
@@ -441,8 +443,8 @@ import {
     emptyState(containerEl, message, detail) {
       reqEl(containerEl, 'emptyState');
       const box = h('div', '', 'fk-empty');
-      box.appendChild(h('p', message || 'No data available.', 'fk-empty-title'));
-      if (detail) box.appendChild(h('p', detail, 'fk-empty-detail'));
+      box.append(h('p', message || 'No data available.', 'fk-empty-title'));
+      if (detail) box.append(h('p', detail, 'fk-empty-detail'));
       containerEl.replaceChildren(box);
       scheduleResize();
       return box;
@@ -451,13 +453,13 @@ import {
     section(containerEl, opts = {}) {
       reqEl(containerEl, 'section', 'appendChild');
       const sec = h('section', '', 'fk-section'), head = h('div', '', 'fk-section-head'), titles = h('div', '', 'fk-section-titles');
-      if (opts.title) titles.appendChild(h('h2', opts.title, 'fk-section-title'));
-      if (opts.subtitle) titles.appendChild(h('p', opts.subtitle, 'fk-section-sub'));
-      head.appendChild(titles);
-      if (opts.badge) head.appendChild(uiKit.badge(opts.badge, opts.tone));
+      if (opts.title) titles.append(h('h2', opts.title, 'fk-section-title'));
+      if (opts.subtitle) titles.append(h('p', opts.subtitle, 'fk-section-sub'));
+      head.append(titles);
+      if (opts.badge) head.append(uiKit.badge(opts.badge, opts.tone));
       const body = h('div', '', 'fk-section-body');
       sec.append(head, body);
-      containerEl.appendChild(sec);
+      containerEl.append(sec);
       scheduleResize();
       return body;
     },
@@ -465,28 +467,28 @@ import {
     kpiStrip(containerEl, items) {
       reqEl(containerEl, 'kpiStrip');
       containerEl.replaceChildren();
-      const list = Array.isArray(items) ? items.slice(0, 8) : [];
+      const list = isArr(items) ? items.slice(0, 8) : [];
       if (!list.length) return void uiKit.emptyState(containerEl, 'No KPI metrics available.');
       const strip = h('div', '', 'fk-kpi-strip', { 'data-count': list.length });
       for (const item of list) {
         if (!item || typeof item !== 'object') continue;
-        const click = typeof item.onClick === 'function' || (Array.isArray(item.dealIds) && item.dealIds.length > 0);
+        const click = typeof item.onClick === 'function' || (isArr(item.dealIds) && item.dealIds.length > 0);
         const card = h(click ? 'button' : 'div', '', 'fk-kpi fk-tone-' + normalizeTone(item.tone), click ? { type: 'button' } : undefined);
         const valText = item.format ? formatUiValue(item.value, item.format) : (item.value ?? 'Unavailable');
         card.append(h('span', item.label || '', 'fk-kpi-label'), h('strong', valText, 'fk-kpi-value'));
-        if (item.delta != null && item.delta !== '') card.appendChild(h('span', item.delta, 'fk-kpi-delta'));
+        if (item.delta != null && item.delta !== '') card.append(h('span', item.delta, 'fk-kpi-delta'));
         if (click) on(card, 'click', () => (typeof item.onClick === 'function' ? item.onClick(item) : openDeals(item.dealIds, item.label || 'Source deals')));
-        strip.appendChild(card);
+        strip.append(card);
       }
-      containerEl.appendChild(strip);
+      containerEl.append(strip);
       scheduleResize();
     },
 
     table(containerEl, opts = {}) {
       reqEl(containerEl, 'table');
       containerEl.replaceChildren();
-      const rawRows = Array.isArray(opts.rows) ? opts.rows : [];
-      const rawCols = Array.isArray(opts.columns) && opts.columns.length
+      const rawRows = isArr(opts.rows) ? opts.rows : [];
+      const rawCols = isArr(opts.columns) && opts.columns.length
         ? opts.columns : (rawRows[0] && typeof rawRows[0] === 'object' ? Object.keys(rawRows[0]).map(k => ({ key: k, label: k })) : []);
       if (!rawCols.length || !rawRows.length) return void uiKit.emptyState(containerEl, opts.emptyText || 'No rows to display.');
       const cols = rawCols.map(c => (typeof c === 'string' ? { key: c, label: c } : c));
@@ -497,19 +499,19 @@ import {
         const ph = typeof opts.searchPlaceholder === 'string' ? opts.searchPlaceholder : 'Filter rows…';
         const si = h('input', '', 'fk-table-search', { type: 'search', placeholder: ph, 'aria-label': ph });
         on(si, 'input', () => { st.q = si.value.trim().toLowerCase(); st.exp = false; renderBody(); });
-        wrap.appendChild(si);
+        wrap.append(si);
       }
       const scroll = h('div', '', 'fk-table-scroll'), tbl = h('table', '', 'fk-table'), thead = h('thead'), hr = h('tr'), ths = [];
       for (const col of cols) {
         const th = h('th', '', alCls(col.align), { scope: 'col' }), btn = h('button', col.label || col.key, 'fk-sort-btn', { type: 'button' });
         on(btn, 'click', () => { st.d = st.k === col.key ? -st.d : 1; st.k = col.key; renderBody(); });
-        th.appendChild(btn); hr.appendChild(th); ths.push([col.key, th]);
+        th.append(btn); hr.append(th); ths.push([col.key, th]);
       }
-      thead.appendChild(hr);
+      thead.append(hr);
       const tbody = h('tbody'), moreBtn = h('button', '', 'fk-show-more', { type: 'button' });
       moreBtn.hidden = true;
       on(moreBtn, 'click', () => { st.exp = true; renderBody(); });
-      tbl.append(thead, tbody); scroll.appendChild(tbl); wrap.append(scroll, moreBtn);
+      tbl.append(thead, tbody); scroll.append(tbl); wrap.append(scroll, moreBtn);
 
       const renderBody = () => {
         for (const [k, th] of ths) st.k === k ? th.setAttribute('aria-sort', st.d === 1 ? 'ascending' : 'descending') : th.removeAttribute('aria-sort');
@@ -529,21 +531,21 @@ import {
             tr.className = 'fk-row-clickable'; tr.tabIndex = 0;
             onAct(tr, () => (typeof opts.onRowClick === 'function' ? opts.onRowClick(row) : openDeals([dealId], row.dealname || row.name || String(dealId))));
           }
-          for (const col of cols) tr.appendChild(h('td', formatUiValue(row?.[col.key], col.format), alCls(col.align)));
+          for (const col of cols) tr.append(h('td', formatUiValue(row?.[col.key], col.format), alCls(col.align)));
           return tr;
         }));
         moreBtn.hidden = st.exp || rows.length <= pageSize;
         if (!moreBtn.hidden) moreBtn.textContent = `Show all ${rows.length} rows`;
         scheduleResize();
       };
-      containerEl.appendChild(wrap);
+      containerEl.append(wrap);
       renderBody();
     },
 
     barChart(containerEl, opts = {}) {
       reqEl(containerEl, 'barChart');
       containerEl.replaceChildren();
-      const items = (Array.isArray(opts.items) ? opts.items.slice(0, Math.max(1, Math.min(40, Number(opts.maxBars) || 12))) : []).filter(it => it && typeof it === 'object' && toFinite(it.value) !== null);
+      const items = (isArr(opts.items) ? opts.items.slice(0, Math.max(1, Math.min(40, Number(opts.maxBars) || 12))) : []).filter(it => it && typeof it === 'object' && toFinite(it.value) !== null);
       if (!items.length) return void uiKit.emptyState(containerEl, opts.emptyText || 'No numeric values to chart.');
       const maxVal = Math.max(...items.map(it => Math.abs(toFinite(it.value) || 0)), 1e-9);
       const wrap = h('div', '', 'fk-bar-list'), tip = h('p', '', 'fk-tooltip', { role: 'tooltip' });
@@ -551,17 +553,17 @@ import {
         const num = toFinite(item.value) || 0, click = typeof opts.onBarClick === 'function' || item.dealIds?.length > 0;
         const row = h(click ? 'button' : 'div', '', 'fk-bar-row', click ? { type: 'button' } : undefined);
         const track = h('span', '', 'fk-bar-track'), fill = h('span', '', 'fk-bar-fill fk-tone-' + normalizeTone(item.tone || (num < 0 ? 'bad' : 'good')));
-        fill.style.width = Math.max(0, Math.min(100, (Math.abs(num) / maxVal) * 100)).toFixed(1) + '%'; track.appendChild(fill);
+        fill.style.width = Math.max(0, Math.min(100, (Math.abs(num) / maxVal) * 100)).toFixed(1) + '%'; track.append(fill);
         const lbl = item.label || 'Unknown', valStr = item.display != null ? String(item.display) : formatUiValue(num, opts.format || 'money');
         row.append(h('span', lbl, 'fk-bar-label', { title: lbl }), track, h('span', valStr, 'fk-bar-val'));
         const show = () => { tip.textContent = item.tooltip || `${lbl}: ${valStr}`; tip.classList.add('is-visible'); };
         const hide = () => tip.classList.remove('is-visible');
         on(row, 'mouseenter', show); on(row, 'focus', show); on(row, 'mouseleave', hide); on(row, 'blur', hide);
         if (click) on(row, 'click', () => (typeof opts.onBarClick === 'function' ? opts.onBarClick(item) : openDeals(item.dealIds, String(lbl))));
-        wrap.appendChild(row);
+        wrap.append(row);
       }
-      wrap.appendChild(tip);
-      containerEl.appendChild(wrap);
+      wrap.append(tip);
+      containerEl.append(wrap);
       scheduleResize();
     },
   });
@@ -595,13 +597,13 @@ import {
     return function wrappedViz(containerEl, specOrBlock, ctxOrRows) {
       if (!containerEl?.appendChild) throw new Error('forkops.viz requires a valid DOM container element');
       const rawSpec = specOrBlock && typeof specOrBlock === 'object' ? specOrBlock : {};
-      const isArr = Array.isArray(ctxOrRows);
-      const rawCtx = !isArr && ctxOrRows && typeof ctxOrRows === 'object' ? ctxOrRows : {};
-      const isPlain = !isArr && Array.isArray(rawCtx.rows) && !rawCtx.datasets && !rawCtx.queries;
+      const isArrArg = isArr(ctxOrRows);
+      const rawCtx = !isArrArg && ctxOrRows && typeof ctxOrRows === 'object' ? ctxOrRows : {};
+      const isPlain = !isArrArg && isArr(rawCtx.rows) && !rawCtx.datasets && !rawCtx.queries;
       let block = rawSpec, datasets = rawCtx.datasets ?? latestData?.datasets ?? latestData?.queries ?? {};
       let queries = rawCtx.queries ?? latestData?.queries ?? latestData?.datasets ?? {};
-      if (isArr || isPlain || (!ctxOrRows && Array.isArray(rawSpec.rows))) {
-        const dsName = rawSpec.dataset || '_inline', inlineDs = { rows: isArr ? ctxOrRows : (isPlain ? rawCtx.rows : rawSpec.rows) };
+      if (isArrArg || isPlain || (!ctxOrRows && isArr(rawSpec.rows))) {
+        const dsName = rawSpec.dataset || '_inline', inlineDs = { rows: isArrArg ? ctxOrRows : (isPlain ? rawCtx.rows : rawSpec.rows) };
         if (isPlain) for (const k of ['columns', 'column_types', 'lineage_col', 'row_count', 'truncated', 'error']) if (rawCtx[k] !== undefined) inlineDs[k] = rawCtx[k];
         block = { id: rawSpec.id || 'viz', ...rawSpec, dataset: dsName };
         datasets = { ...datasets, [dsName]: inlineDs }; queries = { ...queries, [dsName]: inlineDs };
@@ -628,7 +630,7 @@ import {
         onStateChange: (...a) => { rawCtx.onStateChange?.(...a); scheduleResize(); },
       };
       if (isBlockRenderer) {
-        if (mergedCtx.localControls == null && Array.isArray(rawSpec.local_controls)) mergedCtx.localControls = rawSpec.local_controls;
+        if (mergedCtx.localControls == null && isArr(rawSpec.local_controls)) mergedCtx.localControls = rawSpec.local_controls;
         if (mergedCtx.controlState == null && rawSpec.control_state && typeof rawSpec.control_state === 'object') mergedCtx.controlState = rawSpec.control_state;
       }
       const res = fn(containerEl, block, mergedCtx);
@@ -759,7 +761,7 @@ import {
   const pBool = v => { if (v == null) return; const t = String(v).trim().toLowerCase(); return t === '' || t === 'true' || t === '1' ? true : t === 'false' || t === '0' ? false : undefined; };
   const pInt = (v, lo, hi) => { const t = v == null ? '' : String(v).trim(); if (!/^-?\d+$/.test(t)) return null; const n = Number(t); return n >= lo && n <= hi ? n : null; };
   const pJson = s => { try { return JSON.parse(s); } catch { return null; } };
-  const pList = s => { const t = (s || '').trim(); if (!t) return; if (t[0] === '[') { const a = pJson(t); return Array.isArray(a) ? a.map(x => String(x).trim()).filter(Boolean) : undefined; } return t.split(',').map(x => x.trim()).filter(Boolean); };
+  const pList = s => { const t = (s || '').trim(); if (!t) return; if (t[0] === '[') { const a = pJson(t); return isArr(a) ? a.map(x => String(x).trim()).filter(Boolean) : undefined; } return t.split(',').map(x => x.trim()).filter(Boolean); };
   const getCol = (r, c) => {
     if (!r || typeof r !== 'object' || !c) return null;
     if (Object.hasOwn(r, c)) return [c, r[c]];
@@ -817,7 +819,7 @@ import {
       sCard = data.starter_cards && Object.hasOwn(data.starter_cards, sk) ? data.starter_cards[sk] : null;
       if (m && typeof m === 'object') {
         if (!wh && rIdx === 0 && getCol(m, col)) row = m;
-        else if (Array.isArray(m.rows)) { const rs = fWh(applyLocalControls({}, m.rows, data.local_controls, data.control_state).rows); row = rIdx !== null ? rs[rIdx] ?? null : null; }
+        else if (isArr(m.rows)) { const rs = fWh(applyLocalControls({}, m.rows, data.local_controls, data.control_state).rows); row = rIdx !== null ? rs[rIdx] ?? null : null; }
       } else if (sCard && !wh && rIdx === 0 && getCol(sCard, col)) row = sCard;
     } else {
       const dn = (at.dataset || at.query || '').trim(), rds = dn ? (data.datasets?.[dn] ?? data.queries?.[dn]) : null;
@@ -845,7 +847,7 @@ import {
     if (txt === null) node.setAttribute('data-unavailable', 'true'); else node.removeAttribute('data-unavailable');
 
     let ids = pBool(at.drilldown) !== false && row ? extractDealIds(row, null, linCol ? { lineage_col: linCol } : null) : [];
-    if (!ids.length && sCard && typeof row?.id === 'string' && Array.isArray(sCard.table?.rows)) {
+    if (!ids.length && sCard && typeof row?.id === 'string' && isArr(sCard.table?.rows)) {
       const m = sCard.table.rows.find(r => r?.id === row.id);
       if (m) ids = collectRowDealIds(sCard, m);
     }
@@ -878,7 +880,7 @@ import {
 
       const at = st.attrs, isTbl = tag === 'fo-table', blk = {};
       const cfg = at.config ? pJson(at.config) : null;
-      if (cfg && typeof cfg === 'object' && !Array.isArray(cfg)) Object.assign(blk, cfg);
+      if (cfg && typeof cfg === 'object' && !isArr(cfg)) Object.assign(blk, cfg);
       const kind = isTbl ? 'table' : String(at.kind || blk.kind || '').trim().toLowerCase();
       blk.id = at.id || blk.id || `fo-${isTbl ? 'table' : 'viz'}-${st.seq}`;
       blk.kind = kind; blk.span = 12;
@@ -897,7 +899,7 @@ import {
       if (at['color-scale']?.trim()) blk.color_scale = at['color-scale'].trim();
       if (at.columns?.trim()) {
         const t = at.columns.trim(), arr = t[0] === '[' ? pJson(t) : t.split(',');
-        if (Array.isArray(arr)) {
+        if (isArr(arr)) {
           const cols = arr.map(it => typeof it === 'string' && it.trim()
             ? { field: it.trim(), label: it.trim().replace(/_/g, ' ') }
             : (it && typeof it === 'object' && String(it.field || it.key || '').trim()
@@ -908,7 +910,7 @@ import {
       }
       if (at.sort?.trim()) {
         const t = at.sort.trim(), ci = t.indexOf(':');
-        if (t[0] === '{') { const o = pJson(t); if (o && typeof o === 'object' && !Array.isArray(o)) blk.sort = o; }
+        if (t[0] === '{') { const o = pJson(t); if (o && typeof o === 'object' && !isArr(o)) blk.sort = o; }
         else if (ci > 0) blk.sort = { field: t.slice(0, ci).trim(), dir: t.slice(ci + 1).trim().toLowerCase() === 'desc' ? 'desc' : 'asc' };
         else blk.sort = t;
       }
@@ -929,7 +931,7 @@ import {
       if (at['filter-by'] !== undefined) {
         const fl = at['filter-by'].trim().toLowerCase();
         blk.filter_by = !fl || fl === 'false' || fl === 'none' ? [] : (pList(at['filter-by']) || []);
-      } else if (!Array.isArray(blk.filter_by) && data.cross_filter?.field) {
+      } else if (!isArr(blk.filter_by) && data.cross_filter?.field) {
         const cff = data.cross_filter.field;
         if (blk.cross_filter?.field !== cff && (!data.cross_filter.blockId || blk.id !== data.cross_filter.blockId) && blk.dataset
           && normalizeDataset(data.datasets?.[blk.dataset] ?? data.queries?.[blk.dataset]).rows.some(r => r && Object.hasOwn(r, cff))) {
@@ -937,9 +939,9 @@ import {
         }
       }
       if (kind === 'callout' && blk.template === undefined) blk.template = at.template ?? st.innerText ?? '';
-      if (kind === 'kpi_strip' && at.items) { const it = pJson(at.items); if (Array.isArray(it)) blk.items = it; }
+      if (kind === 'kpi_strip' && at.items) { const it = pJson(at.items); if (isArr(it)) blk.items = it; }
       node.replaceChildren();
-      if (!ED_KINDS.has(kind)) node.appendChild(h('div', `Unsupported visualization kind: ${kind || 'unknown'}`, 'fv-empty'));
+      if (!ED_KINDS.has(kind)) node.append(h('div', `Unsupported visualization kind: ${kind || 'unknown'}`, 'fv-empty'));
       else vizApi.renderBlock(node, blk);
     }
     scheduleResize();
@@ -980,7 +982,7 @@ import {
             ? rawCreateElement('script')
             : document.createElement('script');
           scriptEl.textContent = `(function(){\n'use strict';\n${msg.js}\n}).call(undefined);`;
-          document.body.appendChild(scriptEl);
+          document.body.append(scriptEl);
         }
         if (latestData !== null && viewRoot) hydrateEditorialTags(viewRoot, latestData);
         scheduleResize();
@@ -1019,7 +1021,7 @@ import {
         raw_datasets: msg.raw_datasets || msg.datasets || msg.queries || {},
         cross_filter: msg.cross_filter ?? null,
         control_state: msg.control_state || {},
-        local_controls: Array.isArray(msg.local_controls) ? msg.local_controls : [],
+        local_controls: isArr(msg.local_controls) ? msg.local_controls : [],
         outputs: msg.outputs || [],
         deals_by_id: msg.deals_by_id,
         geo_packs: msg.geo_packs || {},
