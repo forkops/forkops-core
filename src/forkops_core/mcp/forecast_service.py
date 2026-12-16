@@ -32,6 +32,9 @@ _hf_cadence = import_official_engine("human_forecast", "cadence")
 _hf_hierarchy = import_official_engine("human_forecast", "hierarchy")
 _hf_notif = import_official_engine("human_forecast", "notifications")
 _hf_rollup = import_official_engine("human_forecast", "rollup")
+normalize_primary_category = _hf_rollup.normalize_primary_category
+resolve_category_labels = _hf_rollup.resolve_category_labels
+validate_category_labels = _hf_rollup.validate_category_labels
 
 VALID_CADENCES = _hf_cadence.VALID_CADENCES
 CadenceError = _hf_cadence.CadenceError
@@ -237,6 +240,7 @@ def configure_forecast_program(
     business_days_only: bool = True,
     primary_call_category: str = "most_likely",
     categories: Sequence[str] | None = None,
+    category_labels: Any = None,
     hubspot_category_map: Mapping[str, str] | None = None,
     layer_schedules: Sequence[Mapping[str, Any]] | None = None,
     nodes: Sequence[Mapping[str, Any]] | None = None,
@@ -294,13 +298,18 @@ def configure_forecast_program(
     ):
         raise QueryError("default_layer_offset_hours must be an integer between 0 and 168.")
 
-    clean_primary = str(primary_call_category or "most_likely").strip().lower()
+    clean_primary = normalize_primary_category(primary_call_category)
     if clean_primary not in {"commit", "most_likely", "best_case"}:
-        raise QueryError("primary_call_category must be one of: commit, most_likely, best_case.")
+        raise QueryError("primary_call_category must be one of: worst_case, commit, most_likely, best_case.")
 
-    clean_cats = [str(c).strip().lower() for c in (categories or ["commit", "most_likely", "best_case"]) if str(c).strip()]
+    try:
+        validated_category_labels = validate_category_labels(category_labels)
+    except ValueError as exc:
+        raise QueryError(str(exc)) from None
+
+    clean_cats = [str(c).strip().lower() for c in (categories or ["worst_case", "most_likely", "best_case"]) if str(c).strip()]
     if not clean_cats:
-        clean_cats = ["commit", "most_likely", "best_case"]
+        clean_cats = ["worst_case", "most_likely", "best_case"]
 
     default_hs_map = {
         "commit": "commit",
@@ -352,6 +361,7 @@ def configure_forecast_program(
                 "categories": clean_cats,
                 "hubspot_category_map": clean_hs_map,
                 "layer_schedules": validated_layer_schedules,
+                "config": {"category_labels": validated_category_labels} if validated_category_labels is not None else {},
                 "is_active": True,
                 "updated_at": now_dt,
                 "updated_by": str(actor_uid) if actor_uid is not None else ctx.email,
@@ -372,6 +382,11 @@ def configure_forecast_program(
                 "categories": clean_cats,
                 "hubspot_category_map": clean_hs_map,
                 "layer_schedules": validated_layer_schedules if layer_schedules is not None else list(existing_prog.get("layer_schedules") or []),
+                "config": (
+                    {**(existing_prog.get("config") if isinstance(existing_prog.get("config"), Mapping) else {}), "category_labels": validated_category_labels}
+                    if validated_category_labels is not None
+                    else dict(existing_prog.get("config") or {})
+                ),
                 "is_active": True,
                 "updated_at": now_dt,
                 "updated_by": str(actor_uid) if actor_uid is not None else ctx.email,
@@ -438,13 +453,14 @@ def configure_forecast_program(
         ]
     elif is_real_pg_connection(reader.conn):
         conn = reader.conn
+        cfg_patch = {"category_labels": validated_category_labels} if validated_category_labels is not None else {}
         row = conn.execute(
             """INSERT INTO public.forecast_programs
                  (team_id, slug, title, pipeline_id, cadence, final_due_weekday,
                   final_due_time_local, timezone, default_layer_offset_hours,
                   business_days_only, primary_call_category, categories,
-                  hubspot_category_map, layer_schedules, is_active, updated_at, updated_by)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, true, %s, %s)
+                  hubspot_category_map, layer_schedules, config, is_active, updated_at, updated_by)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, true, %s, %s)
                ON CONFLICT (team_id, slug) DO UPDATE SET
                  title = EXCLUDED.title,
                  pipeline_id = EXCLUDED.pipeline_id,
@@ -458,13 +474,14 @@ def configure_forecast_program(
                  categories = EXCLUDED.categories,
                  hubspot_category_map = EXCLUDED.hubspot_category_map,
                  layer_schedules = CASE WHEN %s THEN EXCLUDED.layer_schedules ELSE public.forecast_programs.layer_schedules END,
+                 config = CASE WHEN %s THEN COALESCE(public.forecast_programs.config, '{}'::jsonb) || EXCLUDED.config ELSE public.forecast_programs.config END,
                  is_active = true,
                  updated_at = EXCLUDED.updated_at,
                  updated_by = EXCLUDED.updated_by
                RETURNING program_id, slug, title, pipeline_id, cadence, final_due_weekday,
                          final_due_time_local, timezone, default_layer_offset_hours,
                          business_days_only, primary_call_category, categories,
-                         hubspot_category_map, layer_schedules""",
+                         hubspot_category_map, layer_schedules, config""",
             (
                 reader.team_id,
                 slug,
@@ -480,9 +497,11 @@ def configure_forecast_program(
                 Jsonb(clean_cats),
                 Jsonb(clean_hs_map),
                 Jsonb(validated_layer_schedules),
+                Jsonb(cfg_patch),
                 now_dt,
                 str(actor_uid) if actor_uid is not None else ctx.email,
                 layer_schedules is not None,
+                validated_category_labels is not None,
             ),
         ).fetchone()
         prog_rec = dict(row)
@@ -601,6 +620,7 @@ def configure_forecast_program(
             "business_days_only": bool(business_days_only),
             "primary_call_category": clean_primary,
             "categories": clean_cats,
+            "category_labels": resolve_category_labels(prog_rec),
             "layer_schedules": eff_layer_scheds,
         },
         "layer_count": max((int(n["layer_depth"]) for n in active_nodes), default=-1) + 1 if active_nodes else 0,
@@ -638,7 +658,7 @@ def _load_program_and_nodes(reader, slug: str) -> tuple[dict[str, Any], list[dic
             """SELECT program_id, team_id, slug, title, pipeline_id, cadence,
                       final_due_weekday, final_due_time_local, timezone,
                       default_layer_offset_hours, business_days_only,
-                      primary_call_category, categories, hubspot_category_map, layer_schedules
+                      primary_call_category, categories, hubspot_category_map, layer_schedules, config
                FROM public.forecast_programs
                WHERE team_id = %s AND slug = %s AND is_active = true""",
             (reader.team_id, slug),
@@ -777,13 +797,15 @@ def _validate_forecast_ordering(
     commit_d: Decimal | None,
     ml_d: Decimal | None,
     bc_d: Decimal | None,
+    labels: Sequence[str] | None = None,
 ) -> None:
+    l0, l1, l2 = (list(labels)[:3] if labels and len(labels) >= 3 else ["Worst Case", "Most Likely", "Best Case"])
     if commit_d is not None and ml_d is not None and commit_d > ml_d:
-        raise QueryError("commit_amount cannot exceed most_likely_amount (expected 0 <= commit <= most_likely <= best_case).")
+        raise QueryError(f"{l0} cannot exceed {l1} (expected 0 <= {l0} <= {l1} <= {l2}).")
     if ml_d is not None and bc_d is not None and ml_d > bc_d:
-        raise QueryError("most_likely_amount cannot exceed best_case_amount (expected 0 <= commit <= most_likely <= best_case).")
+        raise QueryError(f"{l1} cannot exceed {l2} (expected 0 <= {l0} <= {l1} <= {l2}).")
     if commit_d is not None and bc_d is not None and commit_d > bc_d:
-        raise QueryError("commit_amount cannot exceed best_case_amount (expected 0 <= commit <= most_likely <= best_case).")
+        raise QueryError(f"{l0} cannot exceed {l2} (expected 0 <= {l0} <= {l1} <= {l2}).")
 
 
 def _merge_deal_verdicts(
@@ -843,6 +865,7 @@ def submit_forecast(
     program: str = "default",
     node_key: str,
     commit_amount: Any = None,
+    worst_case_amount: Any = None,
     most_likely_amount: Any = None,
     best_case_amount: Any = None,
     custom_categories: Mapping[str, Any] | None = None,
@@ -899,10 +922,15 @@ def submit_forecast(
         if expected_ver_int < 0:
             raise QueryError("expected_version must be a non-negative integer.")
 
-    commit_d = _parse_money_opt(commit_amount, "commit_amount")
+    cat_labels = resolve_category_labels(prog)
+    worst_d = _parse_money_opt(worst_case_amount, "worst_case_amount")
+    raw_commit_d = _parse_money_opt(commit_amount, "commit_amount")
+    if worst_d is not None and raw_commit_d is not None and worst_d != raw_commit_d:
+        raise QueryError("Pass either worst_case_amount or commit_amount (they map to the same floor tier), not conflicting values.")
+    commit_d = worst_d if worst_d is not None else raw_commit_d
     ml_d = _parse_money_opt(most_likely_amount, "most_likely_amount")
     bc_d = _parse_money_opt(best_case_amount, "best_case_amount")
-    _validate_forecast_ordering(commit_d, ml_d, bc_d)
+    _validate_forecast_ordering(commit_d, ml_d, bc_d, labels=cat_labels)
 
     raw_source = source if source not in (None, "") else ("call_override" if clean_kind == "assessment" else "human_mcp")
     clean_source = str(raw_source).strip().lower()
@@ -2089,6 +2117,7 @@ def prepare_manage_forecast(
                 business_days_only=bool(data.get("business_days_only", True)),
                 primary_call_category=str(data.get("primary_call_category", "most_likely")),
                 categories=data.get("categories"),
+                category_labels=data.get("category_labels"),
                 hubspot_category_map=data.get("hubspot_category_map"),
                 layer_schedules=data.get("layer_schedules"),
                 nodes=data.get("nodes"),
@@ -2105,6 +2134,7 @@ def prepare_manage_forecast(
                 program=program,
                 node_key=str(data.get("node_key") or ""),
                 commit_amount=data.get("commit_amount"),
+                worst_case_amount=data.get("worst_case_amount"),
                 most_likely_amount=data.get("most_likely_amount"),
                 best_case_amount=data.get("best_case_amount"),
                 custom_categories=data.get("custom_categories"),

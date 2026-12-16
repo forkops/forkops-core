@@ -7,8 +7,8 @@ import { copyTextToClipboard, errDetail, extractToolJson, safeHubSpotUrl } from 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const O = Object, VIEW_ORDER = [1, 0, 2];
 const VERDICTS = ['Commit', 'Most Likely', 'Best Case', 'Slip Risk', 'Omit'];
-const LEVELS = VERDICTS.slice(0, 3);
-const SCENARIOS = VIEW_ORDER.map(i => VERDICTS[i]);
+const DEF_CLB = ['Worst Case', 'Most Likely', 'Best Case'];
+const CLB_PRE = [DEF_CLB, ['Worst Case', 'Commit', 'Best Case'], ['Commit', 'Most Likely', 'Best Case']];
 const CODE_VERDICT = { bestcase: 'Best Case', omitted: 'Omit' };
 VERDICTS.forEach(v => { CODE_VERDICT[v.toLowerCase().replace(' ', '_')] = v; });
 const INSIGHT_TAGS = ['general', 'competitor', 'pricing', 'product', 'timing'];
@@ -22,8 +22,9 @@ const CURR = kv('USD:$|EUR:€|GBP:£|CAD:CA$|AUD:A$|JPY:¥');
 const FALLBACK_CLAUDE_URL = 'https://claude.ai/new?q=Open%20my%20weekly%20forecast%20in%20ForkOps';
 const STALE_MSG = 'A direct report updated after your call — review your judgment.';
 const OWN_R = 'Only an owner can replace it.';
-const LBL_PM = 'Pipeline movement', LBL_SC = 'Stage calibration', LBL_IOD = 'Inspect open deals', LBL_ASK = 'Ask Claude', LBL_PN = 'Preview nudge', LBL_WS = 'Weekly schedule', LBL_ML = 'ML forecast', LBL_FC = 'Weekly forecast call', LBL_AC = 'Forecast accuracy', LBL_SW = 'Switch scenario', LBL_FN = 'Field notes', LBL_BF = 'Back to forecast';
-const K_BK = 'back', K_ED = 'edit', K_LK = 'lock', K_MD = 'model', K_SD = 'send', K_CH = 'chart', K_HM = 'home', K_ND = 'nudge', K_RL = 'roll', K_DN = 'done', K_CV = 'chev', K_MT = 'meta', K_PR = 'primary', K_LF = 'left', K_FT = 'between rule foot', K_SV = 'Saving…', K_GN = 'general', K_AC = 'aria-checked', K_AE = 'aria-expanded', PSC = { preventScroll: true };
+const [LBL_PM, LBL_SC, LBL_IOD, LBL_ASK, LBL_PN, LBL_WS, LBL_ML, LBL_FC, LBL_AC, LBL_SW, LBL_FN, LBL_BF] = 'Pipeline movement|Stage calibration|Inspect open deals|Ask Claude|Preview nudge|Weekly schedule|ML forecast|Weekly forecast call|Forecast accuracy|Switch scenario|Field notes|Back to forecast'.split('|');
+const [K_BK, K_ED, K_LK, K_MD, K_SD, K_CH, K_HM, K_ND, K_RL, K_DN, K_CV, K_MT, K_PR, K_LF, K_FT, K_SV, K_GN, K_AC, K_AE] = 'back|edit|lock|model|send|chart|home|nudge|roll|done|chev|meta|primary|left|between rule foot|Saving…|general|aria-checked|aria-expanded'.split('|'), PSC = { preventScroll: true };
+const [K_GD, K_BD, K_WT, K_MU, K_IN, K_PP, K_TR, K_WN, K_OD, K_RG, K_CP, K_BR, K_SG, K_SC, K_WD, K_ST, K_SS, K_SL, K_CW, K_CM, K_HF, K_FC, K_ML, K_CK, K_RS, K_SW, K_DA, K_CL, L_FR, L_OO, L_HF, K_RW, K_GR, K_BL, K_NT, K_DT, K_SV2, K_RC, K_CLG, K_DD, K_ACC, K_BW, K_FL, K_VL, K_SM, K_STN, K_OP, K_VIS, K_HID, K_BC, K_MLY, K_WC, K_CMT, K_VR, K_RGT, K_DWN, K_TGD, K_RAD, K_BP, K_BPI, K_TRB, K_RNW] = 'good|bad|watch|muted|ink|paper|track|won|odds|range|compare|bridge|stages|schedule|won_deals|setup_team|setup_schedule|sliders|col-wide|cmd-pill|human_forecast|forecast_call|ml_forecast|check|restore|stroke-width|stroke-dasharray|clip-path|Forecast|Open deals only|Human forecast|row|grow|block|note|detail|saved|recap|call_ledger|deal_detail|accuracy|between|flex|value|small|stone|opacity|visibility|hidden|Best Case|Most Likely|Worst Case|Commit|View roll-up|right|down|tag|radio|bp-box|bp-box-in|between wrap|rows'.split('|');
 const STOCK_VIEWS = {
   forecast_call: /^(?:call_command_center|call_ledger_and_accuracy)$/,
   human_forecast: /^(?:rollup_overview|accuracy_ledger)$/,
@@ -86,8 +87,8 @@ export function shouldUseForecastSurface(p, opt = {}) {
   const re = STOCK_VIEWS[eng];
   for (const v of arr(p.views)) if (!v || !re.test(v.id || '') || /^(?:sandbox|editorial)$/.test(v.mode) || v.custom === true) return false;
   const o = collectOutputs(p);
-  return eng === 'forecast_call' ? !!(o.call_brief?.length && o.agenda_queue !== undefined)
-    : (eng === 'human_forecast' ? !!(o.rollup_summary?.length && o.hierarchy_rollup !== undefined)
+  return eng === K_FC ? !!(o.call_brief?.length && o.agenda_queue !== undefined)
+    : (eng === K_HF ? !!(o.rollup_summary?.length && o.hierarchy_rollup !== undefined)
       : !!o.forecast_summary?.length);
 }
 
@@ -127,11 +128,11 @@ function buildWaterfall(raw, sym) {
     const isS = id === 'start_open' || id === 'starting_open' || lo(r.step_type) === 'start' || (tot && !i);
     const isE = id === 'end_open' || id === 'ending_open' || (tot && i);
     if (!isS && !isE && g < 0.01) return;
-    let s = 0, e = 0, col = 'ink', vL = fmtMoney(g, sym);
-    if (isS) { e = run = g; col = 'track'; }
+    let s = 0, e = 0, col = K_IN, vL = fmtMoney(g, sym);
+    if (isS) { e = run = g; col = K_TR; }
     else if (isE) e = g;
-    else if (amt >= 0) { s = run; e = run += g; col = /won/i.test(str(r.step || id)) ? 'won' : 'ink'; vL = '+' + vL; }
-    else { e = run; s = run = max(0, run - g); col = id === 'closed_won' ? 'won' : 'bad'; if (id !== 'closed_won') vL = '\u2212' + vL; }
+    else if (amt >= 0) { s = run; e = run += g; col = /won/i.test(str(r.step || id)) ? K_WN : K_IN; vL = '+' + vL; }
+    else { e = run; s = run = max(0, run - g); col = id === 'closed_won' ? K_WN : K_BD; if (id !== 'closed_won') vL = '\u2212' + vL; }
     peak = max(peak, s, e);
     out.push({ id: id || `s${i}`, l: MOVE_LBL[id] || cap(id) || str(r.step || id), vL, g, s, e, col });
   });
@@ -140,7 +141,7 @@ function buildWaterfall(raw, sym) {
 }
 
 export function buildForecastModel(payload) {
-  const engine = detectForecastEngine(payload) || 'forecast_call', outs = collectOutputs(payload);
+  const engine = detectForecastEngine(payload) || K_FC, outs = collectOutputs(payload);
   const diag = obj(payload?.diagnostics) || {}, sym = CURR[str(payload?.semantic_profile?.currency_code || diag.currency_code || 'USD').toUpperCase()] || '$';
   const br = outs.call_brief?.[0], hf = outs.rollup_summary?.[0], mlS = outs.forecast_summary?.[0];
   const sum = br || hf || mlS || {};
@@ -152,7 +153,7 @@ export function buildForecastModel(payload) {
   const wk = wkD > 0 ? round(wkD) : (wkM ? +wkM[1] : null);
   const ck = s('cycle_key'), cl = str(sum.cycle_label || ck), sl = s('program_slug', 'default'), tz = s('timezone', 'America/Chicago');
   const da = sg('final_due_at') || null, lk = lo(s('cycle_status', 'open')) === 'locked';
-  const pCat = lo(s('primary_call_category', 'most_likely')), pi = pCat === 'commit' ? 0 : (pCat === 'best_case' ? 2 : 1);
+  const pCat = lo(s('primary_call_category', 'most_likely')), pi = pCat === 'commit' || pCat === 'worst_case' ? 0 : (pCat === 'best_case' ? 2 : 1);
   const dQ = numOpt(sg('day_of_quarter')), tQ = numOpt(sg('total_days_in_quarter'));
   const mL = wk ? `${pr} · Week ${wk}` : (cl ? `${pr} · ${cl}` : pr);
   const mS = wk ? `${pr} · W${wk}` : pr;
@@ -240,9 +241,11 @@ export function buildForecastModel(payload) {
       : (tier === 'manager' && os[0]?.ds[0] ? `Draft a question for ${fw(os[0].l)} on ${os[0].ds[0].t}.`
         : (abs(rD) >= 1000 ? `Where does the ${fmtMoney(abs(rD), sym)} gap vs model come from?` : `Summarize key risks for ${mL}.`)));
   const rawDr = isO ? obj(diag.roster_drift) : null, su = isO ? obj(diag.program_setup) : null, rd = obj(diag.range_distribution);
+  const rClb = arr(diag.category_labels || su?.category_labels), clb = rClb.length === 3 && rClb.every(isStr) ? rClb.map(x => str(x)) : DEF_CLB;
 
+  const ms = (a, b = a) => numOpt(mlS?.[a] ?? diag[b]);
   return {
-    engine, sym, sl, pr, pid, wk, ck, cl, tz, da, due, mL, mS, qd, lk, pi, tier, ak, an, ns, byPri, bk, ds, won, mv, scns, actS,
+    engine, sym, sl, pr, pid, wk, ck, cl, tz, da, due, mL, mS, qd, lk, pi, clb, tier, ak, an, ns, byPri, bk, ds, won, mv, scns, actS,
     mn: str(diag.movement_window?.window_label || br?.movement_window_label).replace(/->/g, '→'),
     led: arr(outs.call_decisions_ledger), tap: arr(outs.trailing_accuracy_panel), hvm: arr(outs.human_vs_model),
     fc: {
@@ -257,7 +260,7 @@ export function buildForecastModel(payload) {
       cp90: cp90 ?? (cp != null && p90 != null && p50 != null ? p90 + (cp - p50) : null),
       cc: pk('model_create_and_close_est', 'create_and_close_est'),
       wo: pk('model_weighted_open', 'weighted_open_forecast'),
-      wc: numOpt(mlS?.qtd_won_deals ?? diag.won_deal_count) ?? (won.length || null),
+      wc: ms('qtd_won_deals', 'won_deal_count') ?? (won.length || null),
       hc: cp != null && p50 != null && abs(cp - p50) >= 100,
       w: num(pk('closed_won_qtd') ?? an?.w), q: pk('quota', 'quota_plan') ?? an?.q,
       op: num(pk('model_open_pipeline', 'open_pipeline') ?? hf?.open_pipeline ?? ds.reduce((a, d) => a + d.a, 0)),
@@ -265,9 +268,9 @@ export function buildForecastModel(payload) {
       mc: pickA(outs.model_comparison, diag.ml_model_comparison), bt: pickA(outs.model_backtest, diag.ml_backtest),
       st: lo(mlS?.status || diag.status || payload?.status), hcN: numOpt(diag.historical_closed_deals),
       hd: str(payload?.headline), hs: diag.history_syncing === true,
-      tier: str(mlS?.model_tier || diag.model_tier), brier: numOpt(mlS?.brier_score ?? diag.brier_score),
-      wr: numOpt(mlS?.overall_win_rate_pct ?? diag.overall_win_rate_pct), atRisk: numOpt(mlS?.at_risk_pipeline),
-      btMape: numOpt(mlS?.backtest_mape_pct ?? diag.backtest_mape_pct), btBias: numOpt(mlS?.backtest_bias_pct ?? diag.backtest_bias_pct),
+      tier: str(mlS?.model_tier || diag.model_tier), brier: ms('brier_score'),
+      wr: ms('overall_win_rate_pct'), atRisk: numOpt(mlS?.at_risk_pipeline),
+      btMape: ms('backtest_mape_pct'), btBias: ms('backtest_bias_pct'),
       dist: rd ? { sh: str(rd.range_shape), bins: arr(rd.bins), oBins: arr(rd.open_bins), hqPct: numOpt(rd.prob_hit_quota_pct), oHqPct: numOpt(rd.open_prob_hit_quota_pct), vis: obj(rd.visual) } : null,
     },
     ct, ov, os, top, sc: arr(diag.schedule_layers), hm: s('hierarchy_mode', 'configured'),
@@ -286,10 +289,10 @@ export function buildForecastModel(payload) {
 export function renderForecastSurface(document, host, initialPayload, actions = {}) {
   const view = document.defaultView, { callServerTool: callT, refreshPackage: refP, selectPackage: selPkg, openLibrary: openLib, sendMessage: sendM, openManage: openM, openEdit: openE, openGoals: openG, openLink: openL, updateModelContext: updC } = actions;
   let m = buildForecastModel(initialPayload);
-  const homeScr = () => (m.engine === 'ml_forecast' ? K_MD : K_HM);
+  const homeScr = () => (m.engine === K_ML ? K_MD : K_HM);
   const viewScr = v => (v && VIEW_SCR[lo(v)]) || homeScr();
   const isHome = () => scr === K_HM || scr === K_MD;
-  let scr = viewScr(actions.initialView || initialPayload?.view_id || initialPayload?.package?.active_view), inM = scr === K_MD || scr === 'stages';
+  let scr = viewScr(actions.initialView || initialPayload?.view_id || initialPayload?.package?.active_view), inM = scr === K_MD || scr === K_SG;
   let sc = 0, stack = [], mKey = m.ak, eKey = null, lastSv = null;
   const saved = {};
   let dr = {}, vds = {}, dIdx = 0, iTag = K_GN, nFlt = 'all', dirty = false, busy = false, err = '', errC = false;
@@ -319,27 +322,32 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
   const cx = (a, b) => (b ? `${a} ${b}` : a);
   const D = (c, ...k) => h('div', c, 0, ...k), S = (c, ...k) => h('span', c, 0, ...k), H2 = t => h('h2', '', 0, t), SEC = (c, ...k) => h('section', c, 0, ...k);
   const B = t => h('b', '', 0, t), E = (t, c = '') => h('em', c, 0, t), P = (t, c = '') => (t ? h('p', c, 0, t) : null);
-  const V = (t, c = '') => S(cx('value', c), t), A = (...k) => D('actions', ...k), L = (...k) => D('list', ...k), R = (...k) => D('row', ...k);
-  const FL = (...k) => D('flex', ...k), BW = (...k) => D('between wrap', ...k), GR = (...k) => D('grow', ...k), FCT = (...k) => D('facts', ...k);
+  const V = (t, c = '') => S(cx(K_VL, c), t), A = (...k) => D('actions', ...k), L = (...k) => D('list', ...k), R = (...k) => D(K_RW, ...k);
+  const FL = (...k) => D(K_FL, ...k), BW = (...k) => D(K_TRB, ...k), GR = (...k) => D(K_GR, ...k), FCT = (...k) => D('facts', ...k);
   const qs = s => stage.querySelector(s), by = k => m.bk.get(k), isOrg = () => m.tier === 'org', canOrgW = () => isOrg() && m.io, roViewer = () => isOrg() && !m.io, canTeam = () => notMl() && (canOrgW() || m.demo);
-  const isFc = () => m.engine === 'forecast_call', isHf = () => m.engine === 'human_forecast', isMl = () => m.engine === 'ml_forecast', notMl = () => !isMl(), edN = () => by(eKey) || m.an;
+  const isFc = () => m.engine === K_FC, isHf = () => m.engine === K_HF, isMl = () => m.engine === K_ML, notMl = () => !isMl(), edN = () => by(eKey) || m.an;
   const canFocus = () => !view?.navigator?.userActivation || view.navigator.userActivation.isActive;
   const noMl = () => isMl() && (m.ml.st === 'cannot_compute' || (!m.ml.ok && m.ml.w === 0 && !m.ds.length));
   const sec = (t, ...k) => D('', D('sec-head', t), ...k);
   const dgR = (a, b, c, d, cl = '') => D('row diag-grid', GR(B(a), E(b)), V(c), S(cx(K_MT, cl), d));
-  const scnL = (xs, aId, sDis) => L(...xs.map(x => { const ld = busy && loadKey === x.id; return btn(`scn:${x.id}`, cx('row', ld ? 'is-loading' : ''), sDis(), GR(B(x.title), E(ld ? 'Loading…' : x.description)), ld ? S('spin') : ic(aId === x.id ? 'check' : K_CV)); }));
+  const scnL = (xs, aId, sDis) => L(...xs.map(x => { const ld = busy && loadKey === x.id; return btn(`scn:${x.id}`, cx(K_RW, ld ? 'is-loading' : ''), sDis(), GR(B(x.title), E(ld ? 'Loading…' : x.description)), ld ? S('spin') : ic(aId === x.id ? K_CK : K_CV)); }));
   const subOf = () => `${m.ct.sub} of ${m.ct.tot} submitted`, sdn = r => r.name || r.email, stNote = n => n.st && nt(STALE_MSG, 'note warn-note');
-  const al = l => ({ 'aria-label': l }), dis = () => (busy ? { disabled: 'true' } : 0), revGo = k => `${m.lk || roViewer() ? 'detail' : K_ED}:${k}`;
+  const al = l => ({ 'aria-label': l }), dis = () => (busy ? { disabled: 'true' } : 0), revGo = k => `${m.lk || roViewer() ? K_DT : K_ED}:${k}`;
   const btn = (g, c, a, ...k) => h('button', c, { type: 'button', 'data-go': g, ...(a || {}) }, ...k), B2 = (g, c, ...k) => btn(g, c, 0, ...k);
   const ib = (g, l, i, a) => btn(g, 'icon', { ...al(l), ...(a || {}) }, ic(i));
   const act = (g, t, i = '', c = '', a = 0) => btn(g, cx('act', c), a, i && ic(i), t);
   const sAct = (g, t, i = '', c = '', a = 0) => act(g, t, i, cx('subtle', c), a);
-  const nxt = (g, t, c = '', a = 0) => btn(g, cx('act next', c), a, t, ic('right'));
+  const nxt = (g, t, c = '', a = 0) => btn(g, cx('act next', c), a, t, ic(K_RGT));
+  const lvls = () => m.clb, scns = () => VIEW_ORDER.map(i => m.clb[i]);
+  const pName = n => splitPersonLabel(n.l, '')[0] || n.l, dtG = k => `${K_DT}:${k}`, edG = k => `${K_ED}:${k}`;
   const hd = (t, s = '', r = null) => D('between title', D('', H2(t), P(s)), r);
-  const nt = (t, c = 'note') => P(t, c), okB = (g, t, i = '') => (i ? act(g, t, i, K_PR, dis()) : nxt(g, t, K_PR, dis()));
+  const avHd = (n, t, s = '', r = null) => D('between title', D('flex av-title', createAvatar(document, pName(n), { lg: true, dot: avDot(n) }), D(K_GR, H2(t), P(s))), r);
+  const bp = (c, ic0, ...k) => D(cx(K_BP, c), D(cx(K_BPI, ic0), ...k));
+  const rcR = (l, r) => D('between rcpt-row', S(K_MT, l), r);
+  const seal = lk => D(cx('bp-seal', lk ? 'is-lock' : ''), ic(lk ? K_LK : K_CK, 'seal-ic'));
+  const nt = (t, c = K_NT) => P(t, c), okB = (g, t, i = '') => (i ? act(g, t, i, K_PR, dis()) : nxt(g, t, K_PR, dis()));
   const opt = (g, l, i, d = '') => B2(g, 'flex option', ic(i), S('', l), d && S(K_MT, d), i !== 'up' && ic(K_CV));
   const ft = (r, ask = true, x = '') => D(cx('actions', x), ask && sAct('ask', LBL_ASK, 'up', K_LF), r);
-  const rList = ps => L(...ps.map(([l, r]) => R(GR(l), V(r))));
   const moreB = (c, g, n) => c && D('more-row', sAct(g, `Show all ${n}`));
   const lkLbl = () => (m.wk ? `Lock week ${m.wk}` : 'Lock snapshot');
   const inp = (nm, val, ph, mx, lbl = ph) => { const e = h('input', 'line-input', { name: nm, maxlength: mx, ...al(lbl), placeholder: ph }); e.value = val || ''; return e; };
@@ -357,7 +365,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
   const errP = (all = false, x = null) => (all || err ? h('p', 'msg bad', { role: 'alert', id: 'fo-fc-err' }, err, x && ' ', x) : null);
   const clrErr = () => { if (err) { err = ''; const e = qs('#fo-fc-err'); if (e) e.textContent = ''; } };
   const cancelB = (g = K_BK) => sAct(g, 'Cancel', '', '', dis());
-  const pageLbl = s => (s === K_HM ? (m.engine === 'human_forecast' ? 'Human forecast' : 'Weekly call') : (PAGES[s] || cap(s)));
+  const pageLbl = s => (s === K_HM ? (isHf() ? L_HF : 'Weekly call') : (PAGES[s] || cap(s)));
   const push = tr => stack.push([scr, mKey, inM, sc, rScp, rFlt, tr, pageLbl(scr)]);
   const $ = v => fmtMoney(v, m.sym), $s = v => fmtSigned(v, m.sym), $v = (a, b) => vsModel(a, b, m.sym);
   const dLbl = () => { const l = max(m.ds.length, num(m.ml.oc)); return l === 2 ? 'See both deals' : (l === 1 ? 'See open deal' : `See ${l} deals`); };
@@ -371,17 +379,17 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     const k = fl ? d.rf : (d.pt || (d.mb && !/^(?:unchanged|none)$/i.test(d.mb) ? d.mb : ''));
     if (!k) return null;
     const lbl = RISK_LBL[lo(k)] || MOVE_LBL[lo(k)] || cap(k.replace(/_/g, ' '));
-    const cls = /^(?:past_due|serial_slipper|slipped_out|contracted)$/i.test(k) ? 'bad' : (/^(?:pulled_in|new|expanded)$/i.test(k) ? 'good' : (d.pt && !fl ? 'model' : ''));
+    const cls = /^(?:past_due|serial_slipper|slipped_out|contracted)$/i.test(k) ? K_BD : (/^(?:pulled_in|new|expanded)$/i.test(k) ? K_GD : (d.pt && !fl ? 'model' : ''));
     return S(cx('risk-pill', cls), lbl);
   };
   const dealRow = (dk, d) => {
-    if (dk === 'odds') {
+    if (dk === K_OD) {
       const tg = dealTag(d), ev = d.ev != null ? ` · Exp ${$(d.ev)}` : '';
       return B2(`deal_detail:${d.id}`, 'row odds-row',
-        S('grow', B(d.t), tg && S('deal-tags', tg), E(`${d.p} · ${d.sg} · Close ${d.cl}${ev}`)),
+        S(K_GR, B(d.t), tg && S('deal-tags', tg), E(`${d.p} · ${d.sg} · Close ${d.cl}${ev}`)),
         V($(d.a)), D(`odds-col ${K_MD}`, V(d.od1), ' win odds'), ic(K_CV));
     }
-    if (dk === 'won') return B2(`ask_won:${d.id}`, 'row', GR(B(d.t), E(`${d.p} · Closed ${d.cl}`)), V($(d.a), 'good'), ic('up'));
+    if (dk === K_WN) return B2(`ask_won:${d.id}`, K_RW, GR(B(d.t), E(`${d.p} · Closed ${d.cl}`)), V($(d.a), K_GD), ic('up'));
     return R(GR(B(d.t), E(`${d.p} · ${d.sg} · Close ${d.cl}${d.rf ? ` · ${d.rf}` : ''}`)), V($(d.a)));
   };
   const liveJ = n => {
@@ -389,7 +397,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     if (v == null || v < 0) return ['', 'judg-line muted'];
     const d = v * 1000 - n.cr[m.pi];
     return abs(d) < 1 ? ['Judgment: Matching team', 'judg-line muted']
-      : [`Judgment: ${d > 0 ? '+' : '\u2212'}${$(abs(d))} ${d > 0 ? 'above' : 'below'} team`, `judg-line ${d > 0 ? 'good' : 'bad'}`];
+      : [`Judgment: ${d > 0 ? '+' : '\u2212'}${$(abs(d))} ${d > 0 ? 'above' : 'below'} team`, `judg-line ${d > 0 ? K_GD : K_BD}`];
   };
 
   const vr = c => `var(--${c})`;
@@ -400,11 +408,11 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     for (const c of k) if (c) n.append(c);
     return n;
   };
-  const pth = (d, st, sw, x) => svg('path', { d, ...(st ? { stroke: st } : {}), ...(sw ? { 'stroke-width': sw } : {}), ...(x || {}) });
+  const pth = (d, st, sw, x) => svg('path', { d, ...(st ? { stroke: st } : {}), ...(sw ? { [K_SW]: sw } : {}), ...(x || {}) });
   const cir = (cx, cy, r, x) => svg('circle', { cx, cy, r, ...(x || {}) });
   const vln = (x, y, ht, col, sw, xtr) => pth(`M${x} ${y}v${ht}`, vr(col), sw, xtr);
-  const dsh = (x, y, ht) => vln(x, y, ht, 'muted', 1.5, { 'stroke-dasharray': '2 2' });
-  const tri = (x, y) => pth(`M${x} ${y}l-5-8h10Z`, 0, 0, { fill: vr('ink') });
+  const dsh = (x, y, ht) => vln(x, y, ht, K_MU, 1.5, { [K_DA]: '2 2' });
+  const tri = (x, y) => pth(`M${x} ${y}l-5-8h10Z`, 0, 0, { fill: vr(K_IN) });
   const dia = (x, y, r, st) => pth(`M${x} ${y}l${r} ${r}-${r} ${r}-${r}-${r}Z`, st, 0, { fill: vr(K_MD) });
   const hRect = (x, wd) => svg('rect', { x: max(0, round(x)), y: 0, width: max(14, round(wd)), height: 41, fill: 'transparent' });
   const zRect = (x, wd) => svg('rect', { x: max(0, round(x)), y: 4, width: max(12, round(wd)), height: 33, rx: 3, class: 'g-zone' });
@@ -413,26 +421,26 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     h('div', 'g-tip', { role: 'tooltip' }),
     svg('svg', { interactive: true, width: w, height: 41, viewBox: `0 0 ${w} 41`, preserveAspectRatio: 'none' }, ...els), ...ts);
   const tklB = (g, c, st, ...k) => (g ? btn(g, `tick-label ${c}`, st ? { style: st } : 0, ...k) : h('span', `tick-label ${c}`, st ? { style: st } : 0, ...k));
-  const bar = (l, cls, x, w, y, ht, col, v, qP = null, dl = '') => D(cx('bridge', qP != null || dl ? 'has-delta' : ''),
+  const bar = (l, cls, x, w, y, ht, col, v, qP = null, dl = '') => D(cx(K_BR, qP != null || dl ? 'has-delta' : ''),
     Array.isArray(l) ? S(cls, ...l) : S(cls, l),
     svg('svg', { height: 12 },
       svg('rect', { ...(x != null ? { x: `${x.toFixed(2)}%` } : {}), width: `${w.toFixed(2)}%`, y, height: ht, rx: 1, fill: vr(col) }),
-      qP != null && svg('line', { x1: `${qP.toFixed(2)}%`, x2: `${qP.toFixed(2)}%`, y1: 0, y2: 12, stroke: vr('muted'), 'stroke-width': 1.5, 'stroke-dasharray': '2 2' })),
-    Array.isArray(v) ? S('value', ...v) : (dl ? S('value', v, S('b-delta', dl)) : V(v)));
+      qP != null && svg('line', { x1: `${qP.toFixed(2)}%`, x2: `${qP.toFixed(2)}%`, y1: 0, y2: 12, stroke: vr(K_MU), [K_SW]: 1.5, [K_DA]: '2 2' })),
+    Array.isArray(v) ? S(K_VL, ...v) : (dl ? S(K_VL, v, S('b-delta', dl)) : V(v)));
 
   const ic = (id, cls = 'ic') => svg('svg', { class: `${cls} ic-${id}`, viewBox: '0 0 24 24' }, svg('path'));
   const stamp = () => svg('svg', { class: 'stamp', viewBox: '0 0 16 21' }, svg('path', { class: 'p1' }), svg('path', { class: 'p2' }));
-  const avDot = n => (n.ov ? 'bad' : (n.st || n.late ? 'warn' : (n.sub ? 'ok' : 'pend')));
+  const avDot = n => (n.ov ? K_BD : (n.st || n.late ? 'warn' : (n.sub ? 'ok' : 'pend')));
 
   function rad(nm, os, sl, pf, cls = 'choices') {
     return h('div', cls, { role: 'radiogroup', ...al(nm) }, ...os.map((o, i) => {
       const ck = sl === o;
       const dot = pf === 'vote' ? svg('svg', { viewBox: '0 0 16 16' },
         cir(8, 8, 6, { stroke: 'currentColor', fill: 'none' }), ck && cir(8, 8, 3.5, { fill: 'currentColor' })) : null;
-      return btn(`${pf}${i}`, '', { role: 'radio', [K_AC]: ck, tabindex: (sl || os[0]) === o ? 0 : -1 }, dot, o);
+      return btn(`${pf}${i}`, '', { role: K_RAD, [K_AC]: ck, tabindex: (sl || os[0]) === o ? 0 : -1 }, dot, o);
     }));
   }
-  const rTab = (nm, os, sl, pf) => rad(nm, os, sl, pf, 'radio');
+  const rTab = (nm, os, sl, pf) => rad(nm, os, sl, pf, K_RAD);
 
   const gw = () => { const rw = root.getBoundingClientRect?.().width || document.body?.getBoundingClientRect?.().width || 860, w = rw > 0 ? min(860, rw) : 700; return max(230, round(w - (w <= 355 ? 24 : w <= 590 ? 32 : 48))); };
   const rCtx = () => {
@@ -442,14 +450,14 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     } catch {}
   };
 
-  const flagTitle = () => (inM ? LBL_ML : (m.engine === 'human_forecast' ? 'Human forecast' : LBL_FC));
+  const flagTitle = () => (inM ? LBL_ML : (isHf() ? L_HF : LBL_FC));
   const backHomeLbl = () => LBL_BF;
 
   function mast() {
     if (isHome()) {
-      const ttl = selPkg ? btn('flows', 'flag-btn', al('Switch ForkOps view'), flagTitle(), ic('down')) : flagTitle();
+      const ttl = selPkg ? btn('flows', 'flag-btn', al('Switch ForkOps view'), flagTitle(), ic(K_DWN)) : flagTitle();
       return D('mast between', D('flex flag', stamp(), ttl, m.mL && S(`${K_MT} long`, m.mL), m.mS && S(`${K_MT} short`, m.mS)),
-        FL(m.due && btn('schedule', 'time-link', al('View schedule'), D('flex deadline', ic('clock'), m.due)), canTeam() && btn('setup_team', 'time-link team-toolbar-button', al(m.demo ? 'View team roster' : 'Edit team & schedule'), 'Team'), openG && btn('goals', 'time-link goals-toolbar-button', al('Open goals'), 'Goals'), ib('options', 'More options', 'more')));
+        FL(m.due && btn(K_SC, 'time-link', al('View schedule'), D('flex deadline', ic('clock'), m.due)), canTeam() && btn(K_ST, 'time-link team-toolbar-button', al(m.demo ? 'View team roster' : 'Edit team & schedule'), 'Team'), openG && btn('goals', 'time-link goals-toolbar-button', al('Open goals'), 'Goals'), ib('options', 'More options', 'more')));
     }
     return D('mast between', act(K_BK, stack.length ? stack[stack.length - 1][7] : pageLbl(homeScr()), K_BK, K_BK),
       FL(m.mL && S(K_MT, m.mL), ib(K_HM, 'Close', 'close')));
@@ -467,24 +475,24 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
   function meter(n) {
     const call = n.cs[VIEW_ORDER[sc] ?? 1] ?? n.ml, hq = n.q > 0, rVal = hq ? n.q : n.cs[2];
     const den = max(rVal, call, n.p50, n.w, 1) * 1.06, at = v => max(1.5, min(98.5, (v / den) * 100));
-    const won = at(n.w), mid = at(n.p50), cP = at(call), qP = at(rVal), w = gw(), wGo = m.won.length ? 'won_deals' : 'compare';
-    const [X, els] = ticks(w, ['won', 'ink', 'track'], p => (p <= won ? 0 : (p < cP ? 1 : 2)));
+    const won = at(n.w), mid = at(n.p50), cP = at(call), qP = at(rVal), w = gw(), wGo = m.won.length ? K_WD : K_CP;
+    const [X, els] = ticks(w, [K_WN, K_IN, K_TR], p => (p <= won ? 0 : (p < cP ? 1 : 2)));
     const wX = X(won), qX = X(qP), cxP = X(cP), mX = X(mid);
     if (n.w > 0) els.push(gHit(wGo, `Won · ${$(n.w)}${m.won.length ? ` (${pl(m.won.length, 'deal')})` : ''}`, won / 2, zRect(0, max(18, wX))));
-    if (cxP > wX + 6) els.push(gHit('compare', `Call to-go · +${$(max(0, call - n.w))} still to close`, (won + cP) / 2, zRect(wX, cxP - wX)));
-    if (w > cxP + 8) els.push(gHit('compare', hq ? (n.q > call ? `Gap to quota · ${$(n.q - call)}` : `Above quota · +${$(call - n.q)}`) : `Best case headroom · +${$(max(0, n.cs[2] - call))}`, (cP + 100) / 2, zRect(cxP, w - cxP)));
-    if (hq) els.push(gHit('compare', `Quota · ${$(n.q)}`, qP, dsh(qX, abs(cxP - qX) < 8 ? 3 : 6, abs(cxP - qX) < 8 ? 34 : 29), hRect(qX - 10, 20)));
-    if (n.p50 > 0) els.push(gHit('compare', `Model · ${$(n.p50)}`, mid, cir(mX, 13, 11, { fill: vr(K_MD), class: 'g-halo' }), vln(mX, 12, 26, 'paper', 5), vln(mX, 13, 25, K_MD, 1.5), svg('g', { class: 'g-mark' }, dia(mX, 8, 5, vr('paper'))), hRect(mX - 12, 24)));
-    els.push(gHit('compare', `Call · ${$(call)}`, cP, vln(cxP, 5, 30, 'ink', 2), svg('g', { class: 'g-mark' }, tri(cxP, 9)), hRect(cxP - 12, 24)));
+    if (cxP > wX + 6) els.push(gHit(K_CP, `Call to-go · +${$(max(0, call - n.w))} still to close`, (won + cP) / 2, zRect(wX, cxP - wX)));
+    if (w > cxP + 8) els.push(gHit(K_CP, hq ? (n.q > call ? `Gap to quota · ${$(n.q - call)}` : `Above quota · +${$(call - n.q)}`) : `Best case headroom · +${$(max(0, n.cs[2] - call))}`, (cP + 100) / 2, zRect(cxP, w - cxP)));
+    if (hq) els.push(gHit(K_CP, `Quota · ${$(n.q)}`, qP, dsh(qX, abs(cxP - qX) < 8 ? 3 : 6, abs(cxP - qX) < 8 ? 34 : 29), hRect(qX - 10, 20)));
+    if (n.p50 > 0) els.push(gHit(K_CP, `Model · ${$(n.p50)}`, mid, cir(mX, 13, 11, { fill: vr(K_MD), class: 'g-halo' }), vln(mX, 12, 26, K_PP, 5), vln(mX, 13, 25, K_MD, 1.5), svg('g', { class: 'g-mark' }, dia(mX, 8, 5, vr(K_PP))), hRect(mX - 12, 24)));
+    els.push(gHit(K_CP, `Call · ${$(call)}`, cP, vln(cxP, 5, 30, K_IN, 2), svg('g', { class: 'g-mark' }, tri(cxP, 9)), hRect(cxP - 12, 24)));
     const marks = [
       ...(n.p50 > 0 ? [[mid, K_MD, $(n.p50), K_MD]] : []),
-      [qP, '', $(rVal), hq ? 'quota' : 'best case'],
+      [qP, '', $(rVal), hq ? 'quota' : lo(lvls()[2])],
     ].sort((a, b) => a[0] - b[0]);
     const rightM = marks.pop(), midM = marks[0], loC = w < 450 ? 44 : 36, hiC = w < 450 ? 60 : 72;
     return gauge('Compare forecast vs plan', w, els,
-      tklB(wGo, 't-l good', 0, V($(n.w)), hq ? `won · ${round((n.w / n.q) * 100)}%` : 'won'),
-      midM && tklB('compare', cx('center', midM[1]), `left:${max(loC, min(hiC, midM[0]))}%`, V(midM[2]), midM[3]),
-      rightM && tklB('compare', cx('t-r', rightM[1]), 0, V(rightM[2]), rightM[3]));
+      tklB(wGo, 't-l good', 0, V($(n.w)), hq ? `won · ${round((n.w / n.q) * 100)}%` : K_WN),
+      midM && tklB(K_CP, cx('center', midM[1]), `left:${max(loC, min(hiC, midM[0]))}%`, V(midM[2]), midM[3]),
+      rightM && tklB(K_CP, cx('t-r', rightM[1]), 0, V(rightM[2]), rightM[3]));
   }
 
   function applyDeals(items, st) {
@@ -502,9 +510,9 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
   }
 
   function dSortTabs(key, st) {
-    return h('div', 'radio', { role: 'radiogroup', ...al('Sort deals') }, ...DSORTS[key].map(([c, lb]) => {
+    return h('div', K_RAD, { role: 'radiogroup', ...al('Sort deals') }, ...DSORTS[key].map(([c, lb]) => {
       const ck = st.by === c;
-      return btn(`dsort:${key}:${c}`, '', { role: 'radio', [K_AC]: ck, tabindex: ck ? 0 : -1 }, `${lb}${ck ? (st.dir < 0 ? ' ↓' : ' ↑') : ''}`);
+      return btn(`dsort:${key}:${c}`, '', { role: K_RAD, [K_AC]: ck, tabindex: ck ? 0 : -1 }, `${lb}${ck ? (st.dir < 0 ? ' ↓' : ' ↑') : ''}`);
     }));
   }
 
@@ -525,15 +533,15 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       D('deal-qbar', inp(`dq:${key}`, st.q, ph, 60, ph),
         reps.length > 1 && sel(`drep:${key}`, [['', 'All reps'], ...reps.map(r => [r, `${r} (${rMap.get(r)})`])], st.rep, 'Filter by rep')),
       D('deal-sbar', dSortTabs(key, st),
-        FL(S(`${K_MT} deal-count`, cntTxt), hasF && sAct(`dclear:${key}`, 'Clear', '', 'small'))));
+        FL(S(`${K_MT} deal-count`, cntTxt), hasF && sAct(`dclear:${key}`, 'Clear', '', K_SM))));
   }
 
   const on = (el, evs) => { for (const k in evs) el.addEventListener(k, evs[k]); };
   const sA = (n, o) => { for (const k in o) n.setAttribute(k, '' + o[k]); return n; };
-  const sTxt = (x, y, t, cls = '', c = 'ink', an = 'middle') => { const n = svg('text', { x, y, class: cls, fill: vr(c), 'text-anchor': an }); n.textContent = t; return n; };
+  const sTxt = (x, y, t, cls = '', c = K_IN, an = 'middle') => { const n = svg('text', { x, y, class: cls, fill: vr(c), 'text-anchor': an }); n.textContent = t; return n; };
   const mlP = (d, c, w = 1, a) => pth(d, vr(c), w, { fill: 'none', ...(a || {}) });
-  const mlL = (x, y, X, Y, c = 'track', t = 1, a) => mlP(`M${x} ${y}L${X} ${Y}`, c, t, a);
-  const mlDia = (x, y, r = 6) => pth(`M${x} ${y - r}l${r} ${r}-${r} ${r}-${r}-${r}Z`, vr('paper'), 1.5, { fill: vr(K_MD) });
+  const mlL = (x, y, X, Y, c = K_TR, t = 1, a) => mlP(`M${x} ${y}L${X} ${Y}`, c, t, a);
+  const mlDia = (x, y, r = 6) => pth(`M${x} ${y - r}l${r} ${r}-${r} ${r}-${r}-${r}Z`, vr(K_PP), 1.5, { fill: vr(K_MD) });
 
   function mlCurve(pts) {
     const sl = pts.slice(1).map(([x, y], i) => (y - pts[i][1]) / (x - pts[i][0] || 1));
@@ -560,9 +568,9 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     const openV = ml.wo != null ? num(ml.wo) : max(0, num(ml.p50) - ml.w), qV = ml.q > 0 ? ml.q : null;
     const sh = { won: $(ml.w), expected: $(expV), open: $(openV), new: $(cc), left: $(max(0, expV - ml.w)), p10: $(p10V), p90: $(p90V), pipe: $(ml.op) };
     const rt = max(p90V, expV, qV || 0, ml.w, 1) * 1.018, pos = {};
-    [['won', ml.w], ['mean', expV], ['p10', p10V], ['p90', p90V], ['quota', qV || 0]].forEach(([k, v]) => { pos[k] = max(0, min(1, v / rt)); });
+    [[K_WN, ml.w], ['mean', expV], ['p10', p10V], ['p90', p90V], ['quota', qV || 0]].forEach(([k, v]) => { pos[k] = max(0, min(1, v / rt)); });
     return {
-      kind: 'none', scenario: base ? 'Forecast' : 'Open deals only', short: sh, display: sh,
+      kind: 'none', scenario: base ? L_FR : L_OO, short: sh, display: sh,
       deals: pl(max(m.ds.length, num(ml.oc)), 'deal'), wins: pl(max(m.won.length, num(ml.wc)), 'deal'),
       gauge: { positions: pos, quota: qV ? $(qV) : null, quota_long: qV ? $(qV) : null, gap: qV ? $(abs(qV - expV)) : null, gap_above: qV != null && qV > expV, hit: null },
       chart: { p10: 0, mean: 0.5, p90: 1, quota: null }, slices: [],
@@ -571,13 +579,13 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
 
   function mlGauge(d, base) {
     const s = d.short, v = d.display, g = d.gauge, p = g.positions, w = gw(), mob = w < 530, hasQ = !!g.quota;
-    const X = k => 3 + num(p[k]) * (w - 6), a = X('won'), b = X('mean'), lo = X('p10'), hi = X('p90'), q = X('quota');
+    const X = k => 3 + num(p[k]) * (w - 6), a = X(K_WN), b = X('mean'), lo = X('p10'), hi = X('p90'), q = X('quota');
     const zn = (goK, cls, lbl, ...c) => btn(goK, `zone ${cls}`, { ...al(lbl), 'data-z': cls }, ...c);
-    const won = zn('won_deals', 'bank', `${v.won} won${d.wins ? `. See ${d.wins}` : ''}`, V(s.won), B('won'));
-    const left = b > a + 8 ? zn('range', 'add', `${v.left} still to close. See sources`, V(`+${s.left}`), B('still to close')) : null;
+    const won = zn(K_WD, 'bank', `${v.won} won${d.wins ? `. See ${d.wins}` : ''}`, V(s.won), B(K_WN));
+    const left = b > a + 8 ? zn(K_RG, 'add', `${v.left} still to close. See sources`, V(`+${s.left}`), B('still to close')) : null;
     const qAnchored = hasQ && q <= w - (mob ? 96 : 130);
-    const plan = hasQ ? zn('range', cx('plan', qAnchored ? 'is-anchored' : ''), `${g.quota_long} quota`, V(g.quota), S('thin-hide', 'quota')) : null;
-    const rng = btn('range', 'rLbl', { ...al(`Explore landing range, ${v.p10} to ${v.p90}`), 'data-z': 'range' }, '80% likely range', V(`${s.p10}–${s.p90}`), ic(K_CV));
+    const plan = hasQ ? zn(K_RG, cx('plan', qAnchored ? 'is-anchored' : ''), `${g.quota_long} quota`, V(g.quota), S('thin-hide', 'quota')) : null;
+    const rng = btn(K_RG, 'rLbl', { ...al(`Explore landing range, ${v.p10} to ${v.p90}`), 'data-z': K_RG }, '80% likely range', V(`${s.p10}–${s.p90}`), ic(K_CV));
     const desc = D('gread');
     desc.hidden = true;
     const art = svg('svg', { class: 'scale', viewBox: `0 0 ${w} 86`, width: w, height: 86 });
@@ -589,10 +597,10 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       mks[x < a ? 0 : 1] += `M${x.toFixed(1)} ${37 - u}v${u * 2}`;
     }
     const guide = mlL(0, 70, max(0, lo - 7), 70, K_MD, 1, { opacity: 0.38 });
-    const ndl = svg('g', { class: 'needle', opacity: 0 }, mlL(0, 26, 0, 49, 'paper', 4), mlL(0, 24, 0, 50, K_MD, 1.5), cir(0, 24, 2.5, { fill: vr(K_MD) }));
+    const ndl = svg('g', { class: 'needle', opacity: 0 }, mlL(0, 26, 0, 49, K_PP, 4), mlL(0, 24, 0, 50, K_MD, 1.5), cir(0, 24, 2.5, { fill: vr(K_MD) }));
     art.append(...[
-      mks[0] && mlP(mks[0], 'won', mob ? 2.5 : 3), mks[1] && mlP(mks[1], 'ink', mob ? 2.2 : 2.8),
-      a > 5 && mlL(a, 24, a, 50, 'won', 1.4), hasQ && mlL(q, 26, q, 54, 'muted', 1.4, { 'stroke-dasharray': '2 3' }),
+      mks[0] && mlP(mks[0], K_WN, mob ? 2.5 : 3), mks[1] && mlP(mks[1], K_IN, mob ? 2.2 : 2.8),
+      a > 5 && mlL(a, 24, a, 50, K_WN, 1.4), hasQ && mlL(q, 26, q, 54, K_MU, 1.4, { [K_DA]: '2 3' }),
       guide, svg('rect', { x: lo, y: 64, width: max(2, hi - lo), height: 12, fill: vr('tint') }),
       mlL(lo, 62, lo, 78, K_MD, 1.4), mlL(hi, 62, hi, 78, K_MD, 1.4), mlL(b, 36, b, 77, K_MD, 1.5), mlDia(b, 37, 7), ndl,
     ].filter(Boolean));
@@ -613,18 +621,18 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       const stacked = ew > 0 ? lo < ew + 18 : lo < (mob ? 205 : 250);
       z.classList.toggle('is-stacked', stacked);
       guide.setAttribute('d', `M${min(lo - 7, edge)} 70H${max(0, lo - 7)}`);
-      guide.style.visibility = stacked || edge > lo - 11 ? 'hidden' : 'visible';
+      guide.style.visibility = stacked || edge > lo - 11 ? K_HID : 'visible';
     };
     view?.requestAnimationFrame?.(align); document.fonts?.ready?.then?.(align); align();
     const clear = () => {
-      key = ''; desc.hidden = true; rng.style.opacity = ''; ndl.setAttribute('opacity', 0);
+      key = ''; desc.hidden = true; rng.style.opacity = ''; ndl.setAttribute(K_OP, 0);
       last?.removeAttribute('data-current'); last = null;
       if (activeClr === clear) activeClr = null;
       align();
     };
     const area = (x, y) => (y < 23 ? (hasQ && (qAnchored ? abs(x - qPos) <= 58 : x > w - (mob ? 81 : 115)) ? 'plan' : (x < a ? 'bank' : 'add'))
-      : (y >= 54 ? (x >= lo - 8 && x <= lo + 8 ? 'p10' : (x >= hi - 8 ? 'p90' : (abs(x - b) < 9 ? 'mean' : 'range')))
-        : (hasQ && abs(x - q) <= 10 ? 'plan' : (abs(x - b) < 11 ? 'mean' : (x > b ? (hasQ && x < q ? 'gap' : 'range') : (x < a ? 'bank' : 'add'))))));
+      : (y >= 54 ? (x >= lo - 8 && x <= lo + 8 ? 'p10' : (x >= hi - 8 ? 'p90' : (abs(x - b) < 9 ? 'mean' : K_RG)))
+        : (hasQ && abs(x - q) <= 10 ? 'plan' : (abs(x - b) < 11 ? 'mean' : (x > b ? (hasQ && x < q ? 'gap' : K_RG) : (x < a ? 'bank' : 'add'))))));
     const read = (k, x) => {
       if (activeClr && activeClr !== clear) activeClr();
       activeClr = clear;
@@ -664,17 +672,17 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         if (vis) read(k, { bank: a / 2, add: ctr, plan: q, range: b }[k] ?? b);
       },
     });
-    z.addEventListener('click', e => { if (!e.detail) return; e.stopPropagation(); const [k] = pt(e); clear(); go(k === 'bank' ? 'won_deals' : 'range', false); }, true);
+    z.addEventListener('click', e => { if (!e.detail) return; e.stopPropagation(); const [k] = pt(e); clear(); go(k === 'bank' ? K_WD : K_RG, false); }, true);
     return z;
   }
 
   function mlBuildTree(d, base, mX, w, spikes) {
-    const s = d.short, srcs = [['won_deals', s.won, 'Won', d.wins, 'good'], ['odds', `+${s.open}`, 'From open', d.deals, ''], !spikes && base && m.ml.hc && ['new_deals', `+${s.new}`, 'From new', 'Create & close', K_MD]].filter(Boolean);
+    const s = d.short, srcs = [[K_WD, s.won, 'Won', d.wins, K_GD], [K_OD, `+${s.open}`, 'From open', d.deals, ''], !spikes && base && m.ml.hc && ['new_deals', `+${s.new}`, 'From new', 'Create & close', K_MD]].filter(Boolean);
     const tr = svg('svg', { viewBox: `0 0 ${w} 49`, width: w, height: 49 }), mid = w / 2, x0 = (w * 0.5) / srcs.length, xL = (w * (srcs.length - 0.5)) / srcs.length;
     tr.append(
-      mlP(`M${mX} 0 C${mX} 16 ${mid} 4 ${mid} 19`, 'track'),
-      mlP(`M${x0} 48 V37 Q${x0} 29 ${x0 + 8} 29 H${mid - 44} M${mid + 44} 29 H${xL - 8} Q${xL} 29 ${xL} 37 V48`, 'track'),
-      sTxt(mid, 33, 'How it’s built', 'cap', 'muted'),
+      mlP(`M${mX} 0 C${mX} 16 ${mid} 4 ${mid} 19`, K_TR),
+      mlP(`M${x0} 48 V37 Q${x0} 29 ${x0 + 8} 29 H${mid - 44} M${mid + 44} 29 H${xL - 8} Q${xL} 29 ${xL} 37 V48`, K_TR),
+      sTxt(mid, 33, 'How it’s built', 'cap', K_MU),
       ...(srcs.length === 3 ? [mlL(mid, 40, mid, 48)] : []),
     );
     return D('mlb', tr, D('mlbr', ...srcs.map(([gk, v, t, sb, st]) => btn(gk, 'mlsrc', al(`${t} ${v}, ${sb}. View details`), V(v, st), S('mlsl', t, ic(K_CV)), S('mlss', sb)))));
@@ -686,7 +694,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     const lo = X(d.chart.p10), hi = X(d.chart.p90), mX = X(d.chart.mean);
     const lead = D('mlo'), det = D('mls'), ro = h('div', 'mlrd', { 'aria-live': 'polite', 'aria-atomic': 'true' }, lead, det);
     const hint = S('mlh', ic('drag'), S('showHint', 'Drag for odds'), S('shortHint', 'Scrub'));
-    const rst = h('button', 'mlrs', { type: 'button', ...al('Reset selection') }, ic('restore'), 'Reset');
+    const rst = h('button', 'mlrs', { type: 'button', ...al('Reset selection') }, ic(K_RS), 'Reset');
     rst.hidden = true;
     const topbar = D('mlr', H2('Where the quarter could land'), hint, rst);
     if (d.kind === 'none' || !sls.length) {
@@ -697,7 +705,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     const art = svg('svg', { class: 'chart', width: w, height: H, viewBox: `0 0 ${w} ${H}` });
     const plot = h('div', 'mlp', { role: 'slider', tabindex: 0, ...al(spikes ? 'Inspect each possible landing' : 'Inspect outcomes by threshold'), 'aria-valuemin': 0, 'aria-valuemax': sls.length - 1, 'aria-orientation': 'horizontal' }, art);
     const cid = `fo-ml-${++svgUid}-`, url = s => `url(#${cid}${s})`, defs = svg('defs');
-    const px = sls.map(v => [X(v.x), y - v.h * rm]), anc = svg('g'), slG = svg('g', { visibility: 'hidden' }), ndl = svg('g');
+    const px = sls.map(v => [X(v.x), y - v.h * rm]), anc = svg('g'), slG = svg('g', { visibility: K_HID }), ndl = svg('g');
     let pMk = null, bOd = null, sBx = null;
     art.append(defs);
 
@@ -708,41 +716,41 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       defs.append(gt('in', lo, hi), svg('clipPath', { id: `${cid}ar` }, pth(ar)));
       const gap = sm ? 53 : 66, mid = (lo + hi) / 2;
       art.append(...[
-        sTxt(lo / 2, 17, sm ? '10%' : '10% below', 'cap', 'muted'),
+        sTxt(lo / 2, 17, sm ? '10%' : '10% below', 'cap', K_MU),
         sTxt(mid, 17, '80% likely range', 'mid', K_MD),
-        sTxt((hi + w) / 2, 17, sm ? '10%' : '10% above', 'cap', 'muted'),
+        sTxt((hi + w) / 2, 17, sm ? '10%' : '10% above', 'cap', K_MU),
         mid - lo > gap + 6 && mlP(`M${lo} 18v-2q0-4 4-4H${mid - gap}M${hi} 18v-2q0-4-4-4H${mid + gap}`, K_MD, 1, { opacity: 0.54 }),
-        fl('stone'), mlP(dp, 'track', 1.5),
-        svg('g', { 'clip-path': url('in') }, fl('tint'), mlP(dp, K_MD, 2.2)),
-        mlL(lo, 23, lo, y + 5, K_MD, 1, { 'stroke-dasharray': '2 3', opacity: 0.66 }),
-        mlL(hi, 23, hi, y + 5, K_MD, 1, { 'stroke-dasharray': '2 3', opacity: 0.66 }),
+        fl(K_STN), mlP(dp, K_TR, 1.5),
+        svg('g', { [K_CL]: url('in') }, fl('tint'), mlP(dp, K_MD, 2.2)),
+        mlL(lo, 23, lo, y + 5, K_MD, 1, { [K_DA]: '2 3', opacity: 0.66 }),
+        mlL(hi, 23, hi, y + 5, K_MD, 1, { [K_DA]: '2 3', opacity: 0.66 }),
       ].filter(Boolean));
       if (hasQ && d.chart.quota != null) {
         const xq = X(d.chart.quota), nearM = abs(xq - mX) < 55;
         defs.append(gt('qt', xq, w));
-        pMk = svg('g', 0, svg('g', { 'clip-path': url('qt') }, fl('won', 0.22), mlP(dp, 'won', 2)));
+        pMk = svg('g', 0, svg('g', { [K_CL]: url('qt') }, fl(K_WN, 0.22), mlP(dp, K_WN, 2)));
         const sd = w - xq < (sm ? 53 : 102) ? 'end' : 'start', lx = sd === 'end' ? xq - 7 : (xq > hi - 40 && xq < hi + 6 ? hi + 6 : xq + 7);
-        pMk.append(mlL(xq, 34, xq, y, 'won', 1.5, { 'stroke-dasharray': '2 4' }), cir(xq, 34, 3, { fill: vr('won') }), sTxt(lx, nearM ? 52 : 38, g.quota + (sm ? '' : ' quota'), 'tick', 'won', sd));
+        pMk.append(mlL(xq, 34, xq, y, K_WN, 1.5, { [K_DA]: '2 4' }), cir(xq, 34, 3, { fill: vr(K_WN) }), sTxt(lx, nearM ? 52 : 38, g.quota + (sm ? '' : ' quota'), 'tick', K_WN, sd));
         art.append(pMk);
       } else if (hasQ && d.chart.quota_below) {
-        pMk = svg('g', 0, sTxt(6, 36, `← ${g.quota} quota below range`, 'tick', 'won', 'start'));
+        pMk = svg('g', 0, sTxt(6, 36, `← ${g.quota} quota below range`, 'tick', K_WN, 'start'));
         art.append(pMk);
       }
       bOd = svg('rect', { x: 0, y: 0, width: 1, height: y, fill: vr(K_MD), opacity: 0.19 });
       sBx = svg('rect', { x: 0, y: 0, width: 1, height: y, fill: vr(K_MD), opacity: 0.64 });
-      slG.append(svg('g', { 'clip-path': url('ar') }, bOd, sBx));
+      slG.append(svg('g', { [K_CL]: url('ar') }, bOd, sBx));
       anc.append(mlL(mX, 32, mX, y + 4, K_MD, 1.5), mlDia(mX, 32, 6.7));
       [[max(52, min(lo, mX - (sm ? 52 : 68))), d.short.p10, sm ? 'P10' : 'P10 · Downside', 0], [mX, d.short.expected, 'Expected', 1], [min(w - 52, max(hi, mX + (sm ? 52 : 68))), d.short.p90, sm ? 'P90' : 'P90 · Upside', 0]].forEach(([tx, tv, tl, em]) => {
-        anc.append(sTxt(tx, y + 24, tv, em ? 'mean' : 'pNum', em ? K_MD : 'ink'), sTxt(tx, y + 42, tl, 'cap', em ? K_MD : 'muted'));
+        anc.append(sTxt(tx, y + 24, tv, em ? 'mean' : 'pNum', em ? K_MD : K_IN), sTxt(tx, y + 42, tl, 'cap', em ? K_MD : K_MU));
       });
     } else {
       sls.forEach((sl, i) => {
         const [sx, sy] = px[i];
-        art.append(mlL(sx, sy + 5, sx, y - 1, 'tint', sm ? 10 : 14), cir(sx, sy, 5, { fill: vr(K_MD) }), sTxt(sx, sy - 13, sl.chance, 'pNum', K_MD), sTxt(sx, y + 23, sl.compact, 'pNum'), ...(sl.outcome ? [sTxt(sx, y + 41, sl.outcome, 'cap', 'muted')] : []));
+        art.append(mlL(sx, sy + 5, sx, y - 1, 'tint', sm ? 10 : 14), cir(sx, sy, 5, { fill: vr(K_MD) }), sTxt(sx, sy - 13, sl.chance, 'pNum', K_MD), sTxt(sx, y + 23, sl.compact, 'pNum'), ...(sl.outcome ? [sTxt(sx, y + 41, sl.outcome, 'cap', K_MU)] : []));
       });
-      anc.append(mlL(mX, 48, mX, y, K_MD, 1.4, { 'stroke-dasharray': '2 4' }), mlDia(mX, 47, 6), sTxt(mX, 17, d.short.expected, 'mean', K_MD), sTxt(mX, 33, 'Mean', 'cap', 'muted'));
+      anc.append(mlL(mX, 48, mX, y, K_MD, 1.4, { [K_DA]: '2 4' }), mlDia(mX, 47, 6), sTxt(mX, 17, d.short.expected, 'mean', K_MD), sTxt(mX, 33, 'Mean', 'cap', K_MU));
     }
-    slG.append(ndl); art.append(mlL(3, y, w - 3, y, 'track'), anc, slG);
+    slG.append(ndl); art.append(mlL(3, y, w - 3, y, K_TR), anc, slG);
 
     let cur = null, pin = false, hld = false;
     const defI = spikes ? min(1, sls.length - 1) : max(0, sls.findIndex(sl => sl.b >= (d.chart.quota ?? d.chart.mean)));
@@ -750,16 +758,16 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     const baseSub = () => (base && m.ml.hc ? `Includes ${d.short.new} from new deals expected to close this quarter.` : 'Only deals already open can add to won revenue.');
 
     const rest = () => {
-      cur = null; rst.hidden = true; hint.hidden = false; slG.setAttribute('visibility', 'hidden'); pMk?.setAttribute('opacity', 1);
+      cur = null; rst.hidden = true; hint.hidden = false; slG.setAttribute(K_VIS, K_HID); pMk?.setAttribute(K_OP, 1);
       if (spikes) {
         const sc0 = d.spikes_copy || { lead_em: `${sls.length} possible finishes`, lead_rest: `from ${d.deals}.`, detail: `${d.short.expected} is the average.` };
         lead.replaceChildren(B(sc0.lead_em), sc0.lead_rest); det.replaceChildren(sc0.detail);
       } else if (hasQ && g.hit) {
-        lead.replaceChildren(h('b', 'good', 0, g.hit), 'chance of hitting the', V(g.quota), 'quota.');
+        lead.replaceChildren(h('b', K_GD, 0, g.hit), 'chance of hitting the', V(g.quota), 'quota.');
         det.replaceChildren(d.chart.quota != null ? 'The green tail shows outcomes at or above quota.'
           : (d.chart.quota_below ? `Every simulated outcome exceeds the ${g.quota} quota.` : baseSub()));
       } else {
-        lead.replaceChildren(h('b', K_MD, 0, '80% likely'), 'between', V(d.short.p10), 'and', V(d.short.p90));
+        lead.replaceChildren(h('b', K_MD, 0, '80% likely'), K_BW, V(d.short.p10), 'and', V(d.short.p90));
         det.replaceChildren(baseSub());
       }
       sA(plot, { 'aria-valuenow': defI, 'aria-valuetext': `${utter(lead)} ${utter(det)}` });
@@ -770,10 +778,10 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       if (activeClr && activeClr !== clear) activeClr();
       activeClr = clear; cur = i;
       const sl = sls[i], x = X(sl.a), rX = X(sl.b), [cx, cy] = px[i];
-      pMk?.setAttribute('opacity', 0); slG.setAttribute('visibility', 'visible'); hint.hidden = true; rst.hidden = false;
+      pMk?.setAttribute(K_OP, 0); slG.setAttribute(K_VIS, 'visible'); hint.hidden = true; rst.hidden = false;
       ndl.replaceChildren(...(!spikes
-        ? (sA(bOd, { x, width: max(0, w - 3 - x) }), sA(sBx, { x, width: max(1, rX - x) }), [mlL(x, 29, x, y, 'ink', 1.3), cir(cx, cy, 4.8, { stroke: vr('paper'), 'stroke-width': 2, fill: vr('ink') })])
-        : [mlL(cx, cy + 4, cx, y - 2, K_MD, sm ? 10 : 14), cir(cx, cy, 6, { fill: vr('ink'), stroke: vr('paper'), 'stroke-width': 1.5 })]));
+        ? (sA(bOd, { x, width: max(0, w - 3 - x) }), sA(sBx, { x, width: max(1, rX - x) }), [mlL(x, 29, x, y, K_IN, 1.3), cir(cx, cy, 4.8, { stroke: vr(K_PP), [K_SW]: 2, fill: vr(K_IN) })])
+        : [mlL(cx, cy + 4, cx, y - 2, K_MD, sm ? 10 : 14), cir(cx, cy, 6, { fill: vr(K_IN), stroke: vr(K_PP), [K_SW]: 1.5 })]));
       if (!spikes && !i) lead.replaceChildren(B(sl.odds), 'of outcomes, including the lower tail.');
       else lead.replaceChildren(h('b', K_MD, 0, sl.odds), 'chance of at least', V(sl.threshold));
       det.replaceChildren(V(sl.label), '·', B(sl.chance), spikes ? 'exactly' : 'in slice');
@@ -797,23 +805,36 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     return D('', topbar, ro, plot, mlBuildTree(d, base, mX, w, spikes));
   }
 
-  function dots() {
-    const nT = max(1, m.ct.tot), nS = max(0, min(nT, m.ct.sub - m.ct.st)), nW = max(0, min(nT - nS, m.ct.ov + m.ct.st));
-    let tot = nT, sub = nS, wrn = nW;
-    if (nT > 12) {
-      tot = 7;
-      sub = nS <= 0 ? 0 : (nS >= nT ? 7 : max(1, min(6, round((nS / nT) * 7))));
-      const rem = 7 - sub, pnd = max(0, nT - nS - nW);
-      wrn = nW <= 0 || rem <= 0 ? 0 : (pnd === 0 ? rem : max(1, min(rem > 1 ? rem - 1 : rem, round((nW / nT) * 7))));
-    }
-    const sw = 10 + (tot - 1) * 12, els = [pth(`M5 7h${max(0, (tot - 1) * 12)}`, vr('line'))];
-    if (sub > 1) els.push(pth(`M5 7h${(sub - 1) * 12}`, vr('won')));
-    for (let i = 0; i < tot; i++) {
-      const c = 5 + i * 12;
-      els.push(i < sub ? cir(c, 7, 4.5, { fill: vr('won') })
-        : cir(c, 7, 4.2, { fill: vr('paper'), stroke: vr(i < sub + wrn ? 'watch' : 'track'), 'stroke-width': 1.5 }));
-    }
-    return svg('svg', { width: sw, height: 14, viewBox: `0 0 ${sw} 14` }, ...els);
+  function avStack() {
+    const xs = m.ns.length > 6 ? [...m.ov, ...m.ns.filter(x => !x.ov)] : m.ns, ls = xs.slice(0, 6), ex = max(0, max(m.ct.tot, m.ns.length) - ls.length);
+    return S('av-stack', ...ls.map(n => {
+      const a = createAvatar(document, pName(n), { sm: true, dot: n.ov ? K_BD : '' });
+      if (n.ov) a.classList.add('is-overdue');
+      return a;
+    }), ex > 0 && S('av-more', `+${ex}`));
+  }
+
+  function capsuleSvg(n, c, ml, b, showT) {
+    const W = 500, tV = n.cr ? n.cr[m.pi] : 0, mx = max(n.q, b, ml, c, n.p90 ?? n.p50, tV, n.w, 1) * 1.08;
+    const px = v => max(6, min(W - 6, (max(0, v) / mx) * W)), xC = px(min(c, ml)), cw = max(12, px(max(b, ml)) - xC);
+    const r = (cl, x, y, wd, ht, rx) => svg('rect', { class: cl, x: x.toFixed(1), y, width: wd.toFixed(1), height: ht, rx });
+    return [svg('svg', { class: 'cap-svg', viewBox: `0 0 ${W} 38`, preserveAspectRatio: 'none' },
+      r('cap-trk', 0, 15, W, 8, 4), n.w > 0 && r('cap-won', 0, 15, px(n.w), 8, 4),
+      r('cap-sh', xC + 2, 13, cw, 14, 7), r('cap-fg', xC, 11, cw, 14, 7),
+      n.q > 0 && svg('line', { class: 'cap-q', x1: px(n.q).toFixed(1), y1: 5, x2: px(n.q).toFixed(1), y2: 33 }),
+      n.p50 > 0 && dia(px(n.p50), 13.5, 4.5),
+      showT && n.cr && cir(px(tV), 18, 3, { class: 'cap-t' }),
+      cir(px(ml), 18, 5.5, { class: 'cap-dot' }),
+    ), mx];
+  }
+  const drCap = n => capsuleSvg(n, num(dr.n0) * 1e3, num(dr.n1) * 1e3, num(dr.n2) * 1e3, true);
+  function syncCap(upSc) {
+    const n = edN();
+    if (!n) return;
+    const [el, mx] = drCap(n), j = qs('#fo-fc-judg'), scI = upSc && qs('[name="scrub_ml"]');
+    qs('.cap-svg-host')?.replaceChildren(el);
+    if (scI) { scI.max = '' + max(1, round(mx / 1e3)); scI.value = '' + max(0, num(dr.n1)); }
+    if (j) [j.textContent, j.className] = liveJ(n);
   }
 
   const rNote = (p10, med, p90, sh, oc, ts) => ((sh === 'binary' || sh === 'lumpy') && oc && p10 != null && p90 != null
@@ -823,7 +844,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     const base = n.cr && (n.sub || n.ass)
       ? `${n.st ? 'Stale' : (n.late ? 'Submitted late' : (n.sub ? 'Submitted' : 'Assessed'))} · ${abs(n.od) >= 1 ? `${$s(n.od)} judgment` : 'Matching team'}`
       : (n.cr && n.ct > 0 ? `${n.sl} · ${n.sb}/${n.ct} in` : (flat ? `${n.rl} · ${n.sl}` : n.sl));
-    return m.engine === 'forecast_call' && n.focus && !flat ? `${base} · ${n.focus}` : base;
+    return isFc() && n.focus && !flat ? `${base} · ${n.focus}` : base;
   };
 
   function rDeal(d, ed, dv = null, list = []) {
@@ -832,8 +853,8 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     return SEC('block deal',
       ed && list.length > 1 && D('deal-nav between wrap',
         S(K_MT, `${dIdx + 1} of ${list.length} · ${d.t}${log ? ` · ${log} logged` : ''}`),
-        FL(ib('dprev', 'Prev deal', K_BK, { disabled: !dIdx }), ib('dnext', 'Next deal', 'right', { disabled: dIdx >= list.length - 1 }))),
-      D('between', h('h3', '', 0, d.t), V($(d.a))),
+        FL(ib('dprev', 'Prev deal', K_BK, { disabled: !dIdx }), ib('dnext', 'Next deal', K_RGT, { disabled: dIdx >= list.length - 1 }))),
+      D(K_BW, h('h3', '', 0, d.t), V($(d.a))),
       FCT(S('', `${d.sh} · ${d.sg}`), S('', `Close ${d.cl}`), S('', `CRM · ${d.cr}`), S(K_MD, `${d.od} win odds`)),
       P(d.f, warnC ? 'note warn-note' : ''),
       ...(ed ? [D('form-label', 'Your verdict'), rad('Deal verdict', VERDICTS, dv?.v || '', 'vote'), inp('why', dv?.why || '', 'Deal note (optional)', 240)]
@@ -865,7 +886,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     }
     const sm = new Map(arr(s.layer_schedules).map(x => [x.layer_depth, { wd: x.due_weekday, tm: String(x.due_time_local || '17:00').slice(0, 5) }]));
     if (!sm.size) m.sc.forEach(l => sm.set(l.layer_depth, { wd: l.due_weekday ?? 2, tm: l.due_time_local || '17:00' }));
-    sd = { pre, ti: s.title || 'Sales Forecast', cad: s.cadence || 'weekly', tz: s.timezone || m.tz || 'America/Chicago', fW: s.final_due_weekday ?? 2, fT: String(s.final_due_time_local || '17:00').slice(0, 5), ns, sm };
+    sd = { pre, ti: s.title || 'Sales Forecast', cad: s.cadence || 'weekly', tz: s.timezone || m.tz || 'America/Chicago', fW: s.final_due_weekday ?? 2, fT: String(s.final_due_time_local || '17:00').slice(0, 5), clb: [...(s.category_labels?.length === 3 ? s.category_labels : m.clb)], ns, sm };
     sQ = ''; exp = {}; err = '';
   }
 
@@ -914,18 +935,18 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       if (!n) return D('contents', hd('Forecast unavailable', 'No nodes in scope.'));
       const val = n.cs[VIEW_ORDER[sc] ?? 1] ?? n.ml, [dA, dW] = $v(val, n.p50), { sub, tot, ov, st } = m.ct;
       const wT = ov > 0 ? `${ov} overdue` : (st > 0 ? `${st} stale` : '');
-      const prog = () => B2(K_RL, 'flex progress', dots(), S('', subOf()), wT && S('over', S('sm-hide', '· \u00a0'), wT));
+      const prog = () => B2(K_RL, 'flex progress', avStack(), S('', subOf()), wT && S('over', S('sm-hide', '· \u00a0'), wT));
       let fL, fR;
       if (isOrg()) {
         fL = prog();
         if (roViewer()) {
           fR = FL(
-            m.engine === 'forecast_call' && m.ds.length ? sAct('odds', `Docket (${m.ds.length})`, 'sliders') : sAct('compare', 'Compare', K_CH),
-            nxt(K_RL, m.engine === 'forecast_call' ? 'View agenda' : 'View roll-up'),
+            isFc() && m.ds.length ? sAct(K_OD, `Docket (${m.ds.length})`, K_SL) : sAct(K_CP, 'Compare', K_CH),
+            nxt(K_RL, isFc() ? 'View agenda' : K_VR),
           );
         } else {
           const t = m.top;
-          fR = FL(m.lk ? act('recap', 'Locked', K_LK) : (m.os.some(x => x.ov) ? sAct(K_ND, 'Nudge', K_SD) : sAct(K_LK, 'Lock', K_LK)),
+          fR = FL(m.lk ? act(K_RC, 'Locked', K_LK) : (m.os.some(x => x.ov) ? sAct(K_ND, 'Nudge', K_SD) : sAct(K_LK, 'Lock', K_LK)),
             nxt(t && t.k !== m.ak ? revGo(t.k) : K_RL, `Review ${t ? sNm(t) : 'team'}`));
         }
       } else if (m.tier === 'manager') {
@@ -935,23 +956,23 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       } else {
         fL = D(n.ov ? 'flex bad' : (n.sub ? 'flex good' : 'flex muted'), ic(n.sub ? K_DN : 'clock'), n.sl);
         const td = n.ds[0];
-        fR = FL(!m.lk && sAct(`${K_ED}:${n.k}`, n.sub ? 'Update call' : 'Submit call', K_ED), nxt(`detail:${n.k}`, td ? `Review ${fw(td.t)}` : 'See details'));
+        fR = FL(!m.lk && sAct(edG(n.k), n.sub ? 'Update call' : 'Submit call', K_ED), nxt(dtG(n.k), td ? `Review ${fw(td.t)}` : 'See details'));
       }
       let strip = null;
-      if (m.engine === 'forecast_call') {
+      if (isFc()) {
         const ps = [
-          m.fc.risk > 0 && B2(K_RL, 'cmd-pill', V($(m.fc.risk), 'bad'), `at risk${m.fc.plays ? ` · ${pl(m.fc.plays, 'play')}` : ''}`),
-          m.fc.wow != null && B2('bridge', 'cmd-pill', V($s(m.fc.wow), m.fc.wow >= 0 ? 'good' : 'bad'), 'WoW'),
-          m.ds.length > 0 && B2('odds', 'cmd-pill', V('' + m.ds.length), 'on docket'),
-          m.led.length > 0 && B2('call_ledger', 'cmd-pill', V('' + m.led.length), 'decisions'),
+          m.fc.risk > 0 && B2(K_RL, K_CM, V($(m.fc.risk), K_BD), `at risk${m.fc.plays ? ` · ${pl(m.fc.plays, 'play')}` : ''}`),
+          m.fc.wow != null && B2(K_BR, K_CM, V($s(m.fc.wow), m.fc.wow >= 0 ? K_GD : K_BD), 'WoW'),
+          m.ds.length > 0 && B2(K_OD, K_CM, V('' + m.ds.length), 'on docket'),
+          m.led.length > 0 && B2(K_CLG, K_CM, V('' + m.led.length), 'decisions'),
         ].filter(Boolean);
         if (ps.length) strip = D('cmd-strip', ...ps);
-      } else if (m.engine === 'human_forecast') {
+      } else if (isHf()) {
         const ps = [
-          ...SCENARIOS.map((l, i) => btn(`case:${i}`, cx('cmd-pill', sc === i ? 'is-active' : ''), { 'aria-pressed': sc === i }, l, V($(n.cs[VIEW_ORDER[i]] ?? n.ml)))),
-          m.fc.wow != null && B2('bridge', 'cmd-pill', V($s(m.fc.wow), m.fc.wow >= 0 ? 'good' : 'bad'), 'WoW'),
-          abs(n.od) >= 1 && B2(`detail:${n.k}`, 'cmd-pill', V($s(n.od), n.od > 0 ? 'good' : 'watch'), 'judgment'),
-          n.q > 0 && B2('compare', 'cmd-pill', V($s(val - n.q), val >= n.q ? 'good' : 'bad'), 'vs quota'),
+          ...scns().map((l, i) => btn(`case:${i}`, cx(K_CM, sc === i ? 'is-active' : ''), { 'aria-pressed': sc === i }, l, V($(n.cs[VIEW_ORDER[i]] ?? n.ml)))),
+          m.fc.wow != null && B2(K_BR, K_CM, V($s(m.fc.wow), m.fc.wow >= 0 ? K_GD : K_BD), 'WoW'),
+          abs(n.od) >= 1 && B2(dtG(n.k), K_CM, V($s(n.od), n.od > 0 ? K_GD : K_WT), 'judgment'),
+          n.q > 0 && B2(K_CP, K_CM, V($s(val - n.q), val >= n.q ? K_GD : K_BD), 'vs quota'),
         ].filter(Boolean);
         strip = D('cmd-strip', ...ps);
       }
@@ -959,10 +980,10 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       const bT = notice || !canOrgW() || !notMl() ? ''
         : (m.hm === 'auto_derived' ? 'HubSpot draft · Set up team'
           : (nr.length === 1 ? `1 new HubSpot rep (${nr[0].name}) · Add` : (nr.length ? `${nr.length} new HubSpot reps · Review` : '')));
-      return D('', D('hero', S('read', $(val)), B2('scenario', 'act', sc ? SCENARIOS[sc] : m.hl, ic('down')), B2('compare', 'delta', V(dA), ` ${dW}`, ic(K_CV))),
+      return D('', D('hero', S('read', $(val)), B2('scenario', 'act', sc ? scns()[sc] : m.hl, ic(K_DWN)), B2(K_CP, 'delta', V(dA), ` ${dW}`, ic(K_CV))),
         meter(n), strip, D(K_FT, fL, fR),
-        notice ? D('msg good', notice) : (bT && B2('setup_team', 'banner-link', S('', bT), ic(K_CV))),
-        sv && D('msg', act('saved', `Saved · ${sv.l} · ${saved[lastSv].v || 'Call'} · Review`, K_DN)));
+        notice ? D('msg good', notice) : (bT && B2(K_ST, 'banner-link', S('', bT), ic(K_CV))),
+        sv && D('msg', act(K_SV2, `Saved · ${sv.l} · ${saved[lastSv].v || 'Call'} · Review`, K_DN)));
     },
     model() {
       const ml = m.ml;
@@ -971,18 +992,18 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         return D('contents', hd('Insufficient closed-deal history', ml.hd || 'At least 5 closed deals are needed to calibrate win odds.'),
           FCT(...fs.map(([v, l]) => S('', l, B(v)))),
           nt('Once 5+ closed deals sync from HubSpot, stage + slip calibration runs automatically.'),
-          ft(m.ds.length ? nxt('odds', dLbl()) : null));
+          ft(m.ds.length ? nxt(K_OD, dLbl()) : null));
       }
       const base = sc !== 3 && ml.hc, d = mlView(base), s = d.short, hasDeals = m.ds.length > 0 || ml.op > 0;
       const hsNt = ml.hs && nt('Deal history is backfilling — slip estimates tighten once sync completes.');
-      const foot = D(K_FT, m.mv.length ? sAct('bridge', LBL_PM, K_CH) : sAct('stages', LBL_SC, K_CH),
-        hasDeals ? nxt('odds', dLbl()) : (m.ns.length ? nxt(K_RL, 'View roll-up') : nxt('stages', LBL_SC)));
+      const foot = D(K_FT, m.mv.length ? sAct(K_BR, LBL_PM, K_CH) : sAct(K_SG, LBL_SC, K_CH),
+        hasDeals ? nxt(K_OD, dLbl()) : (m.ns.length ? nxt(K_RL, K_VR) : nxt(K_SG, LBL_SC)));
       if (d.kind === 'spikes' && num(ml.oc, m.ds.length) <= 2) {
         return D('',
-          D('hero', S('read', s.expected), S(K_MT, 'Expected'), B2('range', 'delta', `Explore ${pl(d.slices.length, 'outcome')}`, ic(K_CV))),
+          D('hero', S('read', s.expected), S(K_MT, 'Expected'), B2(K_RG, 'delta', `Explore ${pl(d.slices.length, 'outcome')}`, ic(K_CV))),
           D('mlbr ml-rep',
-            btn('won_deals', 'mlsrc', al(`Won ${s.won}, ${d.wins}`), V(s.won, 'good'), S('mlsl', 'Won', ic(K_CV)), S('mlss', d.wins)),
-            btn('odds', 'mlsrc', al(`Open pipeline ${s.pipe}, ${d.deals}`), V(s.pipe), S('mlsl', 'Open pipeline', ic(K_CV)), S('mlss', d.deals))),
+            btn(K_WD, 'mlsrc', al(`Won ${s.won}, ${d.wins}`), V(s.won, K_GD), S('mlsl', 'Won', ic(K_CV)), S('mlss', d.wins)),
+            btn(K_OD, 'mlsrc', al(`Open pipeline ${s.pipe}, ${d.deals}`), V(s.pipe), S('mlsl', 'Open pipeline', ic(K_CV)), S('mlss', d.deals))),
           hsNt, foot);
       }
       const srvScns = isMl() && refP ? m.scns.filter(x => x.id !== 'open_pipe_only' && (x.id !== 'base' || (m.actS && m.actS !== 'base'))) : [];
@@ -990,9 +1011,9 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       const openMenu = b => {
         if (mlMenu) return dismissMlMenu();
         const items = [
-          ...[ml.hc && [0, 'Forecast', base && !activeSrv], [3, 'Open deals only', !base && !activeSrv]].filter(Boolean)
-            .map(([ci, lbl, ck]) => btn(`case:${ci}`, '', { role: 'menuitemradio', [K_AC]: ck }, lbl, ck && ic('check'))),
-          ...srvScns.map(x => { const ck = m.actS === x.id; return btn(`scn:${x.id}`, '', { role: 'menuitemradio', [K_AC]: ck }, x.title, ck && ic('check')); }),
+          ...[ml.hc && [0, L_FR, base && !activeSrv], [3, L_OO, !base && !activeSrv]].filter(Boolean)
+            .map(([ci, lbl, ck]) => btn(`case:${ci}`, '', { role: 'menuitemradio', [K_AC]: ck }, lbl, ck && ic(K_CK))),
+          ...srvScns.map(x => { const ck = m.actS === x.id; return btn(`scn:${x.id}`, '', { role: 'menuitemradio', [K_AC]: ck }, x.title, ck && ic(K_CK)); }),
         ];
         const list = h('div', 'mlsw', { role: 'menu', ...al('Forecast basis') }, ...items);
         b.parentElement.append(list);
@@ -1003,21 +1024,21 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       const scLbl = activeSrv ? activeSrv.title : d.scenario;
       let scEl = S(K_MT, scLbl);
       if (ml.hc || srvScns.length) {
-        const b = h('button', 'act', { type: 'button', 'aria-haspopup': 'menu', [K_AE]: 'false', 'data-ml-scen': '1' }, scLbl, ic('down'));
+        const b = h('button', 'act', { type: 'button', 'aria-haspopup': 'menu', [K_AE]: 'false', 'data-ml-scen': '1' }, scLbl, ic(K_DWN));
         b.addEventListener('click', () => openMenu(b));
         b.addEventListener('keydown', e => { if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); openMenu(b); } });
         scEl = S('mlsc', b);
       }
       const dEl = hasDeals
-        ? B2('odds', 'delta', V(s.pipe), ' open pipeline', ic(K_CV))
-        : (m.an ? B2('compare', 'delta', V($(m.an.ml)), ' team call', ic(K_CV)) : null);
+        ? B2(K_OD, 'delta', V(s.pipe), ' open pipeline', ic(K_CV))
+        : (m.an ? B2(K_CP, 'delta', V($(m.an.ml)), ' team call', ic(K_CV)) : null);
       return D('', D('hero', S('read', s.expected), scEl, dEl), mlGauge(d, base), hsNt, foot);
     },
     compare() {
       const n = m.an;
       if (!n) return hd('Comparison unavailable');
-      const its = [['Won this quarter', n.w, 'won'], ...(n.p50 > 0 ? [['Model · P50', n.p50, K_MD]] : []),
-        ...LEVELS.map((l, i) => [l, n.cs[i], 'ink']), ...(n.q > 0 ? [['Quota', n.q, 'muted']] : [])];
+      const its = [['Won this quarter', n.w, K_WN], ...(n.p50 > 0 ? [['Model · P50', n.p50, K_MD]] : []),
+        ...lvls().map((l, i) => [l, n.cs[i], K_IN]), ...(n.q > 0 ? [['Quota', n.q, K_MU]] : [])];
       const mx = max(...its.map(x => x[1]), 1), qP = n.q > 0 ? (n.q / mx) * 100 : null, [dA, dW] = $v(n.ml, n.p50);
       const flags = m.hvm.filter(r => r.flag && r.flag !== 'aligned' && r.flag !== 'cannot_compute' && r.variance_dollars != null);
       return D('', hd('Call against plan', isOrg() ? `Most likely call is ${dA} ${dW}${n.q > 0 ? ` · ${$s(n.ml - n.q)} vs quota` : ''}.` : `${n.l} · ${n.sl}`),
@@ -1026,10 +1047,10 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
           L(...flags.slice(0, 8).map(r => {
             const vp = numOpt(r.variance_pct), isBad = lo(r.flag) === 'optimistic_gap';
             return D('row diag-grid', GR(B(str(r.display_name || r.node_key)), E(`${str(r.layer_label)} · ${str(r.flag).replace(/_/g, ' ')}`)),
-              V($s(num(r.variance_dollars)), isBad ? 'bad' : 'watch'),
+              V($s(num(r.variance_dollars)), isBad ? K_BD : K_WT),
               S(K_MT, vp != null ? `${vp > 0 ? '+' : (vp < 0 ? '\u2212' : '')}${abs(vp).toFixed(1)}%` : ''));
           }))),
-        ft(isOrg() && m.ml.ok ? nxt(K_MD, 'See landing range') : nxt(`detail:${n.k}`, 'See my book'), true, 'rule'));
+        ft(isOrg() && m.ml.ok ? nxt(K_MD, 'See landing range') : nxt(dtG(n.k), 'See my book'), true, 'rule'));
     },
     range() { return noMl() ? SCR.model() : mlRange(mlView(sc !== 3 && m.ml.hc), sc !== 3 && m.ml.hc); },
     new_deals() {
@@ -1040,30 +1061,30 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         nt('This is the expected value of deals that have yet to enter the pipeline and could still close this quarter. The model adds it to each outcome from open deals.'),
         ccNote && nt(`Calibration basis: ${ccNote}`),
         L(
-          R(GR('Open deals only'), V(dop.short.expected)),
+          R(GR(L_OO), V(dop.short.expected)),
           R(GR('Create and close'), V(`+${db.short.new}`)),
-          R(GR(B('Forecast')), V(db.short.expected, K_MD)),
+          R(GR(B(L_FR)), V(db.short.expected, K_MD)),
         ),
         A(nxt('ml_open_only', 'Show open deals only')));
     },
     won_deals() {
       const totW = m.an ? m.an.w : m.ml.w;
       const totC = max(m.won.length, num(m.ml.wc));
-      const [rows, cnt, more, hasF] = dealParts('won', m.won, d => dealRow('won', d), 15, 'wonall', totW > 0 ? 'Refresh data to load individual closed-won deal rows.' : 'No closed-won deals yet this period.');
+      const [rows, cnt, more, hasF] = dealParts(K_WN, m.won, d => dealRow(K_WN, d), 15, 'wonall', totW > 0 ? 'Refresh data to load individual closed-won deal rows.' : 'No closed-won deals yet this period.');
       return D('', hd('Won deals', `${pl(totC, 'deal')} · ${$(totW)} closed won${m.pr ? ` in ${m.pr}` : ''}`),
-        m.won.length > 0 && dealBar('won', m.won, 'Search won deals…', cnt, hasF),
+        m.won.length > 0 && dealBar(K_WN, m.won, 'Search won deals…', cnt, hasF),
         D('list deal-list-host', ...rows), D('deal-more-host', more),
         ft(null));
     },
     odds() {
       const dk = m.ds.length, tot = max(dk, num(m.ml.oc)), capD = tot > dk, lg = dk > 12, opS = `${$(m.ml.op)} pipeline`;
-      const [rows, cnt, more, hasF] = dealParts('odds', m.ds, d => dealRow('odds', d), 12, 'oddsall', 'No open deals in scope.', capD);
+      const [rows, cnt, more, hasF] = dealParts(K_OD, m.ds, d => dealRow(K_OD, d), 12, 'oddsall', 'No open deals in scope.', capD);
       const topN = lg && !exp.oddsall && !hasF ? 12 : (capD ? dk : 0);
       const sub = topN ? `Showing top ${topN} of ${tot} open deals${capD ? (topN === 12 ? ` (${dk} on docket)` : ' on docket') : ''} · ${opS}` : `${opS} · Select a deal.`;
       return D('', hd(tot === 2 ? 'Two deals still open' : (tot === 1 ? 'One deal still open' : `${tot} deals still open`), sub),
-        dk > 0 && dealBar('odds', m.ds, 'Search deals…', cnt, hasF),
+        dk > 0 && dealBar(K_OD, m.ds, 'Search deals…', cnt, hasF),
         D('list deal-list-host', ...rows), D('deal-more-host', more),
-        ft(m.mv.length ? nxt('bridge', m.engine === 'human_forecast' ? 'WoW call bridge' : LBL_PM) : nxt('stages', LBL_SC)));
+        ft(m.mv.length ? nxt(K_BR, isHf() ? 'WoW call bridge' : LBL_PM) : nxt(K_SG, LBL_SC)));
     },
     deal_detail() {
       const d = m.ds.find(x => x.id === dId) || m.ds[0];
@@ -1080,33 +1101,33 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       return D('',
         hd(d.t, `${d.p} · ${d.sg}`, badge || (flagged && S('tag warn', d.rf.replace(/_/g, ' ')))),
         fFacts(facts),
-        nt(d.rsn || d.f, warnC ? 'note warn-note' : 'note'),
+        nt(d.rsn || d.f, warnC ? 'note warn-note' : K_NT),
         d.iq && D('prompt-box', S('prompt-lbl', 'Inspection question'), d.iq),
         d.ra && nt(`Recommended action: ${d.ra}`),
         d.v && nt(`Forecast verdict: ${d.v}${d.vn ? ` — ${d.vn}` : ''}`),
         d.cb && nt(`Calibration: ${d.cb}`),
         A(
-          !stack.length && sAct('odds', 'All deals', K_BK, K_LF),
+          !stack.length && sAct(K_OD, 'All deals', K_BK, K_LF),
           openL && d.url && sAct(`open_url:${d.url}`, 'Open in HubSpot', 'up', stack.length ? K_LF : ''),
-          ow && sAct(`detail:${ow.k}`, `${sNm(ow)}’s book`, 'tree'),
-          canVerdict && sAct(`${K_ED}:${ow.k}`, 'Log verdict', K_ED),
+          ow && sAct(dtG(ow.k), `${sNm(ow)}’s book`, 'tree'),
+          canVerdict && sAct(edG(ow.k), 'Log verdict', K_ED),
           okB(`ask_deal:${d.id}`, 'Inspect deal in Claude'),
         ));
     },
     bridge() {
-      if (m.engine === 'human_forecast') {
+      if (isHf()) {
         const s0 = m.mv[0], sL = m.mv[m.mv.length - 1];
         const sub = s0 && sL && s0 !== sL ? `Prior cycle ${$(s0.g)} → Current ${$(sL.g)} (${$s(sL.g - s0.g)})` : m.qd;
         const deltas = m.mv.slice(1, -1).map(st => `${st.l} ${st.vL}`).join(' · ');
         return D('', hd('Week-over-week call bridge', sub),
-          D('water', ...m.mv.map(st => bar(st.l, st.col === 'won' ? 'good' : '', st.xP, st.wP, 0, 12, st.col, st.vL))),
-          nt(deltas ? `${deltas}.` : m.mn), ft(nxt('compare', 'Compare vs model')));
+          D('water', ...m.mv.map(st => bar(st.l, st.col === K_WN ? K_GD : '', st.xP, st.wP, 0, 12, st.col, st.vL))),
+          nt(deltas ? `${deltas}.` : m.mn), ft(nxt(K_CP, 'Compare vs model')));
       }
       const keys = [['new', 'New'], ['pulled_in', 'Pulled in'], ['expanded', 'Expanded'], ['closed_won', 'Won'], ['slipped_out', 'Slipped'], ['contracted', 'Contracted'], ['closed_lost', 'Lost']];
       const ps = keys.map(([id, l]) => { const x = m.mv.find(y => y.id === id); return x && `${l} ${$(x.g)}.`; }).filter(Boolean);
-      return D('', hd('Where the pipeline went', m.engine === 'forecast_call' && m.mn ? m.mn : m.qd),
-        D('water', ...m.mv.map(st => bar(st.l, st.col === 'won' ? 'good' : '', st.xP, st.wP, 0, 12, st.col, st.vL))),
-        nt(ps.join(' ') || m.mn), ft(nxt('odds', LBL_IOD)));
+      return D('', hd('Where the pipeline went', isFc() && m.mn ? m.mn : m.qd),
+        D('water', ...m.mv.map(st => bar(st.l, st.col === K_WN ? K_GD : '', st.xP, st.wP, 0, 12, st.col, st.vL))),
+        nt(ps.join(' ') || m.mn), ft(nxt(K_OD, LBL_IOD)));
     },
     stages() {
       const ml = m.ml, facts = [
@@ -1114,7 +1135,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         ml.brier != null && ['Brier ', ml.brier.toFixed(3)],
         ml.wr != null && ['Win rate ', fmtPct(ml.wr)],
         ml.btMape != null && ['Backtest MAPE ', fmtPct(ml.btMape)],
-        ml.atRisk > 0 && ['At-risk pipe ', $(ml.atRisk), '', 'bad'],
+        ml.atRisk > 0 && ['At-risk pipe ', $(ml.atRisk), '', K_BD],
       ].filter(Boolean);
       const sgRows = ml.sg.map(s => {
         const oa = numOpt(s.open_amount), slp = numOpt(s.avg_slip_count), dw = numOpt(s.median_dwell_days);
@@ -1124,130 +1145,155 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       return D('', hd('Model diagnostics', m.qd), fFacts(facts),
         ml.mc.length > 0 && sec('Model comparison', L(...ml.mc.map(c => {
           const vd = numOpt(c.vs_primary_delta);
-          return dgR(str(c.model_name || c.model_id), str(c.calibration_note), $(c.landing_estimate), vd ? $s(vd) : 'Primary', vd ? (vd > 0 ? 'good' : 'bad') : '');
+          return dgR(str(c.model_name || c.model_id), str(c.calibration_note), $(c.landing_estimate), vd ? $s(vd) : 'Primary', vd ? (vd > 0 ? K_GD : K_BD) : '');
         }))),
         sec(LBL_SC, D('cols diag-grid', S('', 'Stage'), S('', 'Open → Expected'), S('', 'Win odds')), sgRows.length ? L(...sgRows) : nt('No stage calibration data.')),
         ml.bt.length > 0 && sec('Trailing backtest', L(...ml.bt.map(b => {
           const errP = numOpt(b.error_pct), inB = lo(b.in_band) === 'yes';
-          return dgR(str(b.quarter), `Day ${num(b.checkpoint_day)} · ${inB ? 'In P10–P90' : 'Outside P10–P90'}`, `${$(b.predicted_p50)} / ${$(b.actual_bookings)}`, errP != null ? `${errP.toFixed(1)}% err` : '—', inB ? 'good' : 'watch');
+          return dgR(str(b.quarter), `Day ${num(b.checkpoint_day)} · ${inB ? 'In P10–P90' : 'Outside P10–P90'}`, `${$(b.predicted_p50)} / ${$(b.actual_bookings)}`, errP != null ? `${errP.toFixed(1)}% err` : '—', inB ? K_GD : K_WT);
         }))),
-        ft(nxt('odds', LBL_IOD)));
+        ft(nxt(K_OD, LBL_IOD)));
     },
     roll() {
       const scp = rScp ? by(rScp) : null, lg = !scp && m.ns.length > 12;
-      const isFc = m.engine === 'forecast_call', isHf = m.engine === 'human_forecast';
-      const hasPri = isFc && !scp && m.ns.some(x => x.risk > 0 || x.focus);
+      const fcM = isFc(), hfM = isHf();
+      const hasPri = fcM && !scp && m.ns.some(x => x.risk > 0 || x.focus);
       const lds = m.ns.filter(n => n.ru), ovV = m.ov.length ? m.ov : m.ns.filter(n => n.st);
       const flt = lg ? rFlt : 2, priMode = hasPri && rSort === 1, flat = !!scp || flt === 1 || priMode;
       const baseVis = scp ? scp.ks : (!flt ? (lds.length ? lds : m.ns) : (flt === 1 ? ovV : m.ns));
       const vis = priMode ? [...baseVis].sort((a, b) => a.pri - b.pri) : baseVis;
       const { sub, tot, ov } = m.ct;
-      const cIdx = isHf ? (VIEW_ORDER[sc] ?? 1) : 1, callCol = isHf && sc ? SCENARIOS[sc] : 'Call';
+      const cIdx = hfM ? (VIEW_ORDER[sc] ?? 1) : 1, callCol = hfM && sc ? scns()[sc] : 'Call';
       const sb = scp ? `${scp.rl} · ${scp.sb} of ${scp.ct} direct reports submitted`
         : (isOrg() ? `${sub} of ${tot} calls in.${ov > 0 ? ` ${ov} overdue at fallback.` : ''}`
           : (m.os.length > 1 ? `${subOf()} · ${m.os.length} need review.`
             : (m.os.length ? `${sNm(m.os[0])}’s call is still due.` : `${subOf()}.`)));
       const tabs = [`Leaders (${lds.length})`, `Overdue (${ovV.length})`, `All (${m.ns.length})`];
-      const rollCls = isHf ? 'roll--hf' : (isFc ? 'roll--wide' : '');
-      const hdrs = isHf
-        ? [[scp ? 'Direct report' : 'Forecast', ''], ['Won', ''], [callCol, ''], ['Model', ''], ['Quota', 'col-wide'], ['Gap', 'col-wide'], ['WoW Δ', 'col-wide'], ['', '']]
-        : (isFc
-          ? [[scp ? 'Direct report' : (priMode ? 'Agenda priority' : 'Forecast'), ''], ['Won', ''], [callCol, ''], ['Model', ''], ['At risk', 'col-wide'], ['WoW Δ', 'col-wide'], ['', '']]
-          : [[scp ? 'Direct report' : 'Forecast', ''], ['Won', ''], [callCol, ''], ['Model', ''], ['', '']]);
+      const rollCls = hfM ? 'roll--hf' : (fcM ? 'roll--wide' : '');
+      const hdrs = hfM
+        ? [[scp ? 'Direct report' : L_FR, ''], ['Won', ''], [callCol, ''], ['Model', ''], ['Quota', K_CW], ['Gap', K_CW], ['WoW Δ', K_CW], ['', '']]
+        : (fcM
+          ? [[scp ? 'Direct report' : (priMode ? 'Agenda priority' : L_FR), ''], ['Won', ''], [callCol, ''], ['Model', ''], ['At risk', K_CW], ['WoW Δ', K_CW], ['', '']]
+          : [[scp ? 'Direct report' : L_FR, ''], ['Won', ''], [callCol, ''], ['Model', ''], ['', '']]);
       const canNd = !m.lk && !roViewer() && (scp ? scp.ks.some(k => k.ov || k.st) : m.os.length);
       return D('',
-        hd(scp ? splitPersonLabel(scp.l, '')[0] : (isFc ? 'Call agenda & roll-up' : (isOrg() ? 'Team roll-up' : (splitPersonLabel(m.an?.l || 'Roll-up', '')[0]))), sb,
-          (canTeam() || canNd) ? FL(canTeam() && sAct('setup_team', m.demo ? 'Team' : 'Edit team', 'tree'), canNd && act(K_ND, 'Nudge', K_SD)) : null),
+        hd(scp ? splitPersonLabel(scp.l, '')[0] : (fcM ? 'Call agenda & roll-up' : (isOrg() ? 'Team roll-up' : (splitPersonLabel(m.an?.l || 'Roll-up', '')[0]))), sb,
+          (canTeam() || canNd) ? FL(canTeam() && sAct(K_ST, m.demo ? 'Team' : 'Edit team', 'tree'), canNd && act(K_ND, 'Nudge', K_SD)) : null),
         (lg || hasPri) && D('roll-filter between wrap',
           lg && rTab('Filter roll-up', tabs, tabs[flt], 'rflt'),
           hasPri && rTab('Order agenda', ['Hierarchy', 'Priority'], priMode ? 'Priority' : 'Hierarchy', 'rsort')),
         D(cx('roll cols', rollCls), ...hdrs.map(([t, c]) => S(c, t))),
-        vis.length ? D('rows', ...vis.map(n => {
+        vis.length ? D(K_RNW, ...vis.map(n => {
           const cv = n.cs[cIdx] ?? n.ml, gV = n.q > 0 ? cv - n.q : null, [pn, seg] = splitPersonLabel(n.l, n.rl);
-          return B2(`detail:${n.k}`, cx(`roll row level${flat ? 0 : n.lv}`, cx(rollCls, n.ru ? 'is-rollup' : '')),
-            S('who', createAvatar(document, pn, { dot: avDot(n) }), S('who-txt', h('b', '', 0, priMode && S('pri-badge', `#${n.pri}`), pn), seg && S('who-role', seg), E(rollSub(n, flat), n.ov || n.st ? 'warn' : (n.od < -0.5 ? 'watch' : (n.od > 0.5 ? 'good' : ''))))),
+          return B2(dtG(n.k), cx(`roll row level${flat ? 0 : n.lv}`, cx(rollCls, n.ru ? 'is-rollup' : '')),
+            S('who', createAvatar(document, pn, { dot: avDot(n) }), S('who-txt', h('b', '', 0, priMode && S('pri-badge', `#${n.pri}`), pn), seg && S('who-role', seg), E(rollSub(n, flat), n.ov || n.st ? 'warn' : (n.od < -0.5 ? K_WT : (n.od > 0.5 ? K_GD : ''))))),
             V($(n.w)), V($(cv)), V($(n.p50)),
-            ...(isHf ? [
-              V(n.q > 0 ? $(n.q) : '—', 'col-wide'),
-              V(gV != null ? $s(gV) : '—', cx('col-wide', gV > 0 ? 'good' : (gV < 0 ? 'bad' : K_MT))),
-              V(n.wow != null ? $s(n.wow) : '—', cx('col-wide', n.wow > 0 ? 'good' : (n.wow < 0 ? 'bad' : K_MT))),
-            ] : (isFc ? [
-              V(n.risk > 0 ? $(n.risk) : '—', cx('col-wide', n.risk > 0 ? 'bad' : '')),
-              V(n.wow != null ? $s(n.wow) : '—', cx('col-wide', n.wow > 0 ? 'good' : (n.wow < 0 ? 'bad' : K_MT))),
+            ...(hfM ? [
+              V(n.q > 0 ? $(n.q) : '—', K_CW),
+              V(gV != null ? $s(gV) : '—', cx(K_CW, gV > 0 ? K_GD : (gV < 0 ? K_BD : K_MT))),
+              V(n.wow != null ? $s(n.wow) : '—', cx(K_CW, n.wow > 0 ? K_GD : (n.wow < 0 ? K_BD : K_MT))),
+            ] : (fcM ? [
+              V(n.risk > 0 ? $(n.risk) : '—', cx(K_CW, n.risk > 0 ? K_BD : '')),
+              V(n.wow != null ? $s(n.wow) : '—', cx(K_CW, n.wow > 0 ? K_GD : (n.wow < 0 ? K_BD : K_MT))),
             ] : [])),
             ic(K_CV));
         }))
           : nt(scp ? 'No direct reports.' : 'No matching calls.'),
-        ft(scp ? sAct('roll_root', 'Full roll-up', 'tree') : (isFc && m.ds.length ? nxt('odds', `Deal docket (${m.ds.length})`) : nxt('schedule', 'View schedule'))));
+        ft(scp ? sAct('roll_root', 'Full roll-up', 'tree') : (fcM && m.ds.length ? nxt(K_OD, `Deal docket (${m.ds.length})`) : nxt(K_SC, 'View schedule'))));
     },
     detail() {
       const n = by(mKey) || m.an;
       if (!n) return hd('Details unavailable');
       const own = n.k === m.ak, canE = !m.lk && !roViewer() && (own || canOrgW()), lr = !own && canOrgW(), rV = lr && !n.ru, td = n.ds[0], nrp = m.tier !== 'rep';
       const jDir = n.ru && n.ks.length && (!own || m.ns.length > 12), exD = [...n.ds.slice(1)].sort((a, b) => b.a - a.a).slice(0, 4), nTot = max(n.ds.length, num(n.oc)), shw = (td ? 1 : 0) + exD.length;
-      const facts = [['Won ', $(n.w), n.q > 0 ? ` of ${$(n.q)}` : ''], n.p50 > 0 && ['Model ', $(n.p50)],
-        n.p10 != null && n.p90 != null && n.p90 > n.p10 && ['Range ', `${$(n.p10)}–${$(n.p90)}`],
-        n.p50 > 0 && ['Call vs. model ', $s(n.diff), '', n.diff > 0 ? 'good' : (n.diff < 0 ? 'watch' : '')],
-        n.cr && ['Team sum ', $(n.cr[3])],
-        n.cr && ['Judgment ', abs(n.od) >= 1 ? $s(n.od) : 'Matching team', '', n.od > 0 ? 'good' : (n.od < 0 ? 'bad' : '')]].filter(Boolean);
-      const [pn, seg] = splitPersonLabel(n.l, n.rl);
+      const [pn, seg] = splitPersonLabel(n.l, n.rl), ls = lvls(), wPct = n.q > 0 ? round((n.w / n.q) * 100) : null;
+      const hDel = n.q > 0 ? [$s(n.ml - n.q) + ' vs quota', n.ml >= n.q ? K_GD : K_MT] : (n.p50 > 0 ? [$s(n.diff) + ' vs model', n.diff >= 0 ? K_GD : K_MT] : null);
+      const cell = (k, v, cl = '', sub = '') => D('cap-cell', S('cap-k', `${k} `), D(cx('value cap-v', cl), v, sub && S('cap-sub', ` ${sub}`)));
+      const col3 = n.cr ? cell('Team sum', $(n.cr[3])) : (n.p10 != null && n.p90 != null && n.p90 > n.p10 ? cell('Range', `${$(n.p10)}–${$(n.p90)}`) : cell('Quota', n.q > 0 ? $(n.q) : '—'));
+      const col4 = n.cr ? cell('Judgment', abs(n.od) >= 1 ? $s(n.od) : 'Matching', n.od > 0 ? K_GD : (n.od < 0 ? K_WT : K_MT))
+        : cell('vs. model', n.p50 > 0 ? $s(n.diff) : '—', n.p50 > 0 ? (n.diff > 0 ? K_GD : (n.diff < 0 ? K_WT : '')) : K_MT);
       return D('',
-        hd(pn, `${seg || n.rl} · ${n.sl}${n.fb && !n.sub ? ` · ${n.ru ? 'Team sum' : 'Closed won'} fallback` : ''}`, canE && !rV && act(`${K_ED}:${n.k}`, lr ? 'Add your read' : 'Edit call', K_ED)),
-        fFacts(facts),
-        D('trio block', ...LEVELS.map((l, i) => D('field', l, D('money', V($(n.cs[i])))))),
+        avHd(n, pn, `${seg || n.rl} · ${n.sl}${n.fb && !n.sub ? ` · ${n.ru ? 'Team sum' : 'Closed won'} fallback` : ''}`, canE && !rV && okB(edG(n.k), lr ? 'Add your read' : 'Edit call')),
+        bp('cap-wrap', 'cap-card',
+          D('cap-top',
+            D('', S('cap-lbl', ls[1]), D('cap-hero-row', V($(n.ml), 'cap-hero'), hDel && S(cx('value cap-del', hDel[1]), hDel[0]))),
+            D('cap-flank', S('', `${ls[0]} `, B($(n.cs[0]))), S('cap-sep', '·'), S('', `${ls[2]} `, B($(n.cs[2]))))),
+          D('cap-track', capsuleSvg(n, n.cs[0], n.ml, n.cs[2], false)[0],
+            D('cap-meta', S('value good', `${$(n.w)} won${wPct != null ? ` (${wPct}%)` : ''}`),
+              S('value muted', n.p50 > 0 && S('model', `◆ ${$(n.p50)} model`), n.p50 > 0 && n.q > 0 && ' · ', n.q > 0 && `${$(n.q)} quota`))),
+          D('cap-ledger', cell('Won', $(n.w), K_GD, wPct != null ? `${wPct}%` : ''), cell('Model', n.p50 > 0 ? $(n.p50) : '—', n.p50 > 0 ? K_MD : K_MT), col3, col4)),
         stNote(n), rNote(n.p10, n.med, n.p90, n.sh, n.oc, n.ts), nt(n.nt),
         n.ins[0] && nt(`${cap(n.ins[0].tag || 'field')}: ${n.ins[0].note}`), td && rDeal(td, false),
-        exD.length && L(...exD.map(d => B2(`deal_detail:${d.id}`, 'row', GR(B(d.t), E(`${d.sg}${d.v ? ` · ${d.v}` : ''}`)), V($(d.a)), S(`${K_MT} ${K_MD}`, d.od1), ic(K_CV)))),
+        exD.length && L(...exD.map(d => B2(`deal_detail:${d.id}`, K_RW, GR(B(d.t), E(`${d.sg}${d.v ? ` · ${d.v}` : ''}`)), V($(d.a)), S(`${K_MT} ${K_MD}`, d.od1), ic(K_CV)))),
         nTot > shw && (!n.ru && n.ds.length > shw
           ? D('more-row', sAct(`odds_rep:${n.l}`, `See all ${n.ds.length} open deals`))
           : (m.ds.length > 0 && n.ru
-            ? D('more-row', sAct('odds', `${shw ? '+' : ''}${pl(nTot - shw, shw ? 'more open deal' : 'open deal')} in pipeline.`))
+            ? D('more-row', sAct(K_OD, `${shw ? '+' : ''}${pl(nTot - shw, shw ? 'more open deal' : 'open deal')} in pipeline.`))
             : nt(`${shw ? '+' : ''}${pl(nTot - shw, shw ? 'more open deal' : 'open deal')} in pipeline.`))),
         A(sAct('ask', LBL_ASK, 'up', K_LF), !m.lk && !roViewer() && !own && (n.ov || n.st) && nrp && act(K_ND, LBL_PN, K_SD),
           jDir ? nxt(`subroll:${n.k}`, `View ${pl(n.ct, 'direct report')}`)
-            : (own && nrp ? nxt(K_RL, 'Review team') : (canE && rV && td && nxt(`${K_ED}:${n.k}`, 'Log verdict')))));
+            : (own && nrp ? nxt(K_RL, 'Review team') : (canE && rV && td && nxt(edG(n.k), 'Log verdict')))));
     },
     edit() {
       const n = edN();
       if (!n) return hd('Cannot edit', 'Select a node first.');
       const own = n.k === m.ak, vO = !own && !n.ru, ed = edOf(n), td = curD(), lj = n.cr && liveJ(n), nTot = max(n.ds.length, num(n.oc));
+      const [pn, seg] = splitPersonLabel(n.l, n.rl), ls = lvls();
+      const [capEl, maxAx] = !vO ? drCap(n) : [null, 0];
+      const scEl = !vO && h('input', 'cap-scrub', { name: 'scrub_ml', type: K_RG, min: 0, max: max(1, round(maxAx / 1e3)), step: maxAx >= 5e5 ? 5 : 1, ...al(`Drag ${ls[1]} call`) });
+      if (scEl) scEl.value = '' + max(0, num(dr.n1));
       return D('',
-        hd(own ? 'Your forecast' : (vO ? 'Your verdict' : `Your read on ${n.l}`),
-          own ? `${n.l} · ${n.fb && !n.sub ? `Starting from ${n.ru ? 'team sum' : 'closed won'}` : n.sl}` : (vO ? 'Rep’s call stays intact.' : `${sNm(n)} is ${lo(n.sl)}. Add your read.`)),
+        avHd(n, own ? 'Your forecast' : (vO ? 'Your verdict' : `Your read on ${pn}`),
+          own ? `${seg || n.rl} · ${n.fb && !n.sub ? `Starting from ${n.ru ? 'team sum' : 'closed won'}` : n.sl}` : (vO ? 'Rep’s call stays intact.' : `${seg || n.rl} · ${n.sl}`)),
         ...(!vO ? [
           stNote(n),
-          n.cr && D('ref-bar between wrap', S(K_MT, `Direct reports sum · ${n.cr.slice(0, 3).map($).join(' / ')}`), sAct('match_sum', 'Match team sum', '', 'small')),
-          D('trio', ...LEVELS.map((l, i) => {
-            const vs = '' + (dr[`n${i}`] ?? ''), el = h('input', '', { name: `n${i}`, inputmode: 'decimal', maxlength: 9, ...al(`${l} ($K)`), style: `--digits:${max(1, vs.length)}` });
-            el.value = vs;
-            return h('label', 'field', 0, l, S('money', m.sym, el, 'K'));
-          })),
-          lj && h('p', lj[1], { id: 'fo-fc-judg' }, lj[0]),
+          bp('cap-wrap', 'cap-card cap-edit',
+            D('between wrap cap-edit-hd', S(K_MT, 'Drag on capsule or edit below'),
+              n.cr && sAct('match_sum', `Match team (${$(n.cr[m.pi])})`, '', K_SM)),
+            D('cap-scrub-wrap', D('cap-svg-host', capEl), scEl),
+            D('trio cap-trio', ...ls.map((l, i) => {
+              const vs = '' + (dr[`n${i}`] ?? ''), el = h('input', '', { name: `n${i}`, inputmode: 'decimal', maxlength: 9, ...al(`${l} ($K)`), style: `--digits:${max(1, vs.length)}` });
+              el.value = vs;
+              return h('label', cx('field ul-field', i === 1 ? 'is-hero' : ''), 0, S('ul-lbl', l), S('money snug-money', m.sym, el, 'K'));
+            })),
+            D('between wrap cap-edit-ft',
+              lj ? h('p', lj[1], { id: 'fo-fc-judg' }, lj[0]) : (n.q > 0 && S(K_MT, `Quota ${$(n.q)}`)),
+              n.p50 > 0 && S('meta model', `Model ${$(n.p50)}`))),
           S('field-lbl', 'Rationale'),
-          inp('note', dr.note, 'Rationale (optional)', 240),
+          inp(K_NT, dr.note, 'Rationale (optional)', 240),
         ] : []),
         td && rDeal(td, true, vds[td.id], ed),
         td && nTot > ed.length && P(`Showing top ${ed.length} of ${nTot} open deals.`, K_MT),
-        SEC('block', BW(S('form-label', 'Field note'), rTab('Field note tag', INSIGHT_TAGS.map(cap), cap(iTag || K_GN), 'itag')),
+        SEC(K_BL, BW(S('form-label', 'Field note'), rTab('Field note tag', INSIGHT_TAGS.map(cap), cap(iTag || K_GN), 'itag')),
           inp('insight', dr.insight, 'Deal or market intel (optional)', 280, 'Field note')),
-        errP(true, errC && refP && sAct('refresh', 'Refresh now', 'restore')),
+        errP(true, errC && refP && sAct('refresh', 'Refresh now', K_RS)),
         A(cancelB('cancel'), okB('save', busy ? K_SV : (own ? (n.sub ? 'Update call' : 'Submit call') : (vO ? 'Save verdict' : 'Save adjustment')))));
     },
     saved() {
       const k = lastSv || eKey || m.ak, z = saved[k], n = by(k) || m.an;
       if (!z || !n) return SCR.home();
-      const own = k === m.ak, vO = !own && !n.ru;
-      return D('confirmed', ic(K_DN, 'confirm-icon'), H2(own ? 'Your call is in.' : (vO ? 'Verdict saved.' : 'Adjustment saved.')),
-        !vO && B(`${n.l} · ${[0, 1, 2].map(i => $(num(z[`n${i}`]) * 1000)).join(' / ')}`), !vO && nt(z.note),
-        ...(z.sv || []).flatMap(x => [P(`${x.t} · ${x.v}`), nt(x.w)]),
+      const own = k === m.ak, vO = !own && !n.ru, [pn, seg] = splitPersonLabel(n.l, n.rl);
+      return D('confirmed', seal(false), H2(own ? 'Your call is in.' : (vO ? 'Verdict saved.' : 'Adjustment saved.')),
+        !vO && P(`Saved for ${pn}${seg ? ` · ${seg}` : ''}.`),
+        bp('is-won rcpt-wrap', 'rcpt',
+          !vO && rcR(lvls().join(' / '), B([0, 1, 2].map(i => $(num(z[`n${i}`]) * 1e3)).join(' / '))),
+          !vO && rcR('Won', V(`${$(n.w)}${n.q > 0 ? ` of ${$(n.q)}` : ''}`, K_GD)),
+          !vO && z.note && D('rcpt-note', z.note),
+          ...(z.sv || []).map(x => D('rcpt-note', B(`${x.t} · ${x.v}`), x.w && ` — ${x.w}`))),
         !own && P('Statuses update when each owner submits.'),
-        !m.lk && sAct(`${K_ED}:${k}`, 'Edit again', K_ED), act(K_HM, backHomeLbl(), K_BK));
+        D('flex conf-acts', !m.lk && sAct(edG(k), 'Edit again', K_ED), okB(K_HM, backHomeLbl(), K_BK)));
     },
     schedule() {
-      const rs = m.sc.length ? m.sc.map(l => R(D(K_MT, fmtDay(l.due_at, m.tz) || l.weekday_label || ''), GR(B(l.layer_label), E(l.time_label ? `${l.status_summary} · ${l.time_label}` : l.status_summary))))
-        : (m.an ? [R(D(K_MT, m.an.dd || m.due || 'Weekly'), GR(B(m.an.l), E(m.an.sl)))] : []);
-      return D('', hd(m.wk ? `Week ${m.wk} schedule` : LBL_WS, m.qd, canOrgW() && notMl() && act('setup_schedule', 'Edit', K_ED)),
-        L(...rs), nt('Reminders open each person’s Claude thread on schedule.'),
+      const card = (dueT, lbl, subT, ps) => bp('', 'sched-card',
+        D('flex sched-main', S('meta sched-due', dueT), GR(B(lbl), E(subT))),
+        ps.length > 0 && D('sched-avs', ...ps.map(p => B2(dtG(p.k), 'sched-av-btn', createAvatar(document, pName(p), { sm: true, dot: avDot(p) })))));
+      const rs = m.sc.length ? m.sc.map(l => card(
+        [fmtDay(l.due_at, m.tz) || l.weekday_label || '', l.time_label].filter(Boolean).join(' · '),
+        l.layer_label, l.status_summary,
+        m.ns.filter(n => n.lv === l.layer_depth || lo(n.rl) === lo(l.layer_label)).slice(0, 5)))
+        : (m.an ? [card(m.an.dd || m.due || 'Weekly', m.an.l, m.an.sl, [m.an])] : []);
+      return D('', hd(m.wk ? `Week ${m.wk} schedule` : LBL_WS, m.qd, canOrgW() && notMl() && act(K_SS, 'Edit', K_ED)),
+        D('sched-cards', ...rs), nt('Reminders open each person’s Claude thread on schedule.'),
         m.tier !== 'rep' && !m.lk && !roViewer() && m.os.length && A(nxt(K_ND, LBL_PN)));
     },
     flows() {
@@ -1255,38 +1301,38 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       return D('', hd('Switch view', busy && loadLbl ? `Loading ${loadLbl}…` : 'Move across the ForkOps suite without leaving the app.'),
         L(...SUITE_FLOWS.map(([slug, title, desc]) => {
           const ld = busy && loadKey === slug;
-          return btn(`flow:${slug}`, cx('row', ld ? 'is-loading' : ''), fDis(), GR(B(title), E(ld ? 'Loading live view…' : desc)), ld ? S('spin') : ic(m.engine === slug ? 'check' : K_CV));
+          return btn(`flow:${slug}`, cx(K_RW, ld ? 'is-loading' : ''), fDis(), GR(B(title), E(ld ? 'Loading live view…' : desc)), ld ? S('spin') : ic(m.engine === slug ? K_CK : K_CV));
         })),
         nt('Coming soon · Play Calling · MBR / QBR · Territory Design'),
         errP(),
-        openLib && ft(sAct('all_pkgs', 'All packages', 'sliders'), false));
+        openLib && ft(sAct('all_pkgs', 'All packages', K_SL), false));
     },
     options() {
-      const nm = notMl(), og = isOrg(), ow = canOrgW(), ro = roViewer(), isFc = m.engine === 'forecast_call', isHf = m.engine === 'human_forecast';
+      const nm = notMl(), og = isOrg(), ow = canOrgW(), ro = roViewer(), fcM = isFc(), hfM = isHf();
       const mkO = xs => xs.filter(Boolean).map(x => opt(...x));
       const grp = (lbl, xs) => { const ms = mkO(xs); return ms.length ? [D('opt-head', lbl), ...ms] : []; };
-      const homeReturn = isHf ? 'Human forecast' : LBL_FC;
+      const homeReturn = hfM ? L_HF : LBL_FC;
       const is = [
         ...grp('Views', [
-          ['scenario', LBL_SW, 'sliders', inM ? (sc === 3 ? 'Open deals only' : 'Forecast') : SCENARIOS[sc]],
-          !nm && ['range', 'Landing range', K_CH],
-          !nm && m.won.length && ['won_deals', 'Won deals', K_CH, '' + max(m.won.length, num(m.ml.wc))],
-          !nm && ['odds', 'Open deals', 'sliders', '' + max(m.ds.length, num(m.ml.oc))],
-          !nm && m.ml.sg.length && ['stages', LBL_SC, K_CH],
-          isFc && m.ds.length > 0 && ['odds', 'Deal inspection docket', 'sliders', '' + m.ds.length],
-          isFc && (m.led.length > 0 || m.tap.length > 0) && ['call_ledger', 'Call decisions & ledger', 'note', m.led.length ? '' + m.led.length : ''],
-          og && nm && (m.mv.length ? ['bridge', isHf ? 'Week-over-week bridge' : LBL_PM, K_CH, isHf && m.fc.wow != null ? $s(m.fc.wow) : ''] : (m.ml.sg.length && ['stages', LBL_SC, K_CH])),
-          nm && ['accuracy', LBL_AC, K_CH, m.acc.mp != null ? `${m.acc.mp}% MAPE` : (m.acc.n ? `${m.acc.n} wks` : '')],
+          ['scenario', LBL_SW, K_SL, inM ? (sc === 3 ? L_OO : L_FR) : scns()[sc]],
+          !nm && [K_RG, 'Landing range', K_CH],
+          !nm && m.won.length && [K_WD, 'Won deals', K_CH, '' + max(m.won.length, num(m.ml.wc))],
+          !nm && [K_OD, 'Open deals', K_SL, '' + max(m.ds.length, num(m.ml.oc))],
+          !nm && m.ml.sg.length && [K_SG, LBL_SC, K_CH],
+          fcM && m.ds.length > 0 && [K_OD, 'Deal inspection docket', K_SL, '' + m.ds.length],
+          fcM && (m.led.length > 0 || m.tap.length > 0) && [K_CLG, 'Call decisions & ledger', K_NT, m.led.length ? '' + m.led.length : ''],
+          og && nm && (m.mv.length ? [K_BR, hfM ? 'Week-over-week bridge' : LBL_PM, K_CH, hfM && m.fc.wow != null ? $s(m.fc.wow) : ''] : (m.ml.sg.length && [K_SG, LBL_SC, K_CH])),
+          nm && [K_ACC, LBL_AC, K_CH, m.acc.mp != null ? `${m.acc.mp}% MAPE` : (m.acc.n ? `${m.acc.n} wks` : '')],
           og && m.ml.ok && nm && [inM ? 'weekly' : K_MD, inM ? homeReturn : LBL_ML, 'swap'],
         ]),
         ...grp('Cadence & setup', [
-          nm && ['schedule', LBL_WS, 'calendar'],
-          nm && ['notes', LBL_FN, 'note', m.ins.length ? `${m.ins.length}` : ''],
+          nm && [K_SC, LBL_WS, 'calendar'],
+          nm && ['notes', LBL_FN, K_NT, m.ins.length ? `${m.ins.length}` : ''],
           nm && !ro && ['thread', 'Link Claude thread', 'link', m.th ? 'Linked' : 'Set once'],
-          canTeam() && ['setup_team', m.demo ? 'Team roster' : 'Team & schedule', 'tree', m.hm === 'auto_derived' ? 'Setup' : `${new Set(m.ns.map(n => n.lv)).size} layers`],
-          openG && ['goals', 'Goals & quotas', 'sliders', m.ml.q ? $(m.ml.q) : 'Set'],
-          (ow || m.lk) && nm && [m.lk ? 'recap' : K_LK, m.lk ? 'Locked recap' : lkLbl(), K_LK],
-          O.keys(saved).length && ['saved', 'Saved changes', K_DN],
+          canTeam() && [K_ST, m.demo ? 'Team roster' : 'Team & schedule', 'tree', m.hm === 'auto_derived' ? 'Setup' : `${new Set(m.ns.map(n => n.lv)).size} layers`],
+          openG && ['goals', 'Goals & quotas', K_SL, m.ml.q ? $(m.ml.q) : 'Set'],
+          (ow || m.lk) && nm && [m.lk ? K_RC : K_LK, m.lk ? 'Locked recap' : lkLbl(), K_LK],
+          O.keys(saved).length && [K_SV2, 'Saved changes', K_DN],
         ]),
         ...grp('Workspace', [
           !nm && selPkg && ['flow:forecast_call', LBL_FC, 'swap'],
@@ -1294,18 +1340,18 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
           ['ask', LBL_ASK, 'up'],
         ]),
       ];
-      const ts = mkO([refP && ['refresh', 'Refresh data', 'restore'], m.io && openM && ['manage', 'Package settings', 'sliders'],
+      const ts = mkO([refP && ['refresh', 'Refresh data', K_RS], m.io && openM && ['manage', 'Package settings', K_SL],
         m.io && openE && ['customize', 'Customize view', K_ED]]);
       return D('options', ...is, ts.length && D('options-sub', ...ts));
     },
     scenario() {
       const sDis = () => (busy || !refP ? { disabled: 'true' } : 0);
-      const os = inM ? [[0, 'Forecast', mlView(true).short.expected], ...(m.ml.hc ? [[3, 'Open deals only', mlView(false).short.expected]] : [])]
-        : (m.an ? SCENARIOS.map((l, i) => [i, l, $(m.an.cs[VIEW_ORDER[i]] ?? m.an.ml)]) : []);
+      const os = inM ? [[0, L_FR, mlView(true).short.expected], ...(m.ml.hc ? [[3, L_OO, mlView(false).short.expected]] : [])]
+        : (m.an ? scns().map((l, i) => [i, l, $(m.an.cs[VIEW_ORDER[i]] ?? m.an.ml)]) : []);
       const srvMl = isMl() && m.scns.length > 1 ? m.scns.filter(x => x.id !== 'open_pipe_only') : [];
       return D('', hd(LBL_SW, inM ? 'Baseline includes expected in-quarter new deals.' : 'Preview only — call stays intact.'),
-        L(...os.map(([i, l, v]) => B2(`case:${i}`, 'row', S('grow', l), V(v), ic(sc === i ? 'check' : K_CV)))),
-        srvMl.length > 0 && SEC('block', D('form-label', 'Model scenarios'), scnL(srvMl, m.actS || 'base', sDis)), errP());
+        L(...os.map(([i, l, v]) => B2(`case:${i}`, K_RW, S(K_GR, l), V(v), ic(sc === i ? K_CK : K_CV)))),
+        srvMl.length > 0 && SEC(K_BL, D('form-label', 'Model scenarios'), scnL(srvMl, m.actS || 'base', sDis)), errP());
     },
     nudge() {
       const [rs, t] = nRec();
@@ -1325,32 +1371,32 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         nt(ch ? 'SMS links to Claude.' : 'Emails link to their Claude thread (4h cooldown).'),
         nMsg && D(nOk ? 'msg good' : 'msg', nMsg), errP(),
         A(cancelB(),
-          ch ? (copied ? S('flex good', ic('check'), 'Draft copied') : nxt('copy_nudge', 'Copy text draft', K_PR))
+          ch ? (copied ? S('flex good', ic(K_CK), 'Draft copied') : nxt('copy_nudge', 'Copy text draft', K_PR))
             : FL(rs.length > 1 && sAct('send_all_nudge', sL(`Nudge all ${rs.length}`), K_SD, '', dis()), okB('send_nudge', sL('Send email nudge'), K_SD))));
     },
     accuracy() {
       const a = m.acc, sh = exp.accall || a.rs.length <= 10 ? a.rs : a.rs.slice(0, 10), sg = (v, u) => `${v > 0 ? '+' : ''}${v}${u}`;
-      const fs = [[a.mp, 'MAPE ', '%'], [a.bi, 'Bias ', '%', 1], [a.hi, 'Commit hit ', '%'], [a.va, 'Judgment ', ' pts', 1]]
+      const fs = [[a.mp, 'MAPE ', '%'], [a.bi, 'Bias ', '%', 1], [a.hi, `${lvls()[0]} hit `, '%'], [a.va, 'Judgment ', ' pts', 1]]
         .filter(x => x[0] != null).map(([v, l, u, s]) => S('', l, B(s ? sg(v, u) : `${v}${u}`)));
       const hasHit = sh.some(r => r.commit_hit && r.commit_hit !== 'n/a');
       return D('', hd(LBL_AC, a.n ? `${pl(a.n, 'completed checkpoint')}.` : 'Builds as quarters close.'),
         fs.length && FCT(...fs),
-        sh.length > 0 && D(cx('cols acc-grid', !hasHit ? 'no-hit' : ''), S('', 'Node'), S('', 'Call / Actual'), S('', 'Err / Bias'), hasHit && S('', 'Commit')),
+        sh.length > 0 && D(cx('cols acc-grid', !hasHit ? 'no-hit' : ''), S('', 'Node'), S('', 'Call / Actual'), S('', 'Err / Bias'), hasHit && S('', lvls()[0])),
         sh.length ? L(...sh.map(r => {
           const va = r.override_value_add_pct, errN = numOpt(r.abs_error_pct), biasN = numOpt(r.signed_bias_pct);
           const hit = r.commit_hit && r.commit_hit !== 'n/a' ? lo(r.commit_hit) === 'yes' : null;
-          const vaCls = va != null ? (va > 0 ? 'good' : (va < 0 ? 'bad' : '')) : '';
+          const vaCls = va != null ? (va > 0 ? K_GD : (va < 0 ? K_BD : '')) : '';
           return D(cx('row acc-grid', !hasHit ? 'no-hit' : ''),
             GR(B(str(r.display_name || r.node_key)),
               E(`${r.fiscal_period} · Wk ${r.cycle_week_index}${va != null ? ` · ${sg(va, ' pts')} judgment` : ''}`, vaCls)),
             V(`${$(r.submitted_call)} / ${$(r.actual_closed_won)}`),
-            S(cx(K_MT, errN != null && errN >= 12 ? 'bad' : (errN != null && errN <= 5 ? 'good' : '')),
+            S(cx(K_MT, errN != null && errN >= 12 ? K_BD : (errN != null && errN <= 5 ? K_GD : '')),
               errN != null ? `${errN.toFixed(1)}% err${biasN != null ? ` (${biasN > 0 ? '+' : '\u2212'}${abs(biasN).toFixed(1)}%)` : ''}` : '—'),
-            hasHit && (hit == null ? S(K_MT, '—') : S(cx('tag', hit ? 'good' : 'bad'), hit ? 'Hit' : 'Miss')),
+            hasHit && (hit == null ? S(K_MT, '—') : S(cx(K_TGD, hit ? K_GD : K_BD), hit ? 'Hit' : 'Miss')),
           );
         })) : nt('Lock calls weekly; accuracy metrics appear once a quarter closes.'),
         moreB(a.rs.length > 10 && !exp.accall, 'accall', a.rs.length),
-        ft(m.engine === 'human_forecast' || roViewer() ? nxt(K_RL, 'View roll-up') : (!m.lk && canOrgW() && nxt(K_LK, lkLbl()))));
+        ft(isHf() || roViewer() ? nxt(K_RL, K_VR) : (!m.lk && canOrgW() && nxt(K_LK, lkLbl()))));
     },
     call_ledger() {
       const fMap = [['all', 'All'], ['call_override', 'Overrides'], ['deal_verdict', 'Verdicts'], ['call_action', 'Actions']];
@@ -1358,10 +1404,10 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       const fLed = m.led.filter(x => match(x, fMap[lFlt]?.[0] || 'all')), sh = exp.ledall || fLed.length <= 10 ? fLed : fLed.slice(0, 10);
       const wkRows = m.tap.filter(r => r.panel_section === 'weekly_stability'), bm = m.tap.find(r => r.panel_section === 'overall_benchmark');
       const bmFacts = bm ? [
-        bm.human_mape_pct != null && ['Human MAPE ', fmtPct1(num(bm.human_mape_pct)), '', 'good'],
+        bm.human_mape_pct != null && ['Human MAPE ', fmtPct1(num(bm.human_mape_pct)), '', K_GD],
         bm.model_mape_pct != null && ['Model MAPE ', fmtPct1(num(bm.model_mape_pct))],
         bm.human_bias_pct != null && ['Human bias ', fmtDelta(num(bm.human_bias_pct))],
-        bm.commit_hit_rate_pct != null && ['Commit hit ', fmtPct(num(bm.commit_hit_rate_pct))],
+        bm.commit_hit_rate_pct != null && [`${lvls()[0]} hit `, fmtPct(num(bm.commit_hit_rate_pct))],
       ].filter(Boolean) : [];
       const tabs = fMap.map(([c, lb]) => `${lb} (${m.led.filter(x => match(x, c)).length})`);
       return D('',
@@ -1369,27 +1415,27 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         m.led.length > 4 && D('roll-filter', rTab('Filter decisions', tabs, tabs[lFlt], 'lflt')),
         sh.length ? L(...sh.map(it => {
           const et = str(it.entry_type), tLbl = LED_LBL[et] || cap(et.replace(/_/g, ' '));
-          const tCls = et === 'call_action' ? 'warn' : (et === 'deal_verdict' ? 'good' : (et === 'call_override' ? 'model' : ''));
+          const tCls = et === 'call_action' ? 'warn' : (et === 'deal_verdict' ? K_GD : (et === 'call_override' ? 'model' : ''));
           const dealN = it.hubspot_id ? (m.ds.find(d => d.id === it.hubspot_id)?.t || '') : '';
           const meta = [it.display_name, dealN, et === 'call_action' && it.owner_email ? it.owner_email.split('@')[0] : ''].filter(Boolean).join(' · ');
-          const right = it.amount != null ? V($s(it.amount), num(it.amount) < 0 ? 'bad' : 'good')
-            : (it.due_date ? S('tag warn', `Due ${fmtClose(it.due_date)}`) : S('tag', cap(str(it.category || it.status).replace(/_/g, ' '))));
-          return D('row led-row', S(cx('tag', tCls), tLbl), GR(B(str(it.detail || tLbl)), E(meta)), right);
+          const right = it.amount != null ? V($s(it.amount), num(it.amount) < 0 ? K_BD : K_GD)
+            : (it.due_date ? S('tag warn', `Due ${fmtClose(it.due_date)}`) : S(K_TGD, cap(str(it.category || it.status).replace(/_/g, ' '))));
+          return D('row led-row', S(cx(K_TGD, tCls), tLbl), GR(B(str(it.detail || tLbl)), E(meta)), right);
         })) : nt('No call decisions for this filter yet.'),
         moreB(fLed.length > 10 && !exp.ledall, 'ledall', fLed.length),
         wkRows.length > 0 && sec('Weekly call stability', L(...wkRows.map(w => dgR(
-          str(w.cycle_label), `${cap(str(w.cycle_status))}${w.commit_amount != null ? ` · Commit ${$(w.commit_amount)}` : ''}`,
+          str(w.cycle_label), `${cap(str(w.cycle_status))}${w.commit_amount != null ? ` · ${lvls()[0]} ${$(w.commit_amount)}` : ''}`,
           w.human_call != null ? $(w.human_call) : '—', w.wow_delta != null ? `${$s(w.wow_delta)} WoW` : 'Baseline',
-          num(w.wow_delta) > 0 ? 'good' : (num(w.wow_delta) < 0 ? 'bad' : ''),
+          num(w.wow_delta) > 0 ? K_GD : (num(w.wow_delta) < 0 ? K_BD : ''),
         )))),
         bmFacts.length > 0 && sec('Trailing accuracy benchmark', fFacts(bmFacts)),
-        ft(nxt('accuracy', 'Full accuracy ledger')));
+        ft(nxt(K_ACC, 'Full accuracy ledger')));
     },
     lock() {
       const n = m.an, wk = m.wk ? `week ${m.wk}` : 'this cycle', ov = m.ov, fb = ov.reduce((a, x) => a + (x.ru ? 0 : x.w), 0), fws = k => ov.slice(0, k).map(x => sNm(x));
       const who = ov.length > 3 ? `${ov.length} calls overdue (${fws(2).join(', ')} +${ov.length - 2} more).`
         : `${fws(3).join(' and ')} ${ov.length === 1 ? 'is' : 'are'} overdue.`;
-      const pre = n ? [['Commit ', $(n.cs[0])], ['Most Likely ', $(n.cs[1])], ['Best Case ', $(n.cs[2])], ['Submitted ', `${m.ct.sub}/${m.ct.tot}`], abs(n.od) >= 1 && ['Judgment ', $s(n.od)]].filter(Boolean) : [];
+      const pre = n ? [...lvls().map((l, i) => [`${l} `, $(n.cs[i])]), ['Submitted ', `${m.ct.sub}/${m.ct.tot}`], abs(n.od) >= 1 && ['Judgment ', $s(n.od)]].filter(Boolean) : [];
       return D('', hd(`Lock ${wk} at ${$(n?.ml ?? 0)}?`, ov.length ? `${who} Uses ${$(fb || ov[0].w)} fallback.` : 'All calls in. Locking freezes this snapshot.'),
         fFacts(pre),
         nt(`Freezes the roll-up and fallbacks. ${OWN_R}`), errP(),
@@ -1397,36 +1443,40 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     },
     recap() {
       const n = m.an, [dA, dW] = n ? $v(n.ml, n.p50) : ['', ''];
-      return D('', hd(`${m.wk ? `Week ${m.wk}` : (m.cl || 'Cycle')} is locked`, `${m.due ? m.due.split('·')[0].trim() + ' · ' : ''}${m.pr}`),
-        rList([['Commit / Most Likely / Best Case', n ? n.cs.map($).join(' / ') : '—'], [`Won${n && n.q > 0 ? ` · ${round((n.w / n.q) * 100)}% of quota` : ''}`, $(n?.w ?? 0)]]),
-        nt(`Finished ${dA} ${dW}. ${OWN_R}`), ft(act(K_HM, 'View snapshot', K_LK)));
+      return D('confirmed', seal(true), H2(`${m.wk ? `Week ${m.wk}` : (m.cl || 'Cycle')} is locked`),
+        P(`${m.due ? m.due.split('·')[0].trim() + ' · ' : ''}${m.pr}`),
+        bp('rcpt-wrap', 'rcpt',
+          rcR(lvls().join(' / '), B(n ? n.cs.map($).join(' / ') : '—')),
+          rcR(`Won${n && n.q > 0 ? ` · ${round((n.w / n.q) * 100)}% of quota` : ''}`, V($(n?.w ?? 0), K_GD)),
+          D('rcpt-note', `Finished ${dA} ${dW}. ${OWN_R}`)),
+        ft(okB(K_HM, 'View snapshot', K_LK)));
     },
     setup_team() {
       if (m.demo) {
         return D('',
-          hd('Team roster', `${m.ns.length} people · ${new Set(m.ns.map(n => n.lv)).size} layers`, openG && sAct('goals', 'Goals', 'sliders')),
+          hd('Team roster', `${m.ns.length} people · ${new Set(m.ns.map(n => n.lv)).size} layers`, openG && sAct('goals', 'Goals', K_SL)),
           D('demo-banner', 'Read-only demo roster · Connect HubSpot to customize org & schedule.'),
-          D('rows', ...m.ns.map(n => {
+          D(K_RNW, ...m.ns.map(n => {
             const [pn, seg] = splitPersonLabel(n.l, n.rl);
             return D(cx(`roster-row row level${n.lv}`, n.ru ? 'is-rollup' : ''),
               S('who', createAvatar(document, pn, { dot: avDot(n) }), S('who-txt', B(pn), seg && S('who-role', seg))),
               S('roster-meta', n.ru ? pl(n.ct, 'report') : (n.q > 0 ? $(n.q) : n.rl)));
           })),
-          A(sAct(K_BK, 'Back', K_BK, K_LF), openG && okB('goals', 'View goals', 'sliders')));
+          A(sAct(K_BK, 'Back', K_BK, K_LF), openG && okB('goals', 'View goals', K_SL)));
       }
       if (!sd) initSd();
       const [els, tot, cntT, capR] = sdRows(sd), un = unmap(sd), uV = exp.sunmapall || un.length <= 6 ? un : un.slice(0, 6);
-      return D('', hd('Your forecast team', 'Edit layers, segments, or archive reps safely.', openG && sAct('goals', 'Goals', 'sliders')),
+      return D('', hd('Your forecast team', 'Edit layers, segments, or archive reps safely.', openG && sAct('goals', 'Goals', K_SL)),
         rTab('Team shape', PRESETS, PRESETS[sd.pre], 'spreset'),
         D('between wrap tool-row', sAct('saddmgr', 'Add leader', 'plus'), sAct('ask_org', 'Paste org chart in Claude', 'up')),
-        un.length && SEC('block',
+        un.length && SEC(K_BL,
           BW(S('form-label', `New in HubSpot (${un.length})`), un.length > 1 && sAct('saddall', `Add all (${un.length})`, 'plus')),
           L(...uV.map((r, i) => R(GR(B(sdn(r)), E(`${r.email}${r.open_deal_count ? ` · ${r.open_deal_count} open` : ''}`)), sAct(`saddrep:${i}`, 'Add', 'plus')))),
           moreB(un.length > 6 && !exp.sunmapall, 'sunmapall', un.length)),
         tot > 10 && D('search-bar', inp('sflt', sQ, 'Filter team…', 60, 'Filter team'), S(`${K_MT} setup-count`, cntT)),
         D('setup-cols', ...'|Level|Name|Segment|Reports to|'.split('|').map(x => S('', x))),
         D('rows setup-rows', ...els), D('setup-more', moreB(capR, 'sallnodes', tot)),
-        errP(), A(cancelB(), okB('setup_schedule', 'Next: Schedule')));
+        errP(), A(cancelB(), okB(K_SS, 'Next: Schedule')));
     },
     setup_schedule() {
       if (!sd) initSd();
@@ -1437,9 +1487,12 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         return D('sched-row', D('', B(lb), E(d ? pl(g.length, 'person', 'people') : 'Final call')),
           sel(`swd:${d}`, WDAYS.map((w, i) => [i, w]), c.wd, `${lb} day`), sel(`stm:${d}`, TIMES, c.tm, `${lb} time`));
       });
+      const cKey = sd.clb.join('|'), cOpts = CLB_PRE.map(p => [p.join('|'), p.join(' / ')]);
+      if (!cOpts.some(([v]) => v === cKey)) cOpts.push([cKey, sd.clb.join(' / ')]);
       return D('', hd('Submission schedule', 'Set day and local time per layer.'),
-        D('sched-row', S('muted', 'Cadence & TZ'), sel('scad', ['weekly', 'biweekly', 'monthly'].map(x => [x, cap(x)]), sd.cad, 'Cadence'), sel('stz', TZS, sd.tz, 'Timezone')),
-        D('rows', ...rs), errP(), A(sAct('setup_team', 'Back', K_BK, K_LF), okB('save_setup', busy ? K_SV : 'Save team & schedule')));
+        D('sched-row', S(K_MU, 'Cadence & TZ'), sel('scad', ['weekly', 'biweekly', 'monthly'].map(x => [x, cap(x)]), sd.cad, 'Cadence'), sel('stz', TZS, sd.tz, 'Timezone')),
+        D('sched-row sched-lbl', S(K_MU, 'Forecast labels'), sel('sclb', cOpts, cKey, 'Forecast category labels')),
+        D(K_RNW, ...rs), errP(), A(sAct(K_ST, 'Back', K_BK, K_LF), okB('save_setup', busy ? K_SV : 'Save team & schedule')));
     },
     notes() {
       const all = m.ins, ts = ['all', ...new Set(all.map(tagOf))];
@@ -1449,10 +1502,10 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         ts.length > 2 && rTab('Filter notes', ts.map(cap), cap(nFlt), 'nflt'),
         sh.length ? L(...sh.map(it => {
           const dn = it.deal_hubspot_id ? (m.ds.find(d => d.id === it.deal_hubspot_id)?.t || '') : '';
-          return R(GR(B(it.note), E(`${it.display_name} · ${it.layer_label}${dn ? ` · ${dn}` : ''}`)), S('tag', cap(tagOf(it))));
+          return R(GR(B(it.note), E(`${it.display_name} · ${it.layer_label}${dn ? ` · ${dn}` : ''}`)), S(K_TGD, cap(tagOf(it))));
         })) : nt('Add market or deal notes when submitting.'),
         moreB(vis.length > 8 && !exp.nall, 'nall', vis.length),
-        A(all.length > 0 && sAct('ask_notes', 'Synthesize in Claude', 'up', K_LF), !m.lk && !roViewer() && m.an && nxt(`${K_ED}:${m.ak}`, 'Add note')));
+        A(all.length > 0 && sAct('ask_notes', 'Synthesize in Claude', 'up', K_LF), !m.lk && !roViewer() && m.an && nxt(edG(m.ak), 'Add note')));
     },
     thread() {
       return D('', hd('Weekly Claude thread', 'Save once so reminders reopen this thread.'),
@@ -1461,7 +1514,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     },
     ask() { const t = h('textarea', 'line-input', { name: 'prompt', ...al('Question for Claude') }); t.value = comp; return D('', hd('Continue in Claude', 'Review before handing off.'), t, A(cancelB(), okB('handoff', 'Hand off to Claude'))); },
     handed: () => D('', hd('Sent to Claude'), nt(comp), A(act(K_HM, backHomeLbl(), K_BK))),
-    discard: () => D('', hd('Discard your changes?', 'The saved call stays.'), A(act('stay', 'Keep editing'), act('discarded', 'Discard', '', 'bad'))),
+    discard: () => D('', hd('Discard your changes?', 'The saved call stays.'), A(act('stay', 'Keep editing'), act('discarded', 'Discard', '', K_BD))),
   };
 
   function paint(f = false) {
@@ -1531,7 +1584,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       const rw = [0, 1, 2].map(i => str(dr[`n${i}`])), b = rw.findIndex(v => !/^\d+(\.\d{1,3})?$/.test(v));
       if (b !== -1) return fail('Enter a number >= 0 (in $K).', `[name="n${b}"]`);
       [c, ml, bc] = rw.map(v => v * 1000);
-      if (c > ml || ml > bc) return fail('Most Likely must sit between Commit and Best Case.', '[name="n1"]');
+      if (c > ml || ml > bc) return fail(`${lvls()[1]} must sit between ${lvls()[0]} and ${lvls()[2]}.`, '[name="n1"]');
     }
     const df = ed.filter(d => vds[d.id]?.dirty && vds[d.id]?.v);
     const chD = ed.length === 1 ? (vds[ed[0].id]?.v ? [ed[0]] : []) : (df.length ? df : (vO && cd && vds[cd.id]?.v ? [cd] : []));
@@ -1550,7 +1603,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     for (const k in vds) vs[k] = { ...vds[k] };
     lastSv = n.k;
     saved[n.k] = { ...dr, vs, sv, v: sv.length > 1 ? `${sv.length} verdicts` : (sv[0]?.v || ''), tg: iTag };
-    dirty = false; stack = []; scr = 'saved'; paint(true);
+    dirty = false; stack = []; scr = K_SV2; paint(true);
     void sync();
   }
 
@@ -1561,7 +1614,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       return { layer_depth: d, layer_label: b.get(d)[0].rl, due_weekday: c.wd, due_time_local: c.tm };
     }), d0 = ls[0] || { due_weekday: sd.fW, due_time_local: sd.fT };
     if (!await write('configure', {
-      title: sd.ti, cadence: sd.cad, final_due_weekday: d0.due_weekday, final_due_time_local: d0.due_time_local, timezone: sd.tz, layer_schedules: ls,
+      title: sd.ti, cadence: sd.cad, final_due_weekday: d0.due_weekday, final_due_time_local: d0.due_time_local, timezone: sd.tz, category_labels: sd.clb, layer_schedules: ls,
       nodes: sd.ns.map(n => { const nm = str(n.nm || n.l || n.k), sg = str(n.sg), rl = str(n.rl || 'AE'); return { node_key: n.k, parent_key: n.p || null, node_type: n.ru ? 'rollup' : 'rep', display_name: sg && lo(sg) !== lo(rl) ? `${nm} · ${sg}` : nm, layer_label: rl, ...(n.em ? { owner_email: n.em } : {}), is_active: true }; }),
     }, 'Setup failed.')) return;
     sd = null; notice = 'Team & schedule saved.'; reset(); paint(true);
@@ -1602,7 +1655,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     const ix = key.indexOf(':'), a = ix === -1 ? key : key.slice(0, ix), g = ix === -1 ? '' : key.slice(ix + 1);
     if (m.lk && /^(?:save|edit|nudge|seal|lock)$/.test(a)) return;
     if (roViewer() && /^(?:save|edit|nudge|seal|lock|setup_schedule|save_setup|thread|save_thread|send_nudge|send_all_nudge|saddmgr|saddrep|saddall|srm)$/.test(a)) return;
-    if (a === 'setup_team' && !canTeam()) return;
+    if (a === K_ST && !canTeam()) return;
     if (/^(?:nall|oddsall|sunmapall|sallnodes|accall|ledall|wonall)$/.test(a)) { exp[a] = 1; return paint(); }
     const pm = /^(vote|itag|rflt|rsort|lflt|nflt|spreset|channel|target)(\d+)$/.exec(a);
     if (pm) {
@@ -1631,18 +1684,18 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         const [dk, col] = g.split(':'), st = df[dk];
         if (!st || !col) return;
         if (st.by === col) st.dir = -st.dir;
-        else { st.by = col; st.dir = dk === 'odds' && col === 'iso' ? 1 : -1; }
-        exp[dk === 'odds' ? 'oddsall' : 'wonall'] = 0;
+        else { st.by = col; st.dir = dk === K_OD && col === 'iso' ? 1 : -1; }
+        exp[dk === K_OD ? 'oddsall' : 'wonall'] = 0;
         return paint(key);
       }
       case 'dclear': {
         const st = df[g];
         if (!st) return;
         st.q = ''; st.rep = '';
-        exp[g === 'odds' ? 'oddsall' : 'wonall'] = 0;
+        exp[g === K_OD ? 'oddsall' : 'wonall'] = 0;
         return paint(f);
       }
-      case 'odds_rep': push(key); df.odds.rep = g; df.odds.q = ''; exp.oddsall = 0; scr = 'odds'; return paint(f);
+      case 'odds_rep': push(key); df.odds.rep = g; df.odds.q = ''; exp.oddsall = 0; scr = K_OD; return paint(f);
       case 'manage': return void openM?.();
       case 'customize': return void openE?.();
       case 'goals': return void openG?.({ period: m.pr || undefined, pipelineId: m.pid, metric: 'closed_won', packageName: m.engine, returnFocusEl: qs('[data-go="goals"]') || undefined });
@@ -1669,7 +1722,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         comp = a === 'ask_notes' ? `Synthesize ${m.ins.length} field notes for ${m.mL}.`
           : `Configure ${m.sl} via manage_forecast(action='configure') from the org chart I paste next.`;
         push(key); scr = 'ask'; return paint(true);
-      case 'seal': if (!busy && !m.lk) write(K_LK, cyc(), 'Lock failed.').then(ok => { if (ok) { m.lk = true; reset(); scr = 'recap'; paint(true); void sync(); } }); return;
+      case 'seal': if (!busy && !m.lk) write(K_LK, cyc(), 'Lock failed.').then(ok => { if (ok) { m.lk = true; reset(); scr = K_RC; paint(true); void sync(); } }); return;
       case 'copy_nudge': { const [, t] = nRec(); if (t) cpDraft(nDraft(t)[7], f); return; }
       case 'send_nudge': case 'send_all_nudge': return void sendNudge(a === 'send_all_nudge');
       case 'cancel': case 'discarded': dirty = false; err = ''; pop(); return paint(a === 'cancel' ? (f ? (lTrig || true) : false) : true);
@@ -1678,19 +1731,19 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         if (scr === 'discard' || (dirty && scr === K_ED)) { scr = scr === 'discard' ? K_ED : 'discard'; return paint(true); }
         return a === K_BK ? (pop(), paint(f ? (lTrig || true) : false)) : (reset(), paint(f));
       case 'weekly': case K_MD: reset(a === K_MD); return paint(f);
-      case 'ml_open_only': { const p = stack.pop(); sc = 3; scr = p ? p[0] : 'range'; clr(); return paint(f); }
+      case 'ml_open_only': { const p = stack.pop(); sc = 3; scr = p ? p[0] : K_RG; clr(); return paint(f); }
       case 'case': { const mf = inM; reset(mf); sc = +g || 0; return paint(f); }
       case 'handoff': { const q = comp.trim(); if (!q) return void qs('textarea')?.focus?.(); sendM?.(q); stack = []; scr = 'handed'; return paint(true); }
     }
     push(key);
     exp = {}; copied = false; nMsg = '';
-    if (a === 'detail') mKey = g || m.ak;
-    else if (a === 'odds') { df.odds.rep = ''; df.odds.q = ''; }
-    else if (a === 'won_deals') { df.won.rep = ''; df.won.q = ''; }
-    else if (a === 'deal_detail') dId = g || m.ds[0]?.id || '';
+    if (a === K_DT) mKey = g || m.ak;
+    else if (a === K_OD) { df.odds.rep = ''; df.odds.q = ''; }
+    else if (a === K_WD) { df.won.rep = ''; df.won.q = ''; }
+    else if (a === K_DD) dId = g || m.ds[0]?.id || '';
     else if (a === K_RL) rScp = null;
     else if (a === K_ND) {
-      const cu = scr === 'detail' ? by(mKey) : (scr === K_RL && rScp ? by(rScp)?.ks.find(k => k.k !== m.ak && (k.ov || k.st)) : null);
+      const cu = scr === K_DT ? by(mKey) : (scr === K_RL && rScp ? by(rScp)?.ks.find(k => k.k !== m.ak && (k.ov || k.st)) : null);
       if (cu && cu.k !== m.ak && (cu.ov || cu.st)) nKey = cu.k;
     }
     else if (a === 'ask') comp = m.ht;
@@ -1720,12 +1773,12 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     if (nm && /^(?:dq|drep):/.test(nm)) {
       const [pk, dk] = nm.split(':'), st = df[dk];
       if (!st) return;
-      const expK = dk === 'odds' ? 'oddsall' : 'wonall';
+      const expK = dk === K_OD ? 'oddsall' : 'wonall';
       if (pk === 'drep') { if (val !== st.rep) { st.rep = val; exp[expK] = 0; paint(); } return; }
       if (val === st.q) return;
       st.q = val; exp[expK] = 0;
-      const items = dk === 'odds' ? m.ds : m.won;
-      const [rows, cnt, more] = dealParts(dk, items, d => dealRow(dk, d), dk === 'odds' ? 12 : 15, expK, 'No deals in scope.');
+      const items = dk === K_OD ? m.ds : m.won;
+      const [rows, cnt, more] = dealParts(dk, items, d => dealRow(dk, d), dk === K_OD ? 12 : 15, expK, 'No deals in scope.');
       qs('.deal-list-host')?.replaceChildren(...rows);
       const ce = qs('.deal-count'); if (ce) ce.textContent = cnt;
       qs('.deal-more-host')?.replaceChildren(...(more ? [more] : []));
@@ -1734,13 +1787,21 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     if (sd && nm) {
       const [p, k] = nm.split(':'), mf = { sr: 'rl', sn: 'nm', ss: 'sg', sp: 'p' }[p];
       if (p === 'scad' || p === 'stz') return void (sd[p === 'scad' ? 'cad' : 'tz'] = val);
+      if (p === 'sclb') return void (sd.clb = val.split('|'));
       if (mf) { const nd = sd.ns.find(x => x.k === k), nv = p === 'sp' ? (val || null) : val; if (nd && nd[mf] !== nv) { nd[mf] = nv; if (p === 'sn' || p === 'ss') nd.l = nd.sg ? `${nd.nm} · ${nd.sg}` : nd.nm; if (p === 'sp') paint(); } return; }
       if (p === 'swd' || p === 'stm') { const c = sdCur(+k); c[p === 'swd' ? 'wd' : 'tm'] = p === 'swd' ? +val : val; return void sd.sm.set(+k, c); }
     }
     if (nm === 'why') { const d = curD(); if (d) vds[d.id] = { ...(vds[d.id] || { v: '' }), why: val, dirty: true }; dirty = true; return clrErr(); }
+    if (nm === 'scrub_ml') {
+      dirty = true; dr.n1 = val;
+      const n1 = qs('[name="n1"]');
+      if (n1) { n1.value = val; n1.style.setProperty('--digits', '' + max(1, val.length)); }
+      syncCap(false);
+      return clrErr();
+    }
     if (nm) {
       dirty = true; dr[nm] = val;
-      if (/^n[012]$/.test(nm)) { const j = qs('#fo-fc-judg'), n = edN(); if (j && n) [j.textContent, j.className] = liveJ(n); }
+      if (/^n[012]$/.test(nm)) syncCap(true);
       clrErr();
     }
   };
@@ -1801,7 +1862,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     if (i === -1) return;
     e.preventDefault();
     const nx = bs[(i + (/Right|Down/.test(k) ? 1 : bs.length - 1)) % bs.length];
-    if (nx.getAttribute('role') === 'radio') go(nx.dataset.go, true);
+    if (nx.getAttribute('role') === K_RAD) go(nx.dataset.go, true);
     else nx.focus?.();
   };
 
@@ -1813,7 +1874,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
 
   let lastW = 0, ro = null;
   if (typeof view?.ResizeObserver === 'function') {
-    ro = new view.ResizeObserver(() => { const w = gw(); if (w !== lastW) { lastW = w; if (isHome() || scr === 'range') paint(); } });
+    ro = new view.ResizeObserver(() => { const w = gw(); if (w !== lastW) { lastW = w; if (isHome() || scr === K_RG) paint(); } });
     ro.observe(root);
   }
 
@@ -1822,9 +1883,9 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
   paint();
 
   return {
-    setView(v) { if (!dead) { stack = []; scr = viewScr(v); inM = scr === K_MD || scr === 'stages'; clr(); paint(); } },
+    setView(v) { if (!dead) { stack = []; scr = viewScr(v); inM = scr === K_MD || scr === K_SG; clr(); paint(); } },
     canTeam: () => !dead && canTeam(),
-    openTeam() { if (dead || !canTeam()) return false; go('setup_team', true); return true; },
+    openTeam() { if (dead || !canTeam()) return false; go(K_ST, true); return true; },
     updatePayload(p) { if (!dead) { m = buildForecastModel(p); paint(); } },
     destroy() { dead = true; activeClr = null; dismissMlMenu(); ro?.disconnect?.(); evs('remove'); document.removeEventListener('keydown', onKey); document.removeEventListener('pointerdown', onOutMl, true); document.removeEventListener('focusin', onOutMl, true); bCls(false); root.remove(); },
   };

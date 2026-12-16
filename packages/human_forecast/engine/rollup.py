@@ -72,8 +72,83 @@ def _map_hubspot_category(raw_cat: Any, cat_map: Mapping[str, Any]) -> str:
     return "pipeline"
 
 
+DEFAULT_CATEGORY_LABELS: tuple[str, str, str] = ("Worst Case", "Most Likely", "Best Case")
+CATEGORY_LABEL_PRESETS: dict[str, tuple[str, str, str]] = {
+    "standard": ("Worst Case", "Most Likely", "Best Case"),
+    "executive": ("Worst Case", "Most Likely", "Best Case"),
+    "worst_most_best": ("Worst Case", "Most Likely", "Best Case"),
+    "board_commit": ("Worst Case", "Commit", "Best Case"),
+    "clari": ("Commit", "Most Likely", "Best Case"),
+    "commit_floor": ("Commit", "Most Likely", "Best Case"),
+}
+
+
+def normalize_primary_category(raw: Any) -> str:
+    norm = str(raw or "most_likely").strip().lower().replace(" ", "_").replace("-", "_")
+    if norm in {"commit", "worst_case", "worst", "low", "floor"}:
+        return "commit"
+    if norm in {"best_case", "best", "high", "upside"}:
+        return "best_case"
+    if norm in {"most_likely", "likely", "mid", "expected"}:
+        return "most_likely"
+    return norm
+
+
+def validate_category_labels(raw: Any) -> list[str] | None:
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        key = raw.strip().lower().replace(" ", "_").replace("-", "_")
+        if key in CATEGORY_LABEL_PRESETS:
+            return list(CATEGORY_LABEL_PRESETS[key])
+        raise ValueError(
+            "category_labels preset must be one of: standard (Worst Case/Most Likely/Best Case), "
+            "board_commit (Worst Case/Commit/Best Case), or clari (Commit/Most Likely/Best Case)."
+        )
+    if isinstance(raw, Mapping):
+        low = raw.get("low") or raw.get("worst_case") or raw.get("commit")
+        mid = raw.get("mid") or raw.get("most_likely")
+        high = raw.get("high") or raw.get("best_case")
+        items = [low, mid, high]
+    elif isinstance(raw, Sequence) and not isinstance(raw, (bytes, bytearray)):
+        items = list(raw)
+    else:
+        raise ValueError("category_labels must be a 3-item list [low, mid, high], preset name, or {low, mid, high} map.")
+    if len(items) != 3:
+        raise ValueError("category_labels must specify exactly 3 tier labels [low, mid, high].")
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for idx, item in enumerate(items):
+        s = str(item or "").strip()
+        if not s or len(s) > 28:
+            raise ValueError(f"category_labels[{idx}] must be 1..28 non-empty characters.")
+        low_s = s.lower()
+        if low_s in seen:
+            raise ValueError("category_labels must contain 3 distinct tier labels.")
+        seen.add(low_s)
+        cleaned.append(s)
+    return cleaned
+
+
+def resolve_category_labels(program: Mapping[str, Any] | None) -> list[str]:
+    if not isinstance(program, Mapping):
+        return list(DEFAULT_CATEGORY_LABELS)
+    cfg = program.get("config") if isinstance(program.get("config"), Mapping) else {}
+    raw = cfg.get("category_labels") if isinstance(cfg, Mapping) else None
+    if raw is None:
+        raw = program.get("category_labels")
+    if raw is not None:
+        try:
+            res = validate_category_labels(raw)
+            if res:
+                return res
+        except ValueError:
+            pass
+    return list(DEFAULT_CATEGORY_LABELS)
+
+
 def _call_field_for_category(primary_cat: str) -> str:
-    norm = str(primary_cat or "most_likely").strip().lower()
+    norm = normalize_primary_category(primary_cat)
     if norm == "commit":
         return "commit_amount"
     if norm == "best_case":
