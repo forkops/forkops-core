@@ -24,7 +24,7 @@ export function createAvatar(doc, name, o) {
   const s = `${name || '?'}`.trim(), w = s.split(/\s+/), n = w.length;
   let h = 0;
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 6;
-  const a = el(doc, 'span', '', o?.sm ? 'fo-av fo-av--sm' : 'fo-av', { 'data-av': h, 'aria-hidden': 'true' });
+  const a = el(doc, 'span', '', o?.sm ? 'fo-av fo-av--sm' : (o?.lg ? 'fo-av fo-av--lg' : 'fo-av'), { 'data-av': h, 'aria-hidden': 'true' });
   a.append(el(doc, 'span', (n > 1 ? w[0][0] + w[n - 1][0] : s.slice(0, 2)).toUpperCase(), 'fo-av-t'));
   if (o?.dot) a.append(el(doc, 'span', '', 'fo-av-dot is-' + o.dot));
   return a;

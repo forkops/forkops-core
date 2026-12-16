@@ -37,8 +37,8 @@ scenarios:
   config:
     primary_call_category: most_likely
 - id: commit_only
-  title: Commit View
-  description: Evaluates org roll-ups and gap to quota strictly on Commit.
+  title: Worst Case View
+  description: Evaluates org roll-ups and gap to quota strictly on the floor tier (Worst Case / Commit).
   config:
     primary_call_category: commit
 - id: best_case

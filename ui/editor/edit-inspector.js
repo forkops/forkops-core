@@ -20,7 +20,7 @@ import {
 
 export { buildFlipLookOp, buildReorderViewOps };
 
-const DOCK_W = 980;
+const DOCK_W = 980, [EF, EA, AL, ES, EE] = 'data-edit-field|data-edit-action|aria-label|edit-section|edit-empty'.split('|');
 
 export function buildReorderOps(view, blockId, delta) {
   const blks = Array.isArray(view?.blocks) ? view.blocks : [];
@@ -156,12 +156,12 @@ export function mountEditInspector(doc, { root, topbarHost, workspaceHost, canva
     if (typeof ask !== 'function' && !showAllLink) return;
     const foot = el(doc, 'div', '', 'edit-claude-footer');
     if (typeof ask === 'function') {
-      const lk = btn(doc, 'Need custom SQL or chat context? Ask Claude →', 'edit-claude-link', { 'data-edit-action': 'ask-claude' });
+      const lk = btn(doc, 'Need custom SQL or chat context? Ask Claude →', 'edit-claude-link', { [EA]: 'ask-claude' });
       on(lk, 'click', () => void Promise.resolve(ask(`In ForkOps package '${st.editorState?.package?.name || 'my package'}'${v?.id ? ` on view '${v.id}'` : ''}${b?.id ? ` (block '${b.id}')` : ''}, help me add custom SQL or narrative using patch_package.`, lk)));
       foot.append(lk);
     }
     if (showAllLink) {
-      const allBtn = btn(doc, 'All controls →', 'edit-claude-link edit-all-link', { 'data-edit-action': 'open-all-controls' });
+      const allBtn = btn(doc, 'All controls →', 'edit-claude-link edit-all-link', { [EA]: 'open-all-controls' });
       on(allBtn, 'click', () => controller.setUiMode('all'));
       foot.append(allBtn);
     }
@@ -180,7 +180,7 @@ export function mountEditInspector(doc, { root, topbarHost, workspaceHost, canva
     if (pkg?.title) left.append(el(doc, 'span', pkg.title + (pkg.version ? ' · ' + pkg.version : ''), 'edit-topbar__pkg'));
 
     const addBarBtn = (txt, cls, act, dis, fn, title) => {
-      const b = btn(doc, txt, 'edit-bar-btn' + cls, { 'data-edit-action': act, ...(title ? { title } : {}) });
+      const b = btn(doc, txt, 'edit-bar-btn' + cls, { [EA]: act, ...(title ? { title } : {}) });
       b.disabled = Boolean(dis); on(b, 'click', fn); right.append(b);
     };
     if (!isDocked() && !drawerOpen) addBarBtn('Edit bar', '', 'open-inspector', false, () => { drawerOpen = true; syncLayout(); renderTopbar(); schedulePos(); });
@@ -206,7 +206,7 @@ export function mountEditInspector(doc, { root, topbarHost, workspaceHost, canva
       : `${v?.title || es.package?.title || 'Whole view'}${views.length > 1 ? ` · ${views.filter(x => !x.hidden).length} tabs` : ''}`;
     scopeRow.append(el(doc, 'span', scopeText, 'edit-scope-text', { 'data-edit-scope': isScopedBlk ? 'block' : 'view' }));
     if (isScopedBlk) {
-      const clr = btn(doc, 'Switch to whole view', 'edit-scope-clear', { 'data-edit-action': 'clear-scope', title: 'Apply edits across the whole dashboard or tabs' });
+      const clr = btn(doc, 'Switch to whole view', 'edit-scope-clear', { [EA]: 'clear-scope', title: 'Apply edits across the whole dashboard or tabs' });
       clr.disabled = busy;
       on(clr, 'click', () => controller.clearBlockScope());
       scopeRow.append(clr);
@@ -219,7 +219,7 @@ export function mountEditInspector(doc, { root, topbarHost, workspaceHost, canva
     const ta = el(doc, 'textarea', '', 'edit-prompt-input', {
       rows: '2',
       'data-edit-prompt-input': 'true',
-      'aria-label': 'Describe what to change',
+      [AL]: 'Describe what to change',
       maxlength: '1000',
       placeholder: isScopedBlk
         ? `Change ${blkLabel(b)}… e.g. stack vertically, half width, switch to table`
@@ -262,7 +262,7 @@ export function mountEditInspector(doc, { root, topbarHost, workspaceHost, canva
     // Quiet inline editorial suggestions (no pill bubbles)
     const chips = buildStarterChips({ block: b, views, blockScoped: isScopedBlk, extendsRp });
     if (chips.length) {
-      const chipRow = el(doc, 'div', '', 'edit-prompt-chips', { role: 'group', 'aria-label': 'Quick edit ideas' });
+      const chipRow = el(doc, 'div', '', 'edit-prompt-chips', { role: 'group', [AL]: 'Quick edit ideas' });
       for (const ch of chips) {
         const cb = btn(doc, `› ${ch.label}`, 'edit-chip-btn', { 'data-prompt-chip': ch.label });
         cb.disabled = busy;
@@ -284,13 +284,13 @@ export function mountEditInspector(doc, { root, topbarHost, workspaceHost, canva
       rLead.append(el(doc, 'strong', r.mode === 'handoff' ? (r.sent ? 'Sent to Claude' : 'Hand off to Claude') : (r.summary || 'Updated'), 'edit-ai-result__title'));
       rTop.append(rLead);
       if (r.mode === 'apply' && st.undoStack.length) {
-        const uBtn = btn(doc, 'Undo', 'recent-edit-link', { 'data-edit-action': 'result-undo' });
+        const uBtn = btn(doc, 'Undo', 'recent-edit-link', { [EA]: 'result-undo' });
         uBtn.disabled = busy;
         on(uBtn, 'click', () => { void controller.undo(); });
         rTop.append(uBtn);
       } else if (r.mode === 'handoff' && r.claudePrompt && typeof (onAskClaude || controller.askClaude) === 'function') {
         const askFn = onAskClaude || controller.askClaude;
-        const sBtn = btn(doc, r.sent ? 'Send again' : 'Send to Claude', 'recent-edit-link', { 'data-edit-action': 'resend-handoff' });
+        const sBtn = btn(doc, r.sent ? 'Send again' : 'Send to Claude', 'recent-edit-link', { [EA]: 'resend-handoff' });
         on(sBtn, 'click', () => void Promise.resolve(askFn(r.claudePrompt, sBtn)));
         rTop.append(sBtn);
       }
@@ -334,25 +334,25 @@ export function mountEditInspector(doc, { root, topbarHost, workspaceHost, canva
   function renderBlockTab(body, st, v, b) {
     const busy = st.saving;
     if (!v || (v.mode !== 'blocks' && !Array.isArray(v.blocks))) {
-      body.append(el(doc, 'p', v ? `“${v.title || v.id}” uses ${v.mode || 'custom'} layout.` : 'No editable views found.', 'edit-empty'));
+      body.append(el(doc, 'p', v ? `“${v.title || v.id}” uses ${v.mode || 'custom'} layout.` : 'No editable views found.', EE));
       return addClaudeFoot(body, st, v, null);
     }
     const blks = Array.isArray(v.blocks) ? v.blocks : [];
     if (!blks.length) {
       const box = el(doc, 'div', '', 'edit-empty-box'), g = btn(doc, '+ Add a starter block', 'edit-primary-btn');
-      on(g, 'click', () => controller.setTab('add')); box.append(el(doc, 'p', 'No blocks on this view yet.', 'edit-empty'), g);
+      on(g, 'click', () => controller.setTab('add')); box.append(el(doc, 'p', 'No blocks on this view yet.', EE), g);
       body.append(box); return addClaudeFoot(body, st, v, null);
     }
 
     const mkSel = (lbl, attr, opts, cur, fn) => {
-      const w = el(doc, 'label', '', 'edit-field'), s = el(doc, 'select', '', 'edit-select', { ...attr, 'aria-label': lbl });
+      const w = el(doc, 'label', '', 'edit-field'), s = el(doc, 'select', '', 'edit-select', { ...attr, [AL]: lbl });
       s.disabled = busy;
       for (const [val, txt] of opts) { const o = el(doc, 'option', txt); o.value = String(val); if (String(cur) === String(val)) o.selected = true; s.append(o); }
       on(s, 'change', () => fn(s.value)); w.append(el(doc, 'span', lbl, 'edit-field-label'), s);
       return w;
     };
     const mkCheck = (lbl, field, checked, fn) => {
-      const r = el(doc, 'label', '', 'edit-check-row'), cb = el(doc, 'input', '', 'edit-checkbox', { type: 'checkbox', 'data-edit-field': field });
+      const r = el(doc, 'label', '', 'edit-check-row'), cb = el(doc, 'input', '', 'edit-checkbox', { type: 'checkbox', [EF]: field });
       cb.checked = Boolean(checked); cb.disabled = busy; on(cb, 'change', () => fn(Boolean(cb.checked)));
       r.append(cb, el(doc, 'span', lbl, 'edit-check-label')); return r;
     };
@@ -364,10 +364,10 @@ export function mountEditInspector(doc, { root, topbarHost, workspaceHost, canva
     if (!b) return;
     const idx = blks.findIndex(x => x?.id === b.id);
 
-    const tSec = el(doc, 'section', '', 'edit-section');
+    const tSec = el(doc, 'section', '', ES);
     for (const [f, lbl, name, max, ph] of [['title', 'Title', 'edit-block-title', '128', blkLabel(b)], ['subtitle', 'Subtitle', 'edit-block-subtitle', '240', 'Optional subtitle']]) {
       const w = el(doc, 'label', '', 'edit-field');
-      const inp = el(doc, 'input', '', 'edit-input', { type: 'text', name, 'data-edit-field': f, 'aria-label': 'Block ' + f, maxlength: max, placeholder: ph });
+      const inp = el(doc, 'input', '', 'edit-input', { type: 'text', name, [EF]: f, [AL]: 'Block ' + f, maxlength: max, placeholder: ph });
       inp.value = typeof b[f] === 'string' ? b[f] : ''; inp.disabled = busy;
       const commit = () => { const nv = inp.value.trim(), pv = typeof b[f] === 'string' ? b[f].trim() : ''; if (nv !== pv) patchBlk(v.id, b.id, { [f]: nv || null }, 'Update ' + f); };
       on(inp, 'keydown', e => { if (e.key === 'Enter') { e.preventDefault(); commit(); } });
@@ -376,15 +376,15 @@ export function mountEditInspector(doc, { root, topbarHost, workspaceHost, canva
     }
     body.append(tSec);
 
-    const lSec = el(doc, 'section', '', 'edit-section'), curSp = Number.isInteger(b.span) ? b.span : 12;
-    const spSeg = el(doc, 'div', '', 'edit-seg', { role: 'group', 'aria-label': 'Block width' });
+    const lSec = el(doc, 'section', '', ES), curSp = Number.isInteger(b.span) ? b.span : 12;
+    const spSeg = el(doc, 'div', '', 'edit-seg', { role: 'group', [AL]: 'Block width' });
     for (const [sv, sl] of [[4, '⅓ (4)'], [6, '½ (6)'], [8, '⅔ (8)'], [12, 'Full (12)']]) {
       const sb = btn(doc, sl, 'edit-seg-btn', { 'data-edit-span': String(sv), 'aria-pressed': String(curSp === sv) });
       sb.disabled = busy; on(sb, 'click', () => { if (!busy && curSp !== sv) patchBlk(v.id, b.id, { span: sv }, `Width ${sv}/12`); });
       spSeg.append(sb);
     }
     const oRow = el(doc, 'div', '', 'edit-order-row');
-    const mkOrd = (txt, act, dis, fn, extra = '') => { const ob = btn(doc, txt, 'edit-mini-btn' + extra, { 'data-edit-action': act }); ob.disabled = dis; on(ob, 'click', () => { if (!ob.disabled) fn(); }); oRow.append(ob); };
+    const mkOrd = (txt, act, dis, fn, extra = '') => { const ob = btn(doc, txt, 'edit-mini-btn' + extra, { [EA]: act }); ob.disabled = dis; on(ob, 'click', () => { if (!ob.disabled) fn(); }); oRow.append(ob); };
     mkOrd('↑ Up', 'move-up', busy || idx <= 0, () => moveBlk(v.id, b.id, -1));
     mkOrd('↓ Down', 'move-down', busy || idx < 0 || idx >= blks.length - 1, () => moveBlk(v.id, b.id, 1));
     mkOrd(b.hidden ? 'Show' : 'Hide', 'toggle-hidden', busy, () => patchBlk(v.id, b.id, { hidden: !b.hidden }, b.hidden ? 'Show block' : 'Hide block'));
@@ -395,7 +395,7 @@ export function mountEditInspector(doc, { root, topbarHost, workspaceHost, canva
     const dsMeta = (b.dataset && (v.datasets_meta?.[b.dataset] || getDatasetFallback(b.dataset))) || null;
     const looks = getAdjacentLooks(b, dsMeta);
     if (looks.visual?.length) {
-      const aSec = el(doc, 'section', '', 'edit-section'), grid = el(doc, 'div', '', 'edit-looks-grid', { role: 'group', 'aria-label': 'Visual types' });
+      const aSec = el(doc, 'section', '', ES), grid = el(doc, 'div', '', 'edit-looks-grid', { role: 'group', [AL]: 'Visual types' });
       for (const opt of looks.visual.slice(0, 12)) {
         const lb = btn(doc, opt.label, 'edit-look-btn' + (opt.isCurrent ? ' is-current' : ''), {
           'data-flip-look': opt.id, 'data-flip-kind': opt.kind, 'data-flip-variant': opt.variant || 'default',
@@ -409,22 +409,22 @@ export function mountEditInspector(doc, { root, topbarHost, workspaceHost, canva
       body.append(aSec);
     }
 
-    const fSec = el(doc, 'section', '', 'edit-section');
+    const fSec = el(doc, 'section', '', ES);
     fSec.append(el(doc, 'h4', 'Formatting', 'edit-section-title'));
     if (looks.organization.sort.supported) {
-      fSec.append(mkSel('Sort', { 'data-edit-field': 'sort' }, looks.organization.sort.options.map(o => [o.value, o.label]), typeof b.sort === 'string' ? b.sort : 'none', val => patchBlk(v.id, b.id, { sort: val === 'none' ? null : val }, 'Change sort')));
+      fSec.append(mkSel('Sort', { [EF]: 'sort' }, looks.organization.sort.options.map(o => [o.value, o.label]), typeof b.sort === 'string' ? b.sort : 'none', val => patchBlk(v.id, b.id, { sort: val === 'none' ? null : val }, 'Change sort')));
     }
-    fSec.append(mkSel('Density', { 'data-edit-field': 'density' }, [['comfortable', 'Comfortable'], ['compact', 'Compact']], b.density === 'compact' ? 'compact' : 'comfortable', val => patchBlk(v.id, b.id, { density: val === 'comfortable' ? null : val }, 'Change density')));
+    fSec.append(mkSel('Density', { [EF]: 'density' }, [['comfortable', 'Comfortable'], ['compact', 'Compact']], b.density === 'compact' ? 'compact' : 'comfortable', val => patchBlk(v.id, b.id, { density: val === 'comfortable' ? null : val }, 'Change density')));
     if (looks.organization.display.supported) {
-      fSec.append(mkSel('Display', { 'data-edit-field': 'display' }, [['chart', 'Chart'], ['both', 'Chart + Table'], ['table', 'Table']], looks.organization.display.current, val => patchBlk(v.id, b.id, { display: val }, 'Change display')));
+      fSec.append(mkSel('Display', { [EF]: 'display' }, [['chart', 'Chart'], ['both', 'Chart + Table'], ['table', 'Table']], looks.organization.display.current, val => patchBlk(v.id, b.id, { display: val }, 'Change display')));
     }
     if (isSalesTrendsBlock(b)) {
       const curLay = ['stacked', 'side_by_side'].includes(b.layout) ? b.layout : 'auto';
-      fSec.append(mkSel('Chart layout', { 'data-edit-field': 'layout' }, [['auto', 'Auto (stack inline)'], ['stacked', 'Stacked (1 per row)'], ['side_by_side', 'Side by side']], curLay, val => patchBlk(v.id, b.id, { layout: val === 'auto' ? null : val }, 'Change chart layout')));
+      fSec.append(mkSel('Chart layout', { [EF]: 'layout' }, [['auto', 'Auto (stack inline)'], ['stacked', 'Stacked (1 per row)'], ['side_by_side', 'Side by side']], curLay, val => patchBlk(v.id, b.id, { layout: val === 'auto' ? null : val }, 'Change chart layout')));
     }
     if (looks.formatting.variants.length) {
       const curV = b.variant || (b.kind === 'bar' && b.orientation === 'vertical' ? 'vertical' : looks.formatting.variants[0].value);
-      fSec.append(mkSel('Variant', { 'data-edit-field': 'variant' }, looks.formatting.variants.map(x => [x.value, x.label]), curV, val => {
+      fSec.append(mkSel('Variant', { [EF]: 'variant' }, looks.formatting.variants.map(x => [x.value, x.label]), curV, val => {
         const p = { variant: val === 'default' ? null : val };
         if (b.kind === 'bar') {
           if (/^(horizontal|ranked|bullet)$/.test(val)) p.orientation = 'horizontal'; else if (val === 'vertical') p.orientation = 'vertical';
@@ -434,11 +434,11 @@ export function mountEditInspector(doc, { root, topbarHost, workspaceHost, canva
       }));
     }
     if (looks.formatting.number_format.supported) {
-      if (FMT_KINDS.has(b.kind)) fSec.append(mkSel('Number format', { 'data-edit-field': 'number_format' }, KPI_FMTS, b.format || '', val => patchBlk(v.id, b.id, { format: val || null, number_format: null }, 'Change format')));
-      else fSec.append(mkSel('Number format', { 'data-edit-field': 'number_format' }, NUM_FMTS, b.number_format || 'auto', val => patchBlk(v.id, b.id, { number_format: val === 'auto' ? null : val }, 'Change format')));
+      if (FMT_KINDS.has(b.kind)) fSec.append(mkSel('Number format', { [EF]: 'number_format' }, KPI_FMTS, b.format || '', val => patchBlk(v.id, b.id, { format: val || null, number_format: null }, 'Change format')));
+      else fSec.append(mkSel('Number format', { [EF]: 'number_format' }, NUM_FMTS, b.number_format || 'auto', val => patchBlk(v.id, b.id, { number_format: val === 'auto' ? null : val }, 'Change format')));
     }
     if (looks.organization.supportsLimit) {
-      const lw = el(doc, 'label', '', 'edit-field'), li = el(doc, 'input', '', 'edit-input', { type: 'number', 'data-edit-field': 'limit', 'aria-label': 'Limit (Top N)', min: '1', max: '50', placeholder: 'All' });
+      const lw = el(doc, 'label', '', 'edit-field'), li = el(doc, 'input', '', 'edit-input', { type: 'number', [EF]: 'limit', [AL]: 'Limit (Top N)', min: '1', max: '50', placeholder: 'All' });
       li.value = Number.isInteger(b.limit) ? String(b.limit) : ''; li.disabled = busy;
       on(li, 'change', () => { const s = li.value.trim(), n = s ? parseInt(s, 10) : null; if (s === '' || (Number.isInteger(n) && n >= 1 && n <= 50)) patchBlk(v.id, b.id, { limit: n }, 'Update limit'); });
       lw.append(el(doc, 'span', 'Limit (Top N)', 'edit-field-label'), li); fSec.append(lw);
@@ -453,19 +453,19 @@ export function mountEditInspector(doc, { root, topbarHost, workspaceHost, canva
     const busy = st.saving, recipes = Array.isArray(st.editorState?.recipes) ? st.editorState.recipes : [];
     const tv = (v && (v.mode === 'blocks' || Array.isArray(v.blocks))) ? v : (st.editorState?.views || []).find(x => x && (x.mode === 'blocks' || Array.isArray(x.blocks)));
     if (!tv || !recipes.length) {
-      body.append(el(doc, 'p', !tv ? 'Switch to a blocks view to add starter recipes.' : 'No starter recipes available.', 'edit-empty'));
+      body.append(el(doc, 'p', !tv ? 'Switch to a blocks view to add starter recipes.' : 'No starter recipes available.', EE));
       return addClaudeFoot(body, st, tv || v, null);
     }
     const grps = new Map();
     for (const r of recipes) if (r?.id) { const c = r.category || 'Starter Recipes'; if (!grps.has(c)) grps.set(c, []); grps.get(c).push(r); }
     for (const [cat, list] of grps) {
-      const sec = el(doc, 'section', '', 'edit-section'), cards = el(doc, 'div', '', 'edit-recipe-list');
+      const sec = el(doc, 'section', '', ES), cards = el(doc, 'div', '', 'edit-recipe-list');
       for (const r of list) {
         const card = el(doc, 'div', '', 'edit-recipe-card', { 'data-recipe-id': r.id }), head = el(doc, 'div', '', 'edit-recipe-head'), info = el(doc, 'div', '', 'edit-recipe-info');
         info.append(el(doc, 'strong', r.title || r.id, 'edit-recipe-title'));
         const meta = [r.kind, r.span ? `${r.span}/12` : ''].filter(Boolean).join(' · ');
         if (meta) info.append(el(doc, 'span', meta, 'edit-recipe-meta'));
-        const ab = btn(doc, '+ Add', 'edit-add-btn', { 'data-add-recipe': r.id, 'aria-label': 'Add ' + (r.title || r.id) });
+        const ab = btn(doc, '+ Add', 'edit-add-btn', { 'data-add-recipe': r.id, [AL]: 'Add ' + (r.title || r.id) });
         ab.disabled = busy;
         on(ab, 'click', () => { if (!busy) void controller.applyOps([{ op: 'add_recipe', view_id: tv.id, recipe: r.id }], { undoLabel: 'Add ' + (r.title || r.id) }); });
         head.append(info, ab); card.append(head);
@@ -480,7 +480,7 @@ export function mountEditInspector(doc, { root, topbarHost, workspaceHost, canva
   function renderTabsTab(body, st) {
     const busy = st.saving, views = Array.isArray(st.editorState?.views) ? st.editorState.views : [];
     if (!views.length) {
-      body.append(el(doc, 'p', 'No tabs found on this package.', 'edit-empty'));
+      body.append(el(doc, 'p', 'No tabs found on this package.', EE));
       return addClaudeFoot(body, st, null, null);
     }
     const visCount = views.filter(x => x && !x.hidden).length;
@@ -496,7 +496,7 @@ export function mountEditInspector(doc, { root, topbarHost, workspaceHost, canva
 
       const top = el(doc, 'div', '', 'edit-tab-top');
       const inp = el(doc, 'input', '', 'edit-input edit-tab-title-input', {
-        type: 'text', 'data-tab-title': v.id, 'aria-label': `Tab title for ${v.title || v.id}`, maxlength: '80', placeholder: v.id,
+        type: 'text', 'data-tab-title': v.id, [AL]: `Tab title for ${v.title || v.id}`, maxlength: '80', placeholder: v.id,
       });
       inp.value = v.title || v.id; inp.disabled = busy;
       const commitTitle = () => {
@@ -565,7 +565,7 @@ export function mountEditInspector(doc, { root, topbarHost, workspaceHost, canva
     on(modeBtn, 'click', () => { pendingDeleteViewId = ''; controller.setUiMode(isAll ? 'prompt' : 'all'); });
     hActs.append(modeBtn);
     if (!isDocked()) {
-      const cb = btn(doc, '×', 'recent-edit-dismiss', { 'data-edit-action': 'close-drawer', 'aria-label': 'Close editor panel' });
+      const cb = btn(doc, '×', 'recent-edit-dismiss', { [EA]: 'close-drawer', [AL]: 'Close editor panel' });
       on(cb, 'click', () => { drawerOpen = false; syncLayout(); renderTopbar(); });
       hActs.append(cb);
     }
@@ -574,7 +574,7 @@ export function mountEditInspector(doc, { root, topbarHost, workspaceHost, canva
     const body = el(doc, 'div', '', 'edit-inspector-body');
     if (st.error) body.append(el(doc, 'p', st.error, 'edit-error', { role: 'alert' }));
     if (st.loading && !st.editorState) {
-      body.append(el(doc, 'p', 'Loading editor state…', 'edit-empty', { role: 'status' }));
+      body.append(el(doc, 'p', 'Loading editor state…', EE, { role: 'status' }));
       inspectorHost.append(head, body);
       return;
     }
@@ -586,7 +586,7 @@ export function mountEditInspector(doc, { root, topbarHost, workspaceHost, canva
       return;
     }
 
-    const nav = el(doc, 'nav', '', 'edit-tabs', { role: 'tablist', 'aria-label': 'Editor sections' });
+    const nav = el(doc, 'nav', '', 'edit-tabs', { role: 'tablist', [AL]: 'Editor sections' });
     for (const [id, lbl] of [['block', 'Block'], ['tabs', 'Tabs'], ['assumptions', 'Assumptions'], ['add', 'Add']]) {
       const tb = btn(doc, lbl, 'edit-tab', { role: 'tab', 'data-edit-tab': id, 'aria-selected': String(st.activeTab === id) });
       on(tb, 'click', () => { pendingDeleteViewId = ''; controller.setTab(id); }); nav.append(tb);
@@ -649,7 +649,7 @@ export function mountEditInspector(doc, { root, topbarHost, workspaceHost, canva
 export function mountStandaloneEditor(doc, root, { createController, displayMode, canvasHost, getPackageName, getSelection, callServerTool, updateModelContext, sendMessage, onPayload, onEditStateChange } = {}) {
   const topbarHost = el(doc, 'div', '', 'edit-topbar'); topbarHost.hidden = true;
   const workspaceHost = el(doc, 'div', '', 'edit-workspace');
-  const inspectorHost = el(doc, 'aside', '', 'edit-inspector', { role: 'complementary', 'aria-label': 'Package editor' }); inspectorHost.hidden = true;
+  const inspectorHost = el(doc, 'aside', '', 'edit-inspector', { role: 'complementary', [AL]: 'Package editor' }); inspectorHost.hidden = true;
   workspaceHost.append(canvasHost, inspectorHost); root.append(topbarHost, workspaceHost);
 
   const controller = createController({

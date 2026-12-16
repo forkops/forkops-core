@@ -204,10 +204,11 @@ test('Org resting Weekly Call renders 5 primitives, scenario switching, tick gau
   assert(host.querySelector('.progress').textContent.includes('2 of 5 submitted'));
   assert(host.querySelector('.progress').textContent.includes('3 overdue'));
   assert(host.querySelector('.gauge svg'), 'Comparison tick gauge SVG must render');
-  assert.equal(host.querySelectorAll('.progress svg circle').length, 5);
+  assert.equal(host.querySelectorAll('.progress .av-stack .fo-av').length, 5);
+  assert.equal(host.querySelectorAll('.progress .av-stack .fo-av.is-overdue .fo-av-dot.is-bad').length, 2);
   assert(host.querySelector('[data-go="edit:east"]').textContent.includes('Review East'));
 
-  // Scenario switcher previews Commit ($280K) without mutating underlying submission
+  // Scenario switcher previews Worst Case ($280K) without mutating underlying submission
   host.querySelector('[data-go="scenario"]').click();
   assert.equal(host.querySelector('h2').textContent, 'Switch scenario');
   host.querySelector('[data-go="case:1"]').click();
@@ -234,10 +235,10 @@ test('Org resting Weekly Call renders 5 primitives, scenario switching, tick gau
   // Schedule shows cutoff time ONLY on final depth-0 CRO layer
   host.querySelector('[data-go="back"]').click();
   host.querySelector('[data-go="schedule"]').click();
-  const schedRows = [...host.querySelectorAll('.list .row em')].map(e => e.textContent);
-  assert(!schedRows[0].includes('5 PM CT'));
-  assert(!schedRows[1].includes('5 PM CT'));
-  assert(schedRows[2].includes('5 PM CT'));
+  const schedCards = [...host.querySelectorAll('.sched-cards .sched-card')].map(c => c.textContent);
+  assert(!schedCards[0].includes('5 PM CT'));
+  assert(!schedCards[1].includes('5 PM CT'));
+  assert(schedCards[2].includes('5 PM CT'));
 
   ctrl.destroy();
   assert(!doc.body.classList.contains('is-forecast-surface'));
@@ -299,7 +300,7 @@ test('Edit flow validates ordering & verdict, handles Cancel vs dirty Discard, s
   n1.value = '120'; n1.dispatchEvent(new window.Event('input', { bubbles: true }));
   n2.value = '200'; n2.dispatchEvent(new window.Event('input', { bubbles: true }));
   host.querySelector('[data-go="save"]').click();
-  assert(host.querySelector('#fo-fc-err').textContent.includes('between Commit and Best Case'));
+  assert(host.querySelector('#fo-fc-err').textContent.includes('between Worst Case and Best Case'));
   assert.equal(calls.length, 0);
 
   // Back while dirty triggers Discard confirmation; Keep editing returns to Edit
@@ -696,25 +697,25 @@ function make60PersonOrgPayload({ tier = 'org', submitted = 10, overdue = 18, st
   };
 }
 
-test('60-person 4-layer scale: proportional dots, layered judgment UX, Leaders/Overdue/All roll-up & subtree drill-in', () => {
-  // 1. Proportional progress dots: 10 of 60 submitted must NOT render 7 green dots!
+test('60-person 4-layer scale: stacked Home avatars + overflow, layered judgment UX, Leaders/Overdue/All roll-up & subtree drill-in', () => {
+  // 1. Stacked Soft Backplate avatars cap at 6 + "+54" overflow badge and surface overdue dots first
   const { window, doc, host } = makeDom();
   const payload = make60PersonOrgPayload({ submitted: 10, overdue: 18, stale: 1 });
   const ctrl = renderForecastSurface(doc, host, payload);
-  const circles = [...host.querySelectorAll('.progress svg circle')];
-  assert.equal(circles.length, 7);
-  const greenCount = circles.filter(c => c.getAttribute('fill') === 'var(--won)').length;
-  const amberCount = circles.filter(c => c.getAttribute('stroke') === 'var(--watch)').length;
-  const emptyCount = circles.filter(c => c.getAttribute('stroke') === 'var(--track)').length;
-  assert.equal(greenCount, 1, '10 of 60 submitted must scale proportionally to 1 green dot, never 7');
-  assert(amberCount >= 1 && emptyCount >= 1, 'Remaining dots must show proportional amber + pending');
-  assert.equal(greenCount + amberCount + emptyCount, 7);
+  const avs = [...host.querySelectorAll('.progress .av-stack .fo-av')];
+  assert.equal(avs.length, 6, '60-person team caps stacked avatars at 6');
+  assert.equal(host.querySelector('.progress .av-more')?.textContent, '+54');
+  assert.equal(avs.filter(a => a.classList.contains('is-overdue')).length, 6, 'Overdue members prioritized into visible 6-avatar cluster');
 
-  // Boundary checks: 59 of 60 -> 6 green; 60 of 60 -> 7 green
-  ctrl.updatePayload(make60PersonOrgPayload({ submitted: 59, overdue: 1, stale: 0 }));
-  assert.equal([...host.querySelectorAll('.progress svg circle')].filter(c => c.getAttribute('fill') === 'var(--won)').length, 6);
-  ctrl.updatePayload(make60PersonOrgPayload({ submitted: 60, overdue: 0, stale: 0 }));
-  assert.equal([...host.querySelectorAll('.progress svg circle')].filter(c => c.getAttribute('fill') === 'var(--won)').length, 7);
+  // Boundary checks: clearing overdue on rows clears red dots while preserving 6-avatar cap + "+54" overflow
+  const oneOv = make60PersonOrgPayload({ submitted: 59, overdue: 1, stale: 0 });
+  oneOv.datasets.agenda_queue.rows.forEach((r, idx) => { r.submission_status = idx === 1 ? 'overdue' : 'submitted_on_time'; });
+  ctrl.updatePayload(oneOv);
+  assert.equal(host.querySelectorAll('.progress .av-stack .fo-av.is-overdue').length, 1);
+  const zeroOv = make60PersonOrgPayload({ submitted: 60, overdue: 0, stale: 0 });
+  zeroOv.datasets.agenda_queue.rows.forEach(r => { r.submission_status = 'submitted_on_time'; });
+  ctrl.updatePayload(zeroOv);
+  assert.equal(host.querySelectorAll('.progress .av-stack .fo-av.is-overdue').length, 0);
   ctrl.updatePayload(payload);
 
   // 2. Team Roll-Up defaults to Leaders (10 rollup rows) and shows layered judgment subtitles
@@ -751,10 +752,10 @@ test('60-person 4-layer scale: proportional dots, layered judgment UX, Leaders/O
   mgrJump.click();
   assert.equal(host.querySelectorAll('.rows .roll.row').length, 8);
 
-  // 4. Manager Edit View shows Direct reports sum, live Judgment readout on typing, and 1-click Match team sum
+  // 4. Manager Edit View shows Match team ($1.42M), live Judgment readout on typing, and 1-click Match team sum
   host.querySelector('[data-go="back"]').click(); // back to Manager 1 detail
   host.querySelector('[data-go="edit:mgr_1"]').click();
-  assert(host.textContent.includes('Direct reports sum · $1.15M / $1.42M / $1.78M'));
+  assert(host.textContent.includes('Match team ($1.42M)'));
   assert.equal(host.querySelector('#fo-fc-judg').textContent, 'Judgment: Matching team');
   const n1 = host.querySelector('[name="n1"]');
   n1.value = '1300';
@@ -947,10 +948,10 @@ test('Scale & critic regressions: no self-nudge, stale/subroll nudge targeting, 
     },
   });
 
-  // Stale dots: 60 of 60 submitted with 2 stale -> 6 green + 1 amber (never 7 solid green)
-  const dots = [...host.querySelectorAll('.progress svg circle')];
-  assert.equal(dots.filter(c => c.getAttribute('fill') === 'var(--won)').length, 6);
-  assert.equal(dots.filter(c => c.getAttribute('stroke') === 'var(--watch)').length, 1);
+  // Stacked avatars cap at 6 + "+54" overflow with 0 overdue dots when 60/60 submitted (2 stale surfaced in text)
+  assert.equal(host.querySelectorAll('.progress .av-stack .fo-av').length, 6);
+  assert.equal(host.querySelector('.progress .av-more')?.textContent, '+54');
+  assert(host.querySelector('.progress').textContent.includes('2 stale'));
 
   // Stale Director detail -> Preview nudge pre-selects dir_east (not hijacked)
   host.querySelector('[data-go="roll"]').click();
@@ -1151,7 +1152,7 @@ test('PR 3: More -> Forecast accuracy renders longitudinal metrics, leader judgm
   assert(txt.includes('12 completed checkpoints.'));
   assert(txt.includes('MAPE 4.8%'));
   assert(txt.includes('Bias +1.2%'));
-  assert(txt.includes('Commit hit 88.5%'));
+  assert(txt.includes('Worst Case hit 88.5%'));
   assert(txt.includes('Judgment +3.4 pts'));
   assert(txt.includes('+3.4 pts judgment'));
   assert(txt.includes('$360K / $348K'));
@@ -1598,8 +1599,9 @@ test('Tracks 1-4 Visual Polish: meter monotonic labels, dots<=12, Org Viewer RBA
   assert(centerLbl?.textContent.includes('$750K') && centerLbl.textContent.includes('quota'), 'Quota ($750K) must sit left of higher Model P50 ($975.7K)');
   assert(rightLbl?.textContent.includes('$975.7K') && rightLbl.textContent.includes('model'), 'Model P50 ($975.7K) must own right anchor when > Quota');
 
-  // 2. Exact 9 dots for 9 of 9 submitted (no 7-dot mismatch <= 12)
-  assert.equal(host.querySelectorAll('.progress svg circle').length, 9);
+  // 2. Stacked Soft Backplate avatars render 5 real rows + "+4" overflow when total_nodes=9
+  assert.equal(host.querySelectorAll('.progress .av-stack .fo-av').length, 5);
+  assert.equal(host.querySelector('.progress .av-more')?.textContent, '+4');
 
   // 3. Command Center strip on forecast_call Home shows risk, WoW, docket, decisions
   const stripTxt = host.querySelector('.cmd-strip')?.textContent || '';
@@ -1938,4 +1940,123 @@ test('v1.1.1: Modern avatars, Name/Segment split typography, Team toolbar & read
   assert.equal(vCtrl.openTeam(), false);
   assert.equal(vDom.host.querySelector('.team-toolbar-button'), null);
   vCtrl.destroy();
+});
+
+test('v1.1.3: Calibrated Capsule + Live Scrub, Soft Backplate Seals, Schedule cards & configurable category_labels', async () => {
+  const mkPayload = (categoryLabels) => ({
+    package: { name: 'human_forecast', version: 'v1', role: 'owner' },
+    views: [{ id: 'rollup_overview', mode: 'native' }],
+    outputs: [
+      {
+        id: 'rollup_summary',
+        rows: [{
+          fiscal_period: 'FY27 Q4', cycle_label: 'Week 3', cycle_week_index: 3, final_due_at: '2026-12-10T15:00:00Z',
+          submitted_nodes: 2, total_nodes: 3, overdue_nodes: 1, stale_nodes: 0,
+          actor_scope_tier: 'org', actor_node_key: 'cro',
+        }],
+      },
+      {
+        id: 'hierarchy_rollup',
+        rows: [
+          { node_key: 'cro', parent_node_key: null, layer_depth: 0, dfs_order: 0, node_type: 'rollup', display_name: 'Dana Voss · CRO', layer_label: 'CRO', owner_email: 'cro@acme.io', closed_won_qtd: 1850000, commit_amount: 4200000, most_likely_amount: 4720000, best_case_amount: 5300000, model_p50: 4510000, model_p10: 4150000, model_p90: 4880000, quota: 5000000, manager_override_delta: -72000, submission_status: 'submitted_on_time', has_submission: true, children_rollup_commit: 4200000, children_rollup_most_likely: 4792000, children_rollup_best_case: 5300000, children_submitted_count: 2, children_total_count: 2 },
+          { node_key: 'vp_west', parent_node_key: 'cro', layer_depth: 1, dfs_order: 1, node_type: 'rollup', display_name: 'Leila Okonkwo · Enterprise West', layer_label: 'VP', owner_email: 'vp-west@acme.io', closed_won_qtd: 876000, commit_amount: 2120000, most_likely_amount: 2410000, best_case_amount: 2680000, model_p50: 2210000, model_p10: 1980000, model_p90: 2520000, quota: 2400000, manager_override_delta: -49000, submission_status: 'submitted_on_time', has_submission: true, children_rollup_commit: 2120000, children_rollup_most_likely: 2459000, children_rollup_best_case: 2680000, children_submitted_count: 1, children_total_count: 1 },
+          { node_key: 'rep_1', parent_node_key: 'vp_west', layer_depth: 2, dfs_order: 2, node_type: 'rep', display_name: 'Jordan Patel · Enterprise West', layer_label: 'AE', owner_email: 'jp@acme.io', closed_won_qtd: 381000, commit_amount: 1000000, most_likely_amount: 1180000, best_case_amount: 1270000, model_p50: 1030000, quota: 1150000, submission_status: 'overdue', has_submission: false },
+        ],
+      },
+    ],
+    diagnostics: {
+      can_write: true,
+      ...(categoryLabels ? { category_labels: categoryLabels } : {}),
+      schedule_layers: [
+        { layer_depth: 2, layer_label: 'AE', weekday_label: 'Tue', time_label: '5 PM CT', status_summary: '0 of 1 submitted' },
+        { layer_depth: 1, layer_label: 'VP', weekday_label: 'Wed', time_label: '12 PM CT', status_summary: '1 of 1 submitted' },
+        { layer_depth: 0, layer_label: 'CRO', weekday_label: 'Thu', time_label: '9 AM CT', status_summary: 'Final call' },
+      ],
+      program_setup: {
+        title: 'Sales Forecast',
+        cadence: 'weekly',
+        timezone: 'America/Chicago',
+        final_due_weekday: 3,
+        final_due_time_local: '09:00',
+        ...(categoryLabels ? { category_labels: categoryLabels } : {}),
+      },
+    },
+  });
+
+  // 1) Default labels = Worst Case / Most Likely / Best Case + Home stacked avatars + Detail Calibrated Capsule + Live Scrub Edit + Seal + Schedule
+  const { window, doc, host } = makeDom();
+  const calls = [];
+  const ctrl = renderForecastSurface(doc, host, mkPayload(null), {
+    callServerTool: async req => { calls.push(req); return { isError: false, content: [{ type: 'text', text: '{"ok":true}' }] }; },
+  });
+
+  // Home command strip uses Worst Case / Most Likely / Best Case and stacked Soft Backplate avatars
+  const stripTxt = host.querySelector('.cmd-strip').textContent;
+  assert(stripTxt.includes('Most Likely') && stripTxt.includes('Worst Case') && stripTxt.includes('Best Case'));
+  assert.equal(host.querySelectorAll('.progress .av-stack .fo-av').length, 3);
+  assert.equal(host.querySelectorAll('.progress .av-stack .fo-av.is-overdue').length, 1);
+
+  // Person Detail: 40px Soft Backplate avatar + #2 Calibrated Capsule + 4-col micro-ledger
+  host.querySelector('[data-go="roll"]').click();
+  host.querySelector('[data-go="detail:vp_west"]').click();
+  assert.ok(host.querySelector('.av-title .fo-av--lg'));
+  assert.ok(host.querySelector('.bp-box .cap-card .cap-svg'));
+  assert.equal(host.querySelectorAll('.cap-ledger .cap-cell').length, 4);
+  assert(host.querySelector('.cap-flank').textContent.includes('Worst Case'));
+  assert(host.querySelector('.cap-flank').textContent.includes('Best Case'));
+
+  // Edit call: Live Direct-Drag Scrub updates Most Likely input, SVG & live judgment in place
+  host.querySelector('[data-go="edit:vp_west"]').click();
+  assert.ok(host.querySelector('.av-title .fo-av--lg'));
+  const scrub = host.querySelector('input[name="scrub_ml"]');
+  assert.ok(scrub && scrub.getAttribute('type') === 'range');
+  scrub.value = '2500';
+  scrub.dispatchEvent(new window.Event('input', { bubbles: true }));
+  assert.equal(host.querySelector('input[name="n1"]').value, '2500');
+  assert(host.querySelector('#fo-fc-judg').textContent.includes('+$41K above team'));
+
+  // Save shows Signature Emerald Soft Backplate Seal + Receipt Card
+  host.querySelector('[data-go="save"]').click();
+  await new Promise(r => setTimeout(r, 10));
+  assert.ok(host.querySelector('.bp-seal:not(.is-lock)'));
+  assert.ok(host.querySelector('.bp-box.is-won .rcpt'));
+  assert(host.querySelector('.rcpt').textContent.includes('Worst Case / Most Likely / Best Case'));
+
+  // Schedule renders neutral Soft Backplate layer cards with clickable mini avatars
+  host.querySelector('[data-go="home"]').click();
+  host.querySelector('[data-go="schedule"]').click();
+  assert.equal(host.querySelectorAll('.sched-cards .sched-card').length, 3);
+  assert(host.querySelectorAll('.sched-card .sched-av-btn .fo-av--sm').length >= 3);
+
+  // Setup Schedule lets owners choose category_labels preset and sends it to manage_forecast(configure)
+  host.querySelector('[data-go="setup_schedule"]').click();
+  const lblSel = host.querySelector('select[name="sclb"]');
+  assert.ok(lblSel, 'Forecast labels selector must render in setup_schedule');
+  assert.equal(lblSel.value, 'Worst Case|Most Likely|Best Case');
+  [...lblSel.options].forEach(o => { o.selected = o.value === 'Commit|Most Likely|Best Case'; });
+  lblSel.dispatchEvent(new window.Event('change', { bubbles: true }));
+  host.querySelector('[data-go="save_setup"]').click();
+  await new Promise(r => setTimeout(r, 10));
+  const cfg = calls.find(c => c.arguments.action === 'configure');
+  assert.deepEqual(cfg.arguments.payload.category_labels, ['Commit', 'Most Likely', 'Best Case']);
+
+  // Lock -> Recap renders Signature Graphite Lock Soft Backplate Seal
+  host.querySelector('[data-go="options"]').click();
+  host.querySelector('[data-go="lock"]').click();
+  assert(host.textContent.includes('Worst Case'));
+  host.querySelector('[data-go="seal"]').click();
+  await new Promise(r => setTimeout(r, 10));
+  assert.ok(host.querySelector('.bp-seal.is-lock'));
+  assert.ok(host.querySelector('.rcpt'));
+  ctrl.destroy();
+
+  // 2) Custom category_labels = ["Worst Case", "Commit", "Best Case"] propagates everywhere
+  const cDom = makeDom();
+  const cCtrl = renderForecastSurface(cDom.doc, cDom.host, mkPayload(['Worst Case', 'Commit', 'Best Case']));
+  const cStrip = cDom.host.querySelector('.cmd-strip').textContent;
+  assert(cStrip.includes('Commit') && cStrip.includes('Worst Case') && cStrip.includes('Best Case'));
+  cDom.host.querySelector('[data-go="roll"]').click();
+  cDom.host.querySelector('[data-go="detail:vp_west"]').click();
+  assert.equal(cDom.host.querySelector('.cap-lbl').textContent, 'Commit');
+  cCtrl.destroy();
 });

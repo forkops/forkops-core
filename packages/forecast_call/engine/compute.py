@@ -641,6 +641,7 @@ def _compute_forecast_call_inner(
             "actor_thread_linked": bool(hf_diag.get("actor_thread_linked")),
             "schedule_layers": hf_diag.get("schedule_layers") or [],
             "layer_schedules": hf_diag.get("layer_schedules") or [],
+            "category_labels": list(hf_diag.get("category_labels") or ["Worst Case", "Most Likely", "Best Case"]),
             "field_insights_rollup": hf_diag.get("field_insights_rollup") or [],
             **(
                 {

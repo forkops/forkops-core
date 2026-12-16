@@ -332,3 +332,49 @@ def test_forecast_call_subscreen_contracts_and_movement_identity():
         + mv["closed_won"]
     )
     assert lhs == mv["end_open"]
+
+
+# ── 6. v1.1.3 Configurable Forecast Category Labels & Worst Case Alias ───────
+
+
+@pytest.mark.parametrize("slug", ("human_forecast", "forecast_call"))
+@pytest.mark.parametrize("role", ("owner", "viewer"))
+def test_default_category_labels_are_worst_case_most_likely_best_case(slug: str, role: str):
+    sc = execute_package(_demo_reader(role=role), package=slug, include_ui=False)["structured_content"]
+    assert sc["diagnostics"]["category_labels"] == ["Worst Case", "Most Likely", "Best Case"]
+    if role == "owner":
+        assert sc["diagnostics"]["program_setup"]["category_labels"] == ["Worst Case", "Most Likely", "Best Case"]
+
+
+def test_category_labels_validation_presets_and_primary_normalization():
+    from packages.human_forecast.engine.rollup import (
+        CATEGORY_LABEL_PRESETS,
+        DEFAULT_CATEGORY_LABELS,
+        normalize_primary_category,
+        resolve_category_labels,
+        validate_category_labels,
+    )
+
+    assert validate_category_labels(None) is None
+    assert validate_category_labels("standard") == list(DEFAULT_CATEGORY_LABELS)
+    assert validate_category_labels("board_commit") == list(CATEGORY_LABEL_PRESETS["board_commit"])
+    assert validate_category_labels("clari") == ["Commit", "Most Likely", "Best Case"]
+    assert validate_category_labels(["Floor", "Target", "Stretch"]) == ["Floor", "Target", "Stretch"]
+
+    assert resolve_category_labels({"config": {"category_labels": ["Commit", "Most Likely", "Best Case"]}}) == [
+        "Commit",
+        "Most Likely",
+        "Best Case",
+    ]
+    assert resolve_category_labels({"config": {}}) == ["Worst Case", "Most Likely", "Best Case"]
+    assert resolve_category_labels(None) == ["Worst Case", "Most Likely", "Best Case"]
+
+    assert normalize_primary_category("worst_case") == "commit"
+    assert normalize_primary_category("commit") == "commit"
+    assert normalize_primary_category("most_likely") == "most_likely"
+    assert normalize_primary_category("best_case") == "best_case"
+
+    for bad in ([], ["A", "B"], ["A", "B", "C", "D"], ["A", "", "C"], ["Same", "same", "Best"], 123):
+        with pytest.raises(ValueError):
+            validate_category_labels(bad)
+

@@ -48,6 +48,8 @@ from .rollup import (
     compute_node_bottom_up_totals,
     extract_model_deal_terms_by_owner,
     extract_model_p50_by_owner,
+    normalize_primary_category,
+    resolve_category_labels,
 )
 from .views import HUMAN_FORECAST_DEFAULT_CONFIG
 
@@ -123,7 +125,7 @@ def _load_forecast_store_data(
                           final_due_weekday, final_due_time_local, timezone,
                           default_layer_offset_hours, business_days_only,
                           primary_call_category, categories, hubspot_category_map,
-                          layer_schedules, is_active
+                          layer_schedules, config, is_active
                    FROM public.forecast_programs
                    WHERE team_id = %s AND slug = %s AND is_active = true""",
                 (team_id, program_slug),
@@ -283,9 +285,9 @@ def _compute_human_forecast_inner(
 
     if stored_program is not None:
         program = dict(stored_program)
-        # Allow scenario/config override of primary_call_category (e.g. Commit View / Best Case scenario)
+        # Allow scenario/config override of primary_call_category (e.g. Worst Case / Commit View / Best Case scenario)
         if config and "primary_call_category" in config and config["primary_call_category"]:
-            program["primary_call_category"] = str(config["primary_call_category"]).strip().lower()
+            program["primary_call_category"] = normalize_primary_category(config["primary_call_category"])
         hierarchy_mode = "configured"
     else:
         program = {
@@ -298,7 +300,8 @@ def _compute_human_forecast_inner(
             "timezone": ws_tz,
             "default_layer_offset_hours": int(cfg.get("default_layer_offset_hours") if cfg.get("default_layer_offset_hours") is not None else 24),
             "business_days_only": bool(cfg.get("business_days_only", True)),
-            "primary_call_category": str(cfg.get("primary_call_category") or "most_likely"),
+            "primary_call_category": normalize_primary_category(cfg.get("primary_call_category") or "most_likely"),
+            "config": {},
             "hubspot_category_map": {
                 "commit": "commit",
                 "bestcase": "best_case",
@@ -309,6 +312,7 @@ def _compute_human_forecast_inner(
             },
         }
         hierarchy_mode = "auto_derived"
+    category_labels = resolve_category_labels(program)
 
     tz = resolve_zone(program.get("timezone"))
     effective_as_of = as_of or ((params or {}).get("as_of") if isinstance(params, Mapping) else None)
@@ -640,6 +644,7 @@ def _compute_human_forecast_inner(
             "default_layer_offset_hours": int(program.get("default_layer_offset_hours") if program.get("default_layer_offset_hours") is not None else 24),
             "business_days_only": bool(program.get("business_days_only", True)),
             "primary_call_category": str(program.get("primary_call_category") or "most_likely"),
+            "category_labels": list(category_labels),
             "layer_schedules": list(program.get("layer_schedules") or []),
             "nodes": [
                 {
@@ -797,7 +802,7 @@ def _compute_human_forecast_inner(
             vs_part = f"{vs_sign}{sym}{abs(vs_mod):,.0f} vs Model P50"
         headline = (
             f"{fiscal_period} ({cycle_label}) Call {sym}{tot['headline_call']:,.0f} "
-            f"(Commit {sym}{tot['commit_amount']:,.0f} · Best Case {sym}{tot['best_case_amount']:,.0f}) · "
+            f"({category_labels[0]} {sym}{tot['commit_amount']:,.0f} · {category_labels[2]} {sym}{tot['best_case_amount']:,.0f}) · "
             f"{vs_part} · "
             f"{tot['submitted_nodes']}/{tot['total_nodes']} submitted"
             + (f" ({tot['overdue_nodes']} overdue)" if tot["overdue_nodes"] else "")
@@ -905,6 +910,7 @@ def _compute_human_forecast_inner(
             "actor_thread_linked": actor_thread_linked,
             "schedule_layers": schedule_layers,
             "layer_schedules": list(program.get("layer_schedules") or []),
+            "category_labels": list(category_labels),
             "field_insights_rollup": field_insights_rollup,
             **({"roster_drift": roster_drift, "program_setup": program_setup} if is_owner and actor_scope_tier == "org" else {}),
             "accuracy_status": accuracy_res["status"],

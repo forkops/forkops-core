@@ -4,6 +4,20 @@ All notable changes to **ForkOps Core** (`forkops-core`) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.3] - 2026-12-16
+
+### Added & Improved
+
+- **Configurable Forecast Category Labels (`packages/human_forecast/`, `packages/forecast_call/`, `src/forkops_core/mcp/forecast_service.py`, `ui/shared/forecast-surface.js`)**
+  - Updated default 3-tier forecast call labels to **`Worst Case` · `Most Likely` · `Best Case`** (preserving deal-level `Commit` verdicts aligned with HubSpot `hs_forecast_category`).
+  - Added per-program `category_labels` configuration stored in `forecast_programs.config` JSONB (zero SQL schema or Read ABI v1.0 changes) via `manage_forecast(action='configure')` and a 1-click **Forecast labels** preset selector in **Submission schedule** (`Worst Case / Most Likely / Best Case`, `Worst Case / Commit / Best Case`, `Commit / Most Likely / Best Case`, or custom 3-label list).
+  - Accepted `worst_case_amount` as an explicit alias for `commit_amount` in `manage_forecast(action='submit')` (rejecting conflicting values) and normalized `primary_call_category='worst_case'`.
+- **Monochrome Soft Backplate & Option #2 Calibrated Capsule Experience (`ui/shared/forecast-surface.js`, `ui/design-system/forecast-surface.css`, `ui/shared/dom.js`)**
+  - **Home:** Kept the production layout, tick gauge, and command strip intact while upgrading the bottom-left progress rail from dots to a stacked `22px` **Soft Backplate** avatar cluster (up to 6 + `+N` overflow badge, red dot strictly on overdue members, gentle fan-out on hover).
+  - **Person Detail:** Carried the person's `40px` Soft Backplate avatar into the header and replaced the plain trio box with the approved **Option #2 · Calibrated Capsule + Focal Hero** card inside a neutral warm-stone Soft Backplate with a strict 4-column micro-ledger (`Won`, `Model`, `Team sum` / `Range`, `Judgment` / `vs. model`).
+  - **Submit / Edit Call:** Added the approved **Option #2 · Calibrated Capsule + Live Direct-Drag Scrub** (transparent `<input type="range">` overlaid on the capsule SVG synced at 60fps with snug 3-up underlined `$K` inputs and live judgment readout).
+  - **Confirmed, Locked Recap & Schedule:** Added Signature **Soft Backplate Seals** (emerald animated check on `Your call is in.`, graphite lock on `Week X is locked`) with calm Soft Backplate receipt cards, neutral warm-stone Soft Backplate Schedule layer cards with clickable mini avatars, tactile lime Soft Backplate primary CTAs, and quiet monochrome roll-up hover rows — while staying strictly under bundle caps (`forkops-app.js` = `464,699 / 465,000 B`, combined = `563,527 / 565,000 B`).
+
 ## [1.1.2] - 2026-12-16
 
 ### Improved

@@ -11,9 +11,9 @@ cannot_compute: When no custom hierarchy is configured yet, derives a read-only 
 manage_forecast_usage:
   configure: 'manage_forecast(action=''configure'', program=''default'', payload={title,
     cadence, final_due_weekday, final_due_time_local, timezone, default_layer_offset_hours,
-    business_days_only, primary_call_category, nodes: [{node_key, parent_key, layer_label,
-    node_type, display_name, owner_email, due_offset_hours?}]})'
-  submit: manage_forecast(action='submit', program='default', payload={node_key, commit_amount?,
+    business_days_only, primary_call_category, category_labels?: [low, mid, high],
+    nodes: [{node_key, parent_key, layer_label, node_type, display_name, owner_email, due_offset_hours?}]})'
+  submit: manage_forecast(action='submit', program='default', payload={node_key, worst_case_amount? (alias commit_amount),
     most_likely_amount?, best_case_amount?, rationale?, deal_verdicts?, call_actions?,
     fiscal_period?, cycle_key?, source?})
   lock: manage_forecast(action='lock', program='default', payload={fiscal_period?,

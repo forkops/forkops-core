@@ -11,7 +11,7 @@ blocks:
     field: headline_call
     format: money
     tone: good
-  - label: Commit
+  - label: Worst Case
     field: commit_amount
     format: money
   - label: Best Case
@@ -71,7 +71,7 @@ blocks:
     format: money
     align: right
   - field: commit_amount
-    label: Commit
+    label: Worst Case
     format: money
     align: right
   - field: most_likely_amount

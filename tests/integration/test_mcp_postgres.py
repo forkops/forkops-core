@@ -187,3 +187,133 @@ def test_mcp_full_postgres_lifecycle_goals_visibility_and_rbac(pg_database_url: 
             _call(maya_server, "fork_package", {"source_package": "revenue_pulse", "new_name": "maya_fork"})
     finally:
         pool.close()
+
+
+def test_mcp_postgres_configurable_forecast_category_labels_and_worst_case_alias(pg_database_url: str):
+    team_id = uuid4()
+    pool = ConnectionPool(pg_database_url)
+    try:
+        with pool.transaction(read_only=False) as conn:
+            conn.execute(
+                "INSERT INTO public.workspaces (team_id, name, timezone) VALUES (%s, %s, %s)",
+                (team_id, "Acme Labels", "America/Chicago"),
+            )
+            conn.execute(
+                "INSERT INTO public.workspace_semantic_profile (team_id, fiscal_year_start_month, default_pipeline_id) VALUES (%s, 2, 'default')",
+                (team_id,),
+            )
+            conn.execute(
+                """
+                INSERT INTO public.deals
+                  (team_id, hubspot_id, dealname, amount, dealstage_id, dealstage, pipeline_id,
+                   closedate, createdate, owner_email, dealtype, revenue_fields)
+                VALUES
+                  (%s, 'd-10', 'Alpha Won', 50000, 'closedwon', 'Closed won', 'default', %s, %s, 'maya@acme.com', 'New Business', '{}'::jsonb),
+                  (%s, 'd-11', 'Beta Open', 90000, 'decisionmakerboughtin', 'Proposal', 'default', %s, %s, 'maya@acme.com', 'New Business', '{}'::jsonb)
+                """,
+                (
+                    team_id,
+                    datetime(2026, 11, 10, 12, 0, tzinfo=UTC),
+                    datetime(2026, 9, 1, 12, 0, tzinfo=UTC),
+                    team_id,
+                    datetime(2026, 12, 20, 12, 0, tzinfo=UTC),
+                    datetime(2026, 10, 1, 12, 0, tzinfo=UTC),
+                ),
+            )
+        owner_auth = LocalSingleTenantAuthProvider(
+            team_id=team_id,
+            actor_role="owner",
+            actor_email="cro@acme.com",
+            pool=pool,
+        )
+        owner_server = create_server(auth_provider=owner_auth)
+
+        # 1. Configure program with custom labels ["Worst Case", "Commit", "Best Case"]
+        cfg = _call(
+            owner_server,
+            "manage_forecast",
+            {
+                "action": "configure",
+                "program": "default",
+                "payload": {
+                    "title": "Sales Forecast",
+                    "cadence": "weekly",
+                    "timezone": "America/Chicago",
+                    "category_labels": ["Worst Case", "Commit", "Best Case"],
+                    "nodes": [
+                        {"node_key": "cro", "parent_key": None, "node_type": "rollup", "display_name": "Dana Voss · CRO", "layer_label": "CRO", "owner_email": "cro@acme.com"},
+                        {"node_key": "maya", "parent_key": "cro", "node_type": "rep", "display_name": "Maya Chen · West", "layer_label": "AE", "owner_email": "maya@acme.com"},
+                    ],
+                },
+            },
+        ).structured_content
+        assert cfg["program"]["category_labels"] == ["Worst Case", "Commit", "Best Case"]
+
+        # 2. Submit via worst_case_amount alias (maps to commit_amount cleanly)
+        sub = _call(
+            owner_server,
+            "manage_forecast",
+            {
+                "action": "submit",
+                "program": "default",
+                "payload": {
+                    "node_key": "cro",
+                    "fiscal_period": "FY27 Q4",
+                    "worst_case_amount": 80000,
+                    "most_likely_amount": 110000,
+                    "best_case_amount": 140000,
+                },
+            },
+        ).structured_content
+        assert sub["commit_amount"] == 80000.0
+        assert sub["most_likely_amount"] == 110000.0
+        assert sub["best_case_amount"] == 140000.0
+
+        # 3. Conflicting worst_case_amount + commit_amount rejected cleanly
+        with pytest.raises(Exception, match="conflicting"):
+            _call(
+                owner_server,
+                "manage_forecast",
+                {
+                    "action": "submit",
+                    "program": "default",
+                    "payload": {
+                        "node_key": "cro",
+                        "fiscal_period": "FY27 Q4",
+                        "worst_case_amount": 75000,
+                        "commit_amount": 80000,
+                        "most_likely_amount": 110000,
+                        "best_case_amount": 140000,
+                    },
+                },
+            )
+
+        # 4. Ordering error surfaces configured label names ("Commit must be >= Worst Case")
+        with pytest.raises(Exception, match="Worst Case cannot exceed Commit"):
+            _call(
+                owner_server,
+                "manage_forecast",
+                {
+                    "action": "submit",
+                    "program": "default",
+                    "payload": {
+                        "node_key": "cro",
+                        "fiscal_period": "FY27 Q4",
+                        "worst_case_amount": 120000,
+                        "most_likely_amount": 110000,
+                        "best_case_amount": 140000,
+                    },
+                },
+            )
+
+        # 5. Both human_forecast and forecast_call propagate configured category_labels
+        hf = _call(owner_server, "run_package", {"package": "human_forecast", "params": {"fiscal_period": "FY27 Q4"}, "include_ui": False}).structured_content
+        assert hf["diagnostics"]["category_labels"] == ["Worst Case", "Commit", "Best Case"]
+        assert hf["diagnostics"]["program_setup"]["category_labels"] == ["Worst Case", "Commit", "Best Case"]
+
+        fc = _call(owner_server, "run_package", {"package": "forecast_call", "params": {"fiscal_period": "FY27 Q4"}, "include_ui": False}).structured_content
+        assert fc["diagnostics"]["category_labels"] == ["Worst Case", "Commit", "Best Case"]
+    finally:
+        with pool.transaction(read_only=False) as conn:
+            conn.execute("UPDATE public.forecast_programs SET is_active = FALSE WHERE team_id = %s", (team_id,))
+        pool.close()

@@ -283,8 +283,8 @@ HUMAN_FORECAST_DEFAULT_SCENARIOS: list[dict[str, Any]] = [
     },
     {
         "id": "commit_only",
-        "title": "Commit View",
-        "description": "Evaluates org roll-ups and gap to quota strictly on Commit.",
+        "title": "Worst Case View",
+        "description": "Evaluates org roll-ups and gap to quota strictly on the floor tier (Worst Case / Commit).",
         "config": {"primary_call_category": "commit"},
     },
     {
@@ -308,7 +308,7 @@ HUMAN_FORECAST_DEFAULT_VIEWS: list[dict[str, Any]] = [
                 "dataset": "rollup_summary",
                 "items": [
                     {"label": "Headline Call", "field": "headline_call", "format": "money", "tone": "good"},
-                    {"label": "Commit", "field": "commit_amount", "format": "money"},
+                    {"label": "Worst Case", "field": "commit_amount", "format": "money"},
                     {"label": "Best Case", "field": "best_case_amount", "format": "money"},
                     {"label": "vs Model P50", "field": "vs_model_delta", "format": "signedMoney"},
                     {"label": "Manager Override", "field": "manager_override_delta", "format": "signedMoney"},
@@ -355,7 +355,7 @@ HUMAN_FORECAST_DEFAULT_VIEWS: list[dict[str, Any]] = [
                     {"field": "display_name", "label": "Org / Rep"},
                     {"field": "layer_label", "label": "Layer"},
                     {"field": "closed_won_qtd", "label": "Closed QTD", "format": "money", "align": "right"},
-                    {"field": "commit_amount", "label": "Commit", "format": "money", "align": "right"},
+                    {"field": "commit_amount", "label": "Worst Case", "format": "money", "align": "right"},
                     {"field": "most_likely_amount", "label": "Most Likely", "format": "money", "align": "right"},
                     {"field": "best_case_amount", "label": "Best Case", "format": "money", "align": "right"},
                     {"field": "manager_override_delta", "label": "Override", "format": "signedMoney", "align": "right"},
@@ -473,8 +473,8 @@ HUMAN_FORECAST_CONTEXT: dict[str, Any] = {
         "until at least one completed fiscal quarter has a locked cycle."
     ),
     "manage_forecast_usage": {
-        "configure": "manage_forecast(action='configure', program='default', payload={title, cadence, final_due_weekday, final_due_time_local, timezone, default_layer_offset_hours, business_days_only, primary_call_category, nodes: [{node_key, parent_key, layer_label, node_type, display_name, owner_email, due_offset_hours?}]})",
-        "submit": "manage_forecast(action='submit', program='default', payload={node_key, commit_amount?, most_likely_amount?, best_case_amount?, rationale?, deal_verdicts?, call_actions?, fiscal_period?, cycle_key?, source?})",
+        "configure": "manage_forecast(action='configure', program='default', payload={title, cadence, final_due_weekday, final_due_time_local, timezone, default_layer_offset_hours, business_days_only, primary_call_category, category_labels?: [low, mid, high], nodes: [{node_key, parent_key, layer_label, node_type, display_name, owner_email, due_offset_hours?}]})",
+        "submit": "manage_forecast(action='submit', program='default', payload={node_key, worst_case_amount? (alias commit_amount), most_likely_amount?, best_case_amount?, rationale?, deal_verdicts?, call_actions?, fiscal_period?, cycle_key?, source?})",
         "lock": "manage_forecast(action='lock', program='default', payload={fiscal_period?, cycle_key?})",
     },
     "reading_guidance": [
