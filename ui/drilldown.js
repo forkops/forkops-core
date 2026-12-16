@@ -2,7 +2,7 @@
 // and Option A in-App full-list view ("Open all N as a view").
 // Strictly DOM APIs (textContent only), zero client metric math, exact server tie-out.
 
-import { btn as makeBtn, el as makeEl, on, safeFocus } from './shared/dom.js';
+import { AE, AH, AL, AP, isArr, sa, btn as makeBtn, el as makeEl, on, safeFocus } from './shared/dom.js';
 import { safeHubSpotUrl } from './shared/format.js';
 
 const MAX_INLINE_ROWS = 8;
@@ -206,7 +206,7 @@ export function mountPipelineBridge({
   function updateSegChecked() {
     for (const item of segButtons) {
       const checked = item.key === 'custom' ? (st.win === 'custom' || st.customOpen) : (item.key === st.win && !st.customOpen);
-      item.btn.setAttribute('aria-checked', String(checked));
+      sa(item.btn, 'aria-checked', String(checked));
     }
   }
 
@@ -268,19 +268,19 @@ export function mountPipelineBridge({
   }
 
   if (hasCustom) {
-    dateBar = el('form', '', 'fo-date-bar', { 'aria-label': 'Custom date range' });
+    dateBar = el('form', '', 'fo-date-bar', { [AL]: 'Custom date range' });
     dateBar.hidden = true;
     const fromLbl = el('label', '', 'fo-date-field');
     fromLbl.append(el('span', 'from'));
-    fromInput = el('input', '', 'fo-date-input', { type: 'date', name: 'from', 'aria-label': 'Start date' });
+    fromInput = el('input', '', 'fo-date-input', { type: 'date', name: 'from', [AL]: 'Start date' });
     fromLbl.append(fromInput);
     const toLbl = el('label', '', 'fo-date-field');
     toLbl.append(el('span', 'to'));
-    toInput = el('input', '', 'fo-date-input', { type: 'date', name: 'to', 'aria-label': 'End date' });
+    toInput = el('input', '', 'fo-date-input', { type: 'date', name: 'to', [AL]: 'End date' });
     toLbl.append(toInput);
     applyBtn = el('button', 'Apply', 'fo-date-apply', { type: 'submit' });
     dateNote = el('span', defaultHint(), 'fo-date-note', { role: 'status', 'aria-live': 'polite' });
-    dateBar.append(fromLbl, el('span', '–', 'fo-date-sep', { 'aria-hidden': 'true' }), toLbl, applyBtn, dateNote);
+    dateBar.append(fromLbl, el('span', '–', 'fo-date-sep', { [AH]: 'true' }), toLbl, applyBtn, dateNote);
     on(dateBar, 'submit', applyCustomDates);
   }
 
@@ -314,8 +314,8 @@ export function mountPipelineBridge({
     panel.append(headRow(doc, 'fo-panel__head', ['deal', 'owner', 'what changed', 'stage', 'impact', '']));
     for (const d of (b.deals || []).slice(0, MAX_INLINE_ROWS)) {
       const isOpen = st.l2 === d.id, uid = 'fo-u-d-' + st.win + '-' + d.id;
-      const drow = btn('', 'fo-drow', { 'data-deal': d.id, 'aria-expanded': String(isOpen), 'aria-controls': uid });
-      drow.append(cell(doc, d.name), cell(doc, d.owner, 'm'), cell(doc, d.change, 'm'), cell(doc, d.stage, 'm'), cell(doc, d.impact, 'n'), el('span', '›', 'fo-chev', { 'aria-hidden': 'true' }));
+      const drow = btn('', 'fo-drow', { 'data-deal': d.id, [AE]: String(isOpen), 'aria-controls': uid });
+      drow.append(cell(doc, d.name), cell(doc, d.owner, 'm'), cell(doc, d.change, 'm'), cell(doc, d.stage, 'm'), cell(doc, d.impact, 'n'), el('span', '›', 'fo-chev', { [AH]: 'true' }));
       on(drow, 'click', () => { st.l2 = st.l2 === d.id ? null : d.id; render(false); if (st.l2 && announce) announce.textContent = d.name + ' details opened.'; });
 
       const [unfurl, inner] = unfurlWrap(doc, isOpen, uid), dl = el('dl', '', 'fo-detail');
@@ -360,7 +360,7 @@ export function mountPipelineBridge({
   };
 
   function buildFlowSummary(fs, buckets) {
-    const bar = el('div', '', 'fo-bridge-summary', { role: 'group', 'aria-label': 'Pipeline movement summary' });
+    const bar = el('div', '', 'fo-bridge-summary', { role: 'group', [AL]: 'Pipeline movement summary' });
     const read = el('div', '', 'fo-bridge-summary__read');
     read.append(
       el('span', fs.read_label, 'fo-status fo-status--quiet fo-status--' + (fs.verdict || 'neutral')),
@@ -369,14 +369,14 @@ export function mountPipelineBridge({
     const hasSlipped = buckets.some(b => b.key === 'slipped' && (b.count || 0) > 0);
     const hasLost = buckets.some(b => (b.key === 'closed_lost' || b.key === 'downsized') && (b.count || 0) > 0);
     const dragMod = hasSlipped && !hasLost ? 'slipped' : 'erosion';
-    const legend = el('div', '', 'fo-bridge-summary__legend', { 'aria-label': 'Flow totals' });
+    const legend = el('div', '', 'fo-bridge-summary__legend', { [AL]: 'Flow totals' });
     for (const [chipMod, lbl, val] of [
       ['inflow', 'Added', fs.added_disp],
       ['won', 'Won', fs.won_disp],
       [dragMod, 'Slipped & lost', fs.erosion_disp],
     ]) {
       const item = el('span', '', 'fo-bsw');
-      item.append(el('i', '', 'fo-bsw__chip fo-bsw__chip--' + chipMod, { 'aria-hidden': 'true' }), el('b', lbl), el('span', val, 'fo-bsw__val'));
+      item.append(el('i', '', 'fo-bsw__chip fo-bsw__chip--' + chipMod, { [AH]: 'true' }), el('b', lbl), el('span', val, 'fo-bsw__val'));
       legend.append(item);
     }
     bar.append(read, legend);
@@ -395,7 +395,7 @@ export function mountPipelineBridge({
     if (w.state === 'syncing') {
       const box = el('div', '', 'fo-syncing-field', { role: 'status', 'aria-live': 'polite' });
       const lbl = el('span', '', 'fo-syncing-label');
-      lbl.append(el('span', '', 'fo-syncing-dot', { 'aria-hidden': 'true' }), el('span', 'Building pipeline history…'));
+      lbl.append(el('span', '', 'fo-syncing-dot', { [AH]: 'true' }), el('span', 'Building pipeline history…'));
       box.append(lbl, el('p', w.support || 'Deal property history is finishing its initial backfill. Refresh shortly for the full bridge.'));
       bridgeWrap.append(box); updateCrumbs(); onOpenChange?.(false); return syncUrl();
     }
@@ -409,7 +409,7 @@ export function mountPipelineBridge({
     if (w.flow_summary) bridgeWrap.append(buildFlowSummary(w.flow_summary, buckets));
 
     const bridge = el('div', '', 'fo-bridge');
-    const axis = el('span', '', 'fo-brow__axis', { 'aria-hidden': 'true' });
+    const axis = el('span', '', 'fo-brow__axis', { [AH]: 'true' });
     axis.append(el('span', '← outflows', 'fo-brow__axis-l'), el('span', 'inflows →', 'fo-brow__axis-r'));
     bridge.append(totalBridgeRow('Start open', w.start_count, w.start_disp, 'fo-brow fo-brow--total', axis));
     const maxAbs = Math.max(1, ...buckets.map(b => Math.abs(b.signed || 0))), namedSet = new Set(w.named || []);
@@ -417,7 +417,7 @@ export function mountPipelineBridge({
     for (const b of buckets) {
       const has = (b.count || 0) > 0, isNamed = namedSet.has(b.key), isOpen = st.l1 === b.key && has;
       const cat = b.category || (b.good ? ((b.signed || 0) < 0 ? 'won' : 'inflow') : (b.key === 'slipped' ? 'slipped' : 'erosion'));
-      const item = el('div', '', 'fo-bitem'), rowBtn = btn('', 'fo-brow', { 'data-bucket': b.key, 'data-category': cat, 'aria-expanded': String(isOpen), 'aria-controls': 'fo-u-' + st.win + '-' + b.key });
+      const item = el('div', '', 'fo-bitem'), rowBtn = btn('', 'fo-brow', { 'data-bucket': b.key, 'data-category': cat, [AE]: String(isOpen), 'aria-controls': 'fo-u-' + st.win + '-' + b.key });
       rowBtn.disabled = !has;
       const track = el('span', '', 'fo-brow__track'), bar = el('span', '', 'fo-brow__bar fo-brow__bar--' + cat + (isNamed ? ' is-subject' : '') + (has ? '' : ' is-zero'));
       const widthPct = has ? (Math.abs(b.signed || 0) / maxAbs * 50) : 0;
@@ -427,7 +427,7 @@ export function mountPipelineBridge({
       const valCls = !has ? '' : isNamed ? (cat === 'won' ? ' t-good' : cat === 'erosion' ? ' t-bad' : '') : '';
       rowBtn.append(
         el('span', b.label, 'fo-brow__label'), el('span', has ? plural(b.count, 'deal') : '', 'fo-brow__count'), track,
-        el('span', b.disp, 'fo-brow__val' + valCls), el('span', '›', 'fo-chev', { 'aria-hidden': 'true' }),
+        el('span', b.disp, 'fo-brow__val' + valCls), el('span', '›', 'fo-chev', { [AH]: 'true' }),
       );
       if (attachTooltip && b.tooltip) attachTooltip(rowBtn, () => b.tooltip, { tapToggle: false });
       if (has) on(rowBtn, 'click', () => {
@@ -512,7 +512,7 @@ export function mountStoryDrill({
   }
 
   function render() {
-    triggerBtn.setAttribute('aria-expanded', String(st.open));
+    sa(triggerBtn, AE, String(st.open));
     panelHost.hidden = !st.open; panelHost.classList.toggle('is-open', st.open); panelHost.replaceChildren();
     const [unfurl, inner] = unfurlWrap(doc, st.open);
     if (st.open) {
@@ -521,9 +521,9 @@ export function mountStoryDrill({
       const reps = drillData.reps || [];
       for (const rep of reps.slice(0, MAX_INLINE_ROWS)) {
         const hasDeals = (rep.deals || []).length > 0, isOpen = st.repId === rep.id && hasDeals;
-        const drow = btn('', 'fo-drow', { 'data-rep': rep.id, 'aria-expanded': String(isOpen) });
+        const drow = btn('', 'fo-drow', { 'data-rep': rep.id, [AE]: String(isOpen) });
         drow.disabled = !hasDeals;
-        drow.append(cell(doc, rep.name), el('span', String(rep.deal_count), 'n m'), el('span', rep.quota_disp, 'n m'), el('span', rep.pace_disp, 'n' + (rep.verdict === 'good' ? ' t-good' : rep.verdict === 'bad' ? ' t-bad' : '')), cell(doc, rep.closed_won_exact, 'n'), el('span', hasDeals ? '›' : '', 'fo-chev', { 'aria-hidden': 'true' }));
+        drow.append(cell(doc, rep.name), el('span', String(rep.deal_count), 'n m'), el('span', rep.quota_disp, 'n m'), el('span', rep.pace_disp, 'n' + (rep.verdict === 'good' ? ' t-good' : rep.verdict === 'bad' ? ' t-bad' : '')), cell(doc, rep.closed_won_exact, 'n'), el('span', hasDeals ? '›' : '', 'fo-chev', { [AH]: 'true' }));
         if (hasDeals) on(drow, 'click', () => { st.repId = st.repId === rep.id ? null : rep.id; render(); if (announce) announce.textContent = st.repId ? (rep.name + ' deals opened.') : (rep.name + ' deals closed.'); });
         const [repUnfurl, repInner] = unfurlWrap(doc, isOpen);
         if (isOpen) repInner.append(buildRepDeals(rep));
@@ -569,8 +569,8 @@ export function mountFullListView({ document: doc, host, spec, openLink, onBack,
   const el = (t, tx, c, a) => makeEl(doc, t, tx === '' ? undefined : tx, c, a);
   const btn = (tx, c, a) => makeBtn(doc, tx, c, a);
   host.replaceChildren();
-  const wrap = el('section', '', 'fo-fullview', { 'aria-label': spec.title || 'Full view' });
-  const bar = el('div', '', 'fo-fullview__bar'), crumbs = el('nav', '', 'fo-label fo-crumbs', { 'aria-label': 'View path' });
+  const wrap = el('section', '', 'fo-fullview', { [AL]: spec.title || 'Full view' });
+  const bar = el('div', '', 'fo-fullview__bar'), crumbs = el('nav', '', 'fo-label fo-crumbs', { [AL]: 'View path' });
   const crumbList = spec.crumbs || [];
   renderSlashCrumbs(doc, crumbs, crumbList.map((c, idx) => ({ label: c, role: idx === 0, current: idx === crumbList.length - 1, onClick: idx === 0 && crumbList.length > 1 ? onBack : undefined })));
   const backBtn = btn('← Back to overview', 'fo-btn');
@@ -579,7 +579,7 @@ export function mountFullListView({ document: doc, host, spec, openLink, onBack,
   wrap.append(bar, el('h2', spec.title || '', 'fo-headline'));
   if (spec.subtitle) wrap.append(el('p', spec.subtitle, 'fo-support'));
 
-  const controls = el('div', '', 'fo-fullview__controls'), search = el('input', '', 'fo-fullview__search', { 'aria-label': 'Filter rows' });
+  const controls = el('div', '', 'fo-fullview__controls'), search = el('input', '', 'fo-fullview__search', { [AL]: 'Filter rows' });
   search.type = 'search'; search.placeholder = 'Filter by name, owner, stage…';
   const matchCount = el('span', '', 'fo-prov');
   controls.append(search, matchCount); wrap.append(controls);
@@ -591,8 +591,8 @@ export function mountFullListView({ document: doc, host, spec, openLink, onBack,
     const th = el('th', '', c.numeric ? 'n' : '', { 'aria-sort': 'none', scope: 'col' }), sb = btn(c.label);
     on(sb, 'click', () => {
       asc = sortCol === c ? !asc : !c.numeric; sortCol = c;
-      for (const h of ths) h.setAttribute('aria-sort', 'none');
-      th.setAttribute('aria-sort', asc ? 'ascending' : 'descending'); populate();
+      for (const h of ths) sa(h, 'aria-sort', 'none');
+      sa(th, 'aria-sort', asc ? 'ascending' : 'descending'); populate();
     });
     ths.push(th); th.append(sb); headTr.append(th);
   }

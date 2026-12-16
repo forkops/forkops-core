@@ -298,7 +298,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
   let dr = {}, vds = {}, dIdx = 0, iTag = K_GN, nFlt = 'all', dirty = false, busy = false, err = '', errC = false;
   let ch = 0, nKey = m.os[0]?.k || m.top?.k || '', copied = false, nMsg = '', nOk = true;
   let comp = '', lTrig = '', dead = false, thInp = m.th || '';
-  let sd = null, notice = '', sQ = '', rFlt = 0, rSort = 0, lFlt = 0, rScp = null, exp = {};
+  let sd = null, notice = '', sQ = '', rFlt = 0, rSort = 0, lFlt = 0, rScp = null, rExp = {}, exp = {};
   let dId = '', loadKey = '', loadLbl = '';
   let mlMenu = null, activeClr = null, svgUid = 0;
   const df = { odds: { q: '', rep: '', by: 'a', dir: -1 }, won: { q: '', rep: '', by: 'a', dir: -1 } };
@@ -814,20 +814,21 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     }), ex > 0 && S('av-more', `+${ex}`));
   }
 
-  function capsuleSvg(n, c, ml, b, showT) {
-    const W = 500, tV = n.cr ? n.cr[m.pi] : 0, mx = max(n.q, b, ml, c, n.p90 ?? n.p50, tV, n.w, 1) * 1.08;
-    const px = v => max(6, min(W - 6, (max(0, v) / mx) * W)), xC = px(min(c, ml)), cw = max(12, px(max(b, ml)) - xC);
-    const r = (cl, x, y, wd, ht, rx) => svg('rect', { class: cl, x: x.toFixed(1), y, width: wd.toFixed(1), height: ht, rx });
-    return [svg('svg', { class: 'cap-svg', viewBox: `0 0 ${W} 38`, preserveAspectRatio: 'none' },
-      r('cap-trk', 0, 15, W, 8, 4), n.w > 0 && r('cap-won', 0, 15, px(n.w), 8, 4),
-      r('cap-sh', xC + 2, 13, cw, 14, 7), r('cap-fg', xC, 11, cw, 14, 7),
-      n.q > 0 && svg('line', { class: 'cap-q', x1: px(n.q).toFixed(1), y1: 5, x2: px(n.q).toFixed(1), y2: 33 }),
-      n.p50 > 0 && dia(px(n.p50), 13.5, 4.5),
-      showT && n.cr && cir(px(tV), 18, 3, { class: 'cap-t' }),
-      cir(px(ml), 18, 5.5, { class: 'cap-dot' }),
+  function capRail(n, c, ml, b, showT) {
+    const tV = n.cr ? n.cr[m.pi] : 0, mx = max(n.q, b, ml, c, n.p90 ?? n.p50, tV, n.w, 1) * 1.08;
+    const pc = v => max(1.5, min(98.5, (max(0, v) / mx) * 100)), f = v => v.toFixed(2);
+    const xW = n.w > 0 ? max(2, (n.w / mx) * 100) : 0, xC = pc(min(c, ml)), xB = pc(max(b, ml)), xML = pc(ml), xM = pc(n.p50), wH = max(5, xW);
+    const hit = (k, cl, st, ...ks) => h('div', `c-hit ${cl}`, { ...(showT || !k ? {} : { 'data-cap': k, tabindex: 0 }), style: st }, ...ks);
+    return [D('cap-rail', D('cap-trk'),
+      hit(K_WN, 'c-won-h', `width:${f(wH)}%`, n.w > 0 ? h('div', 'c-won', { style: `width:${min(100, (xW / wH) * 100).toFixed(1)}%` }) : D('c-won0')),
+      hit(K_RG, 'c-rng-h', `left:${f(xC)}%;width:${f(max(4, xB - xC))}%`, D('c-sh'), D('c-fg')),
+      n.q > 0 && hit('quota', 'c-q-h', `left:${f(pc(n.q))}%`, D('c-q')),
+      showT && n.cr && hit('', 'c-t-h', `left:${f(pc(tV))}%`, D('c-t')),
+      hit('call', 'c-ml-h', `left:${f(xML)}%`, D('c-dot')),
+      n.p50 > 0 && hit(K_MD, cx('c-md-h', abs(xM - xML) < 3.4 ? 'is-close' : ''), `left:${f(xM)}%`, D('c-dia')),
     ), mx];
   }
-  const drCap = n => capsuleSvg(n, num(dr.n0) * 1e3, num(dr.n1) * 1e3, num(dr.n2) * 1e3, true);
+  const drCap = n => capRail(n, num(dr.n0) * 1e3, num(dr.n1) * 1e3, num(dr.n2) * 1e3, true);
   function syncCap(upSc) {
     const n = edN();
     if (!n) return;
@@ -1176,6 +1177,14 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
           ? [[scp ? 'Direct report' : (priMode ? 'Agenda priority' : L_FR), ''], ['Won', ''], [callCol, ''], ['Model', ''], ['At risk', K_CW], ['WoW Δ', K_CW], ['', '']]
           : [[scp ? 'Direct report' : L_FR, ''], ['Won', ''], [callCol, ''], ['Model', ''], ['', '']]);
       const canNd = !m.lk && !roViewer() && (scp ? scp.ks.some(k => k.ov || k.st) : m.os.length);
+      const treeM = !flat && !flt, visSet = treeM ? new Set(baseVis.map(x => x.k)) : null, rows = [];
+      const addR = (n, isCh) => {
+        const hid = treeM ? n.ks.filter(c => !visSet.has(c.k)) : [], open = hid.length > 0 && !!rExp[n.k];
+        rows.push([n, hid.length, open, isCh]);
+        if (open) hid.forEach(c => addR(c, true));
+      };
+      vis.forEach(n => addR(n, false));
+      const hasTog = rows.some(r => r[1] > 0);
       return D('',
         hd(scp ? splitPersonLabel(scp.l, '')[0] : (fcM ? 'Call agenda & roll-up' : (isOrg() ? 'Team roll-up' : (splitPersonLabel(m.an?.l || 'Roll-up', '')[0]))), sb,
           (canTeam() || canNd) ? FL(canTeam() && sAct(K_ST, m.demo ? 'Team' : 'Edit team', 'tree'), canNd && act(K_ND, 'Nudge', K_SD)) : null),
@@ -1183,11 +1192,16 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
           lg && rTab('Filter roll-up', tabs, tabs[flt], 'rflt'),
           hasPri && rTab('Order agenda', ['Hierarchy', 'Priority'], priMode ? 'Priority' : 'Hierarchy', 'rsort')),
         D(cx('roll cols', rollCls), ...hdrs.map(([t, c]) => S(c, t))),
-        vis.length ? D(K_RNW, ...vis.map(n => {
+        rows.length ? D(K_RNW, ...rows.map(([n, hc, open, isCh]) => {
           const cv = n.cs[cIdx] ?? n.ml, gV = n.q > 0 ? cv - n.q : null, [pn, seg] = splitPersonLabel(n.l, n.rl);
-          return B2(dtG(n.k), cx(`roll row level${flat ? 0 : n.lv}`, cx(rollCls, n.ru ? 'is-rollup' : '')),
-            S('who', createAvatar(document, pn, { dot: avDot(n) }), S('who-txt', h('b', '', 0, priMode && S('pri-badge', `#${n.pri}`), pn), seg && S('who-role', seg), E(rollSub(n, flat), n.ov || n.st ? 'warn' : (n.od < -0.5 ? K_WT : (n.od > 0.5 ? K_GD : ''))))),
-            V($(n.w)), V($(cv)), V($(n.p50)),
+          const lvC = isCh ? 'is-child' : `level${flat || hasTog ? 0 : n.lv}`;
+          const rCls = cx(`roll row ${lvC}`, cx(rollCls, open ? 'is-open' : (!hasTog && n.ru ? 'is-rollup' : '')));
+          const who = S('who',
+            !isCh && (hc ? btn(`rtog:${n.k}`, cx('rtog', open ? 'is-open' : ''), { [K_AE]: open, ...al(`${open ? 'Collapse' : 'Expand'} ${pl(hc, 'direct report')}`) }, ic(K_CV)) : (hasTog && S('rtog-sp'))),
+            createAvatar(document, pn, { dot: avDot(n) }),
+            S('who-txt', h('b', '', 0, priMode && S('pri-badge', `#${n.pri}`), pn, hc > 0 && S('rcnt', '' + hc)), !isCh && seg && S('who-role', seg), E(rollSub(n, flat || isCh), n.ov || n.st ? 'warn' : (n.od < -0.5 ? K_WT : (n.od > 0.5 ? K_GD : '')))));
+          const cells = [
+            who, V($(n.w)), V($(cv)), V($(n.p50)),
             ...(hfM ? [
               V(n.q > 0 ? $(n.q) : '—', K_CW),
               V(gV != null ? $s(gV) : '—', cx(K_CW, gV > 0 ? K_GD : (gV < 0 ? K_BD : K_MT))),
@@ -1196,7 +1210,9 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
               V(n.risk > 0 ? $(n.risk) : '—', cx(K_CW, n.risk > 0 ? K_BD : '')),
               V(n.wow != null ? $s(n.wow) : '—', cx(K_CW, n.wow > 0 ? K_GD : (n.wow < 0 ? K_BD : K_MT))),
             ] : [])),
-            ic(K_CV));
+            ic(K_CV),
+          ];
+          return hc ? h('div', rCls, { 'data-go': dtG(n.k), role: 'button', tabindex: 0 }, ...cells) : B2(dtG(n.k), rCls, ...cells);
         }))
           : nt(scp ? 'No direct reports.' : 'No matching calls.'),
         ft(scp ? sAct('roll_root', 'Full roll-up', 'tree') : (fcM && m.ds.length ? nxt(K_OD, `Deal docket (${m.ds.length})`) : nxt(K_SC, 'View schedule'))));
@@ -1207,21 +1223,38 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       const own = n.k === m.ak, canE = !m.lk && !roViewer() && (own || canOrgW()), lr = !own && canOrgW(), rV = lr && !n.ru, td = n.ds[0], nrp = m.tier !== 'rep';
       const jDir = n.ru && n.ks.length && (!own || m.ns.length > 12), exD = [...n.ds.slice(1)].sort((a, b) => b.a - a.a).slice(0, 4), nTot = max(n.ds.length, num(n.oc)), shw = (td ? 1 : 0) + exD.length;
       const [pn, seg] = splitPersonLabel(n.l, n.rl), ls = lvls(), wPct = n.q > 0 ? round((n.w / n.q) * 100) : null;
-      const hDel = n.q > 0 ? [$s(n.ml - n.q) + ' vs quota', n.ml >= n.q ? K_GD : K_MT] : (n.p50 > 0 ? [$s(n.diff) + ' vs model', n.diff >= 0 ? K_GD : K_MT] : null);
-      const cell = (k, v, cl = '', sub = '') => D('cap-cell', S('cap-k', `${k} `), D(cx('value cap-v', cl), v, sub && S('cap-sub', ` ${sub}`)));
-      const col3 = n.cr ? cell('Team sum', $(n.cr[3])) : (n.p10 != null && n.p90 != null && n.p90 > n.p10 ? cell('Range', `${$(n.p10)}–${$(n.p90)}`) : cell('Quota', n.q > 0 ? $(n.q) : '—'));
-      const col4 = n.cr ? cell('Judgment', abs(n.od) >= 1 ? $s(n.od) : 'Matching', n.od > 0 ? K_GD : (n.od < 0 ? K_WT : K_MT))
-        : cell('vs. model', n.p50 > 0 ? $s(n.diff) : '—', n.p50 > 0 ? (n.diff > 0 ? K_GD : (n.diff < 0 ? K_WT : '')) : K_MT);
+      const hDel = n.q > 0 ? [$s(n.ml - n.q) + ' vs quota', n.ml >= n.q ? K_GD : K_MT] : (n.p50 > 0 ? [$s(n.diff) + ' vs model', n.diff >= 0 ? K_GD : K_MT] : ['', K_MT]);
+      const cell = (ck, k, v, cl = '', sub = '') => h('div', 'cap-cell', { 'data-cap': ck, tabindex: 0 }, S('cap-k', `${k} `), D(cx('value cap-v', cl), v, sub && S('cap-sub', ` ${sub}`)));
+      const hasR = !n.cr && n.p10 != null && n.p90 != null && n.p90 > n.p10, c3k = n.cr || hasR ? 'team' : 'quota';
+      const col3 = n.cr ? cell('team', 'Team sum', $(n.cr[3])) : (hasR ? cell('team', 'Range', `${$(n.p10)}–${$(n.p90)}`) : cell('quota', 'Quota', n.q > 0 ? $(n.q) : '—'));
+      const jCl = n.cr ? (n.od > 0 ? K_GD : (n.od < 0 ? K_WT : K_MT)) : (n.p50 > 0 ? (n.diff > 0 ? K_GD : (n.diff < 0 ? K_WT : '')) : K_MT);
+      const col4 = n.cr ? cell('judg', 'Judgment', abs(n.od) >= 1 ? $s(n.od) : 'Matching', jCl) : cell('judg', 'vs. model', n.p50 > 0 ? $s(n.diff) : '—', jCl);
+      const hLbl = S('cap-lbl', ls[1]), hVal = V($(n.ml), 'cap-hero'), hSub = S(cx('value cap-del', hDel[1]), hDel[0]);
+      const capBox = bp('cap-wrap is-lively', 'cap-card has-dim',
+        D('cap-top',
+          D('', hLbl, D('cap-hero-row', hVal, hSub)),
+          D('cap-flank', S('', `${ls[0]} `, B($(n.cs[0]))), S('cap-sep', '·'), S('', `${ls[2]} `, B($(n.cs[2]))))),
+        D('cap-track', capRail(n, n.cs[0], n.ml, n.cs[2], false)[0],
+          D('cap-meta', S('value good', `${$(n.w)} won${wPct != null ? ` (${wPct}%)` : ''}`),
+            S('value muted', n.p50 > 0 && S('model', `◆ ${$(n.p50)} model`), n.p50 > 0 && n.q > 0 && ' · ', n.q > 0 && `${$(n.q)} quota`))),
+        D('cap-ledger-wrap', D('cap-ledger', cell('won', 'Won', $(n.w), K_GD, wPct != null ? `${wPct}%` : ''), cell('model', 'Model', n.p50 > 0 ? $(n.p50) : '—', n.p50 > 0 ? K_MD : K_MT), col3, col4)));
+      const card = capBox.firstChild, hp = (a, b, e = '', c = '', d = c, f = K_MT) => [a, b, c, d, e, f], baseH = hp(ls[1], $(n.ml), hDel[0], '', '', hDel[1]);
+      card._els = [hLbl, hVal, hSub];
+      card._c3 = c3k;
+      card._cap = {
+        _: baseH, call: baseH,
+        won: hp('Closed Won', $(n.w), wPct != null ? `${wPct}% of ${$(n.q)} quota` : 'Closed won QTD', K_GD),
+        model: hp('Model P50', n.p50 > 0 ? $(n.p50) : '—', n.p50 > 0 ? `${$s(n.diff)} call vs model` : '', n.p50 > 0 ? K_MD : K_MT, n.p50 > 0 ? K_MD : ''),
+        range: hp('Forecast Range', `${$(n.cs[0])}–${$(n.cs[2])}`, `${$(max(0, n.cs[2] - n.cs[0]))} spread`),
+        quota: hp('Quota Target', n.q > 0 ? $(n.q) : '—', n.q > 0 ? `${$s(n.ml - n.q)} call vs quota` : ''),
+        team: n.cr ? hp('Team Sum', $(n.cr[3]), abs(n.od) >= 1 ? `${$s(n.od)} judgment` : 'Matching team')
+          : (hasR ? hp('Model P10–P90', `${$(n.p10)}–${$(n.p90)}`, n.med != null ? `Median ${$(n.med)}` : '', K_MD) : null),
+        judg: n.cr ? hp('Manager Judgment', abs(n.od) >= 1 ? $s(n.od) : 'Matching', `${$(n.ml)} vs ${$(n.cr[3])} sum`, jCl)
+          : hp('Call vs Model', n.p50 > 0 ? $s(n.diff) : '—', n.p50 > 0 ? `${$(n.ml)} vs ${$(n.p50)} model` : '', jCl, ''),
+      };
       return D('',
         avHd(n, pn, `${seg || n.rl} · ${n.sl}${n.fb && !n.sub ? ` · ${n.ru ? 'Team sum' : 'Closed won'} fallback` : ''}`, canE && !rV && okB(edG(n.k), lr ? 'Add your read' : 'Edit call')),
-        bp('cap-wrap', 'cap-card',
-          D('cap-top',
-            D('', S('cap-lbl', ls[1]), D('cap-hero-row', V($(n.ml), 'cap-hero'), hDel && S(cx('value cap-del', hDel[1]), hDel[0]))),
-            D('cap-flank', S('', `${ls[0]} `, B($(n.cs[0]))), S('cap-sep', '·'), S('', `${ls[2]} `, B($(n.cs[2]))))),
-          D('cap-track', capsuleSvg(n, n.cs[0], n.ml, n.cs[2], false)[0],
-            D('cap-meta', S('value good', `${$(n.w)} won${wPct != null ? ` (${wPct}%)` : ''}`),
-              S('value muted', n.p50 > 0 && S('model', `◆ ${$(n.p50)} model`), n.p50 > 0 && n.q > 0 && ' · ', n.q > 0 && `${$(n.q)} quota`))),
-          D('cap-ledger', cell('Won', $(n.w), K_GD, wPct != null ? `${wPct}%` : ''), cell('Model', n.p50 > 0 ? $(n.p50) : '—', n.p50 > 0 ? K_MD : K_MT), col3, col4)),
+        capBox,
         stNote(n), rNote(n.p10, n.med, n.p90, n.sh, n.oc, n.ts), nt(n.nt),
         n.ins[0] && nt(`${cap(n.ins[0].tag || 'field')}: ${n.ins[0].note}`), td && rDeal(td, false),
         exD.length && L(...exD.map(d => B2(`deal_detail:${d.id}`, K_RW, GR(B(d.t), E(`${d.sg}${d.v ? ` · ${d.v}` : ''}`)), V($(d.a)), S(`${K_MT} ${K_MD}`, d.od1), ic(K_CV)))),
@@ -1524,13 +1557,13 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     const body = (SCR[scr] || SCR[homeScr()] || SCR.home)();
     stage.replaceChildren(D(cx('panel', NARROW_SCR.test(scr) ? 'panel--narrow' : ''), busy && (scr === 'flows' || scr === 'scenario') && D('load-bar'), mast(), isHome() ? body : D('contents', body)));
     if (f && canFocus()) {
-      const e = (typeof f === 'string' && [...stage.querySelectorAll('button')].find(b => b.dataset.go === f)) || qs('h2') || qs('button');
+      const e = (typeof f === 'string' && [...stage.querySelectorAll('button, [role="button"][data-go]')].find(b => b.dataset.go === f)) || qs('h2') || qs('button');
       if (e) { if (e.tagName === 'H2') e.tabIndex = -1; e.focus?.(PSC); }
     }
     rCtx();
   }
 
-  const reset = (tm = null) => { const hS = tm === true ? K_MD : (tm === false ? K_HM : homeScr()); stack = []; inM = hS === K_MD; sc = 0; scr = hS; mKey = m.ak; rScp = null; rFlt = 0; dirty = false; clr(); };
+  const reset = (tm = null) => { const hS = tm === true ? K_MD : (tm === false ? K_HM : homeScr()); stack = []; inM = hS === K_MD; sc = 0; scr = hS; mKey = m.ak; rScp = null; rFlt = 0; rExp = {}; dirty = false; clr(); };
   const pop = () => { const p = stack.pop(); if (!p) return reset(); [scr, mKey, inM, sc, rScp, rFlt, lTrig] = p; clr(); };
 
   async function sync(force = false, scenario) {
@@ -1702,6 +1735,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       case 'dprev': case 'dnext': dIdx = max(0, min(edOf(edN()).length - 1, dIdx + (a === 'dnext' ? 1 : -1))); return paint();
       case 'match_sum': { const n = edN(); if (n?.cr) { [dr.n0, dr.n1, dr.n2] = n.cr.slice(0, 3).map(toK); dirty = true; err = ''; paint(); } return; }
       case 'roll_root': rScp = null; return paint(f);
+      case 'rtog': rExp[g] = !rExp[g]; return paint(key);
       case 'subroll': push(key); rScp = g || null; scr = K_RL; return paint(f);
       case 'saddmgr': if (sd) { let i = sd.ns.length + 1; while (sd.ns.some(n => n.k === `leader_${i}`)) i++; sd.ns.push(mkN(`leader_${i}`, sd.ns.find(n => !n.p)?.k || null, true, 'New Manager', 'Manager')); paint(); } return;
       case 'saddrep': case 'saddall': if (sd) { const un = unmap(sd), [dp] = dDepths(sd.ns), p = sd.ns.filter(n => n.ru).sort((x, y) => dp.get(y.k) - dp.get(x.k))[0]?.k || null; (a === 'saddall' ? un : (un[+g] ? [un[+g]] : [])).forEach(r => sd.ns.push(mkN(r.email, p, false, sdn(r), 'AE', r.email))); paint(); } return;
@@ -1821,20 +1855,28 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     }
     tip.classList.add('on');
   }
-  const hitOf = e => e.target?.closest?.('.g-hit[data-tip]');
-  const onOver = e => { const h0 = hitOf(e); if (h0 && root.contains(h0)) setTip(h0, true); };
-  const onOut = e => {
-    const h0 = hitOf(e);
-    if (!h0 || !root.contains(h0)) return;
-    const rel = e.relatedTarget?.closest?.('.g-hit[data-tip]');
-    if (rel !== h0 && (!rel || rel.closest?.('.gauge') !== h0.closest?.('.gauge'))) setTip(h0, false);
+  function setCapHi(hit, on) {
+    const card = hit?.closest?.('.cap-card'), mp = card?._cap;
+    if (!mp) return;
+    const k = on ? hit.dataset.cap : '', d = (k && mp[k]) || mp._;
+    if (k && mp[k]) card.setAttribute('data-hi', k); else card.removeAttribute('data-hi');
+    const [lE, vE, sE] = card._els;
+    lE.textContent = d[0]; lE.className = cx('cap-lbl', d[3]);
+    vE.textContent = d[1]; vE.className = cx('value cap-hero', d[2]);
+    sE.textContent = d[4]; sE.className = cx('value cap-del', d[5]);
+    const ck = k === 'range' ? (card._c3 === 'team' ? 'team' : '') : (k === 'call' ? 'judg' : k);
+    card.querySelectorAll('.cap-cell').forEach(c => c.classList.toggle('is-on', !!k && c.dataset.cap === ck));
+  }
+  const actH = (e, on, chk) => {
+    for (const [s0, p0, fn] of [['.g-hit[data-tip]', '.gauge', setTip], ['[data-cap]', '.cap-card', setCapHi]]) {
+      const t = e.target?.closest?.(s0);
+      if (!t || !root.contains(t)) continue;
+      if (chk) { const r = e.relatedTarget?.closest?.(s0); if (r === t || (r && r.closest?.(p0) === t.closest?.(p0))) continue; }
+      fn(t, on);
+    }
   };
-  const onFocus = e => {
-    if (e.target?.inputMode === 'decimal') try { e.target.select(); } catch {}
-    const h0 = hitOf(e);
-    if (h0 && root.contains(h0)) setTip(h0, true);
-  };
-  const onBlur = e => { const h0 = hitOf(e); if (h0 && root.contains(h0)) setTip(h0, false); };
+  const onOver = e => actH(e, true), onOut = e => actH(e, false, 1), onBlur = e => actH(e, false);
+  const onFocus = e => { if (e.target?.inputMode === 'decimal') try { e.target.select(); } catch {} actH(e, true); };
   const onOutMl = e => { if (mlMenu && !mlMenu.b.parentElement?.contains(e.target)) dismissMlMenu(); };
   const onKey = e => {
     if (dead || root.closest?.('.fo-gd-split.is-open')) return;
@@ -1848,7 +1890,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       }
       return;
     }
-    if ((k === 'Enter' || k === ' ') && tg?.matches?.('.g-hit[data-g]') && root.contains(tg)) { e.preventDefault(); return go(tg.dataset.g, true); }
+    if ((k === 'Enter' || k === ' ') && tg?.matches?.('.g-hit[data-g], [role="button"][data-go]') && root.contains(tg)) { e.preventDefault(); return go(tg.dataset.go || tg.dataset.g, true); }
     if (k === 'Escape') {
       if (activeClr) { e.preventDefault(); return activeClr(); }
       if (!isHome()) { e.preventDefault(); return go(K_BK, true); }

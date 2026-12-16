@@ -4,6 +4,18 @@ All notable changes to **ForkOps Core** (`forkops-core`) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.4] - 2026-12-16
+
+### Improved
+
+- **Team Roll-up Inline Expandable Tree & Pixel-Aligned Columns (`ui/shared/forecast-surface.js`, `ui/design-system/forecast-surface.css`)**
+  - Added inline `▸`/`▾` tree expansion with direct-report count pills on leaders whose direct reports are collapsed in the `Leaders` view (omitting redundant carets on top-level executives whose direct VPs are already visible), preserving expanded state across Detail → Back navigation.
+  - Unified horizontal row geometry across `.roll.cols`, leader rows, and expanded `.is-child` rows so `Won`, `Call`, `Model`, and `›` align identically down the right edge at every viewport width.
+- **True 1:1 Calibrated Capsule Geometry & Option 3 Interactive Liveliness (`ui/shared/forecast-surface.js`, `ui/design-system/forecast-surface.css`)**
+  - Replaced the stretched `preserveAspectRatio="none"` SVG capsule rail with crisp 1:1 HTML/CSS markers across both **Person Detail** and **Edit Call**, eliminating oval/rhombus squishing at wider inline & fullscreen widths and cleanly tucking overlapping Model diamonds (e.g., `$123K` vs `$124.2K`).
+  - Added Option 3 hover/focus choreography on **Person Detail**: subtle Soft Backplate card lift, **Spotlight Dim** with tight semantic double-ring halos on active markers, live **Hero readout crossfade** across `Won`, `Model P50`, `Forecast Range`, `Quota`, `Team Sum`, and `Manager Judgment` / `vs. model`, and pixel-perfect **Soft Backplate mini-tile** ledger highlights with generous inter-column gutters.
+  - Completed `html[data-host-theme="dark"]` Soft Backplate & hover ring tokens for explicit dark-mode host parity while keeping `forkops-app.js` strictly under the `465,000 B` zero-dep cap.
+
 ## [1.1.3] - 2026-12-16
 
 ### Added & Improved
