@@ -8,6 +8,7 @@ peer roster, quota, hierarchy, slice, or version leakage.
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime
@@ -928,6 +929,14 @@ def _build_hierarchy_section(
         hierarchy_goals=hierarchy_goals,
     )
 
+    def _split_person_label(raw_name: str, raw_role: str) -> tuple[str, str]:
+        name = raw_name.strip()
+        role = raw_role.strip()
+        parts = re.split(r"\s*[·•—–|]\s*", name, maxsplit=1)
+        if len(parts) == 2 and parts[0].strip() and parts[1].strip():
+            return parts[0].strip(), parts[1].strip()
+        return name, role
+
     def _to_tree_node(node: Mapping[str, Any], *, is_single_synthetic_org_root: bool = False) -> dict[str, Any]:
         nk = str(node["node_key"])
         bu = bottom_up[nk]
@@ -946,12 +955,16 @@ def _build_hierarchy_section(
             eff_t = bu["quota"] if bu["quota"] > ZERO else None
             buf_d = bu.get("quota_buffer")
             ntype = "org" if (is_single_synthetic_org_root and explicit_t is None and kids) else "manager"
+        disp_name, role_lbl = _split_person_label(
+            str(node.get("display_name") or nk),
+            str(node.get("layer_label") or ("AE" if is_rep else "Manager")),
+        )
         return {
             "node_id": str(node.get("node_id") or nk),
             "node_key": nk,
             "parent_node_key": node.get("parent_key"),
-            "display_name": str(node.get("display_name") or nk),
-            "role_label": str(node.get("layer_label") or ("AE" if is_rep else "Manager")),
+            "display_name": disp_name,
+            "role_label": role_lbl,
             "node_type": ntype,
             "owner_email": (str(node.get("owner_email") or "").strip().lower() or None),
             "explicit_target": _f(explicit_t),

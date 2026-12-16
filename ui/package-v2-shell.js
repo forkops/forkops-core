@@ -352,6 +352,8 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       const ep = payload.base_dashboard?.goals_entry_points || {}, pm = payload.params || {};
       return { period: ep.period ?? pm.period ?? payload.period, pipelineId: ep.pipeline_id ?? pm.pipeline_id ?? payload.pipeline_id, metric: ep.metric || 'closed_won', packageName: payload.package?.name || RP_SLUG };
     },
+    canOpenTeam: () => Boolean(isForecastSurfaceActive(payload) && activeForecastCtrl?.canTeam?.()),
+    onOpenTeam: () => Boolean(isForecastSurfaceActive(payload) && activeForecastCtrl?.openTeam?.()),
     onAfterSave: async () => {
       if (isForecastSurfaceActive(payload)) {
         try { const np = await refreshForecastPayload({ force: false }); if (np) activeForecastCtrl?.updatePayload(np); } catch {}

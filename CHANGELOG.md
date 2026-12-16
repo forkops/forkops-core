@@ -4,6 +4,18 @@ All notable changes to **ForkOps Core** (`forkops-core`) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.1] - 2026-12-15
+
+### Improved
+
+- **Modern AI-Assistant Avatars & Person-Row Typography (`src/forkops_core/goals/drawer.py`, `ui/shared/`, `ui/design-system/`)**
+  - Added deterministic frosted tonal squircle avatars (`.fo-av`, 6 editorial light/dark palettes with live submitted/stale/overdue presence dots on Forecast Roll-up rows and compact `22px` variants in the Goals Drawer).
+  - Split combined `"Name · Segment"` labels (`splitPersonLabel` / `_split_person_label`) so person names render cleanly in bold dark ink above a distinct muted role/segment subtitle and quiet status/judgment micro-line across Human Forecast, Forecast Call, and Goals Drawer `Org quotas` (eliminating equal-weight mid-phrase wraps and redundant `CRO` suffixes), with subtle vertical tree-depth rails.
+- **Team / Roster Discoverability Connected Directly to Goals (`ui/shared/forecast-surface.js`, `ui/shared/goals-drawer.js`, `ui/package-v2-shell.js`)**
+  - Promoted **`Team`** right alongside **`Goals`** in the Human Forecast / Forecast Call masthead and roll-up header (`Edit team`) and added a **`Manage team →`** / **`View team →`** link directly inside the Goals Drawer `Org quotas` header (strictly gated off for restricted non-owner Viewers).
+  - Upgraded `Your forecast team` with modern avatars and separate **Level**, **Name**, **Segment**, and **Reports to** inputs (rejoining cleanly on save with zero ABI changes), plus a crisp read-only **Team roster** preview on `/demo`.
+  - Moved Forecast SVG stamp/icon paths into CSS `d: path(...)` to stay strictly under bundle caps (`forkops-app.js` = `464,931 / 465,000 B`, combined = `563,759 / 565,000 B`).
+
 ## [1.1.0] - 2026-12-15
 
 ### Added

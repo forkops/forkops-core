@@ -1841,3 +1841,101 @@ test('Tracks 2 & 3 Visual Polish: ML cannot_compute, diagnostics, quota_below, n
   assert(host.querySelector('.actions [data-go="roll"]')?.textContent.includes('View roll-up'));
   hfCtrl.destroy();
 });
+
+test('v1.1.1: Modern avatars, Name/Segment split typography, Team toolbar & read-only /demo roster preview', async () => {
+  const mkNodes = () => ([
+    { node_key: 'cro', parent_node_key: null, layer_depth: 0, dfs_order: 0, node_type: 'rollup', display_name: 'Dana Voss · CRO', layer_label: 'CRO', owner_email: 'cro@acme.io', closed_won_qtd: 1850000, most_likely_amount: 4720000, commit_amount: 4100000, best_case_amount: 5200000, model_p50: 4510000, quota: 5000000, manager_override_delta: -72000, submission_status: 'submitted_on_time', has_submission: true, children_rollup_most_likely: 4792000, children_submitted_count: 2, children_total_count: 2 },
+    { node_key: 'vp_comm', parent_node_key: 'cro', layer_depth: 1, dfs_order: 1, node_type: 'rollup', display_name: 'Ellis Park · Commercial & Strategic', layer_label: 'VP', owner_email: 'vp-comm@acme.io', closed_won_qtd: 0, most_likely_amount: 123000, commit_amount: 100000, best_case_amount: 160000, model_p50: 124000, quota: 250000, manager_override_delta: -6000, submission_status: 'overdue', has_submission: false, children_rollup_most_likely: 129000, children_submitted_count: 0, children_total_count: 1 },
+    { node_key: 'vp_west', parent_node_key: 'cro', layer_depth: 1, dfs_order: 2, node_type: 'rollup', display_name: 'Leila Okonkwo · Enterprise West', layer_label: 'VP', owner_email: 'vp-west@acme.io', closed_won_qtd: 876200, most_likely_amount: 2410000, commit_amount: 2100000, best_case_amount: 2650000, model_p50: 2210000, quota: 2400000, manager_override_delta: -49000, submission_status: 'stale_rollup', has_submission: true, children_rollup_most_likely: 2459000, children_submitted_count: 1, children_total_count: 1 },
+  ]);
+  const basePayload = (extra = {}) => ({
+    package: { name: 'human_forecast', version: 'v1', role: 'owner' },
+    views: [{ id: 'rollup_overview', mode: 'native' }],
+    outputs: [
+      { id: 'rollup_summary', rows: [{ fiscal_period: 'FY27 Q4', cycle_label: 'Wk 3', submitted_nodes: 2, total_nodes: 3, overdue_nodes: 1, stale_nodes: 1, actor_scope_tier: 'org', actor_node_key: 'cro' }] },
+      { id: 'hierarchy_rollup', rows: mkNodes() },
+    ],
+    diagnostics: { can_write: true },
+    ...extra,
+  });
+
+  // 1) Owner: Team button sits next to Goals; Roll-up splits bold Name from muted Segment + modern squircle avatar with status dot
+  const { window, doc, host } = makeDom();
+  const calls = [];
+  let goalsOpened = 0;
+  const ctrl = renderForecastSurface(doc, host, basePayload(), {
+    openGoals: () => { goalsOpened += 1; },
+    callServerTool: async req => { calls.push(req); return { isError: false, content: [{ type: 'text', text: '{"ok":true}' }] }; },
+  });
+  assert.equal(ctrl.canTeam(), true);
+  assert.ok(host.querySelector('.mast .team-toolbar-button'), 'Team button must appear in Human Forecast masthead');
+  assert.ok(host.querySelector('.mast .goals-toolbar-button'), 'Goals button must appear next to Team');
+
+  // Open Roll-up and verify modern avatars + Name / Segment separation
+  host.querySelector('[data-go="roll"]').click();
+  const rows = [...host.querySelectorAll('.rows .roll.row')];
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0].querySelector('.who-txt b').textContent, 'Dana Voss');
+  assert.equal(rows[0].querySelector('.who-role').textContent, 'CRO');
+  assert.equal(rows[0].querySelector('.fo-av-t').textContent, 'DV');
+  assert.ok(rows[0].querySelector('.fo-av-dot.is-ok'));
+  assert.equal(rows[1].querySelector('.who-txt b').textContent, 'Ellis Park');
+  assert.equal(rows[1].querySelector('.who-role').textContent, 'Commercial & Strategic');
+  assert.equal(rows[1].querySelector('.fo-av-t').textContent, 'EP');
+  assert.ok(rows[1].querySelector('.fo-av-dot.is-bad'));
+  assert.equal(rows[2].querySelector('.who-txt b').textContent, 'Leila Okonkwo');
+  assert.equal(rows[2].querySelector('.who-role').textContent, 'Enterprise West');
+  assert.ok(rows[2].querySelector('.fo-av-dot.is-warn'));
+
+  // Open Team editor via openTeam() controller hook, edit separate Name + Segment inputs, and verify rejoined display_name on save
+  assert.equal(ctrl.openTeam(), true);
+  assert.equal(host.querySelector('h2').textContent, 'Your forecast team');
+  assert.equal(host.querySelector('input[name="sn:vp_comm"]').value, 'Ellis Park');
+  assert.equal(host.querySelector('input[name="ss:vp_comm"]').value, 'Commercial & Strategic');
+  const segInp = host.querySelector('input[name="ss:vp_comm"]');
+  segInp.value = 'Mid-Market';
+  segInp.dispatchEvent(new window.Event('input', { bubbles: true }));
+  host.querySelector('[data-go="setup_schedule"]').click();
+  host.querySelector('[data-go="save_setup"]').click();
+  await new Promise(r => setTimeout(r, 10));
+  const cfg = calls.find(c => c.arguments.action === 'configure');
+  const vpComm = cfg.arguments.payload.nodes.find(n => n.node_key === 'vp_comm');
+  assert.equal(vpComm.display_name, 'Ellis Park · Mid-Market');
+  const croN = cfg.arguments.payload.nodes.find(n => n.node_key === 'cro');
+  assert.equal(croN.display_name, 'Dana Voss', 'Segment identical to layer_label (CRO) must not duplicate');
+  ctrl.destroy();
+
+  // 2) Public /demo: Team button opens read-only Team roster with avatars & blocks writes
+  const dDom = makeDom();
+  const dCalls = [];
+  const dCtrl = renderForecastSurface(dDom.doc, dDom.host, basePayload({
+    package: { name: 'human_forecast', version: 'v1', role: 'viewer' },
+    demo_public: true,
+    diagnostics: { can_write: false },
+  }), {
+    openGoals: () => { goalsOpened += 1; },
+    callServerTool: async req => { dCalls.push(req); return { isError: false, content: [{ type: 'text', text: '{}' }] }; },
+  });
+  assert.equal(dCtrl.canTeam(), true);
+  dDom.host.querySelector('.mast .team-toolbar-button').click();
+  assert.equal(dDom.host.querySelector('h2').textContent, 'Team roster');
+  assert.ok(dDom.host.textContent.includes('Read-only demo roster'));
+  assert.equal(dDom.host.querySelectorAll('.roster-row .fo-av').length, 3);
+  assert.equal(dDom.host.querySelector('input[name="sn:vp_comm"]'), null, 'Demo roster must never render edit inputs');
+  dDom.host.querySelector('[data-go="goals"]').click();
+  assert.equal(goalsOpened, 1);
+  assert.equal(dCalls.length, 0);
+  dCtrl.destroy();
+
+  // 3) Restricted non-owner Viewer (non-demo): Team button strictly absent and openTeam() returns false
+  const vDom = makeDom();
+  const vCtrl = renderForecastSurface(vDom.doc, vDom.host, basePayload({
+    package: { name: 'human_forecast', version: 'v1', role: 'viewer' },
+    demo_public: false,
+    diagnostics: { can_write: false },
+  }));
+  assert.equal(vCtrl.canTeam(), false);
+  assert.equal(vCtrl.openTeam(), false);
+  assert.equal(vDom.host.querySelector('.team-toolbar-button'), null);
+  vCtrl.destroy();
+});
