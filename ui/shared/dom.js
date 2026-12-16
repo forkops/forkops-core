@@ -15,6 +15,21 @@ export function btn(doc, text, className, attrs) {
 
 export const on = (node, ev, fn) => node.addEventListener(ev, fn);
 
+export function splitPersonLabel(l, r = '') {
+  const s = `${l ?? ''}`.trim(), m = /^(.+?)\s*[·•—–|]\s*(.+)$/.exec(s);
+  return m ? [m[1].trim(), m[2].trim()] : [s, `${r ?? ''}`.trim()];
+}
+
+export function createAvatar(doc, name, o) {
+  const s = `${name || '?'}`.trim(), w = s.split(/\s+/), n = w.length;
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 6;
+  const a = el(doc, 'span', '', o?.sm ? 'fo-av fo-av--sm' : 'fo-av', { 'data-av': h, 'aria-hidden': 'true' });
+  a.append(el(doc, 'span', (n > 1 ? w[0][0] + w[n - 1][0] : s.slice(0, 2)).toUpperCase(), 'fo-av-t'));
+  if (o?.dot) a.append(el(doc, 'span', '', 'fo-av-dot is-' + o.dot));
+  return a;
+}
+
 export function safeFocus(node, opts) {
   const ua = node?.ownerDocument?.defaultView?.navigator?.userActivation;
   if (ua && !ua.isActive) return;
@@ -25,56 +40,29 @@ export function safeFocus(node, opts) {
  * Horizontally align an absolutely positioned popover/menu to its trigger while
  * keeping it strictly inside [pad, viewportWidth - pad] on both sides.
  */
-export function positionPopover(trigger, menu, { pad = 8, preferAlign = 'left' } = {}) {
-  if (!trigger || !menu || menu.hidden) return;
-  const doc = menu.ownerDocument;
-  const view = doc?.defaultView;
-  const getRect = node => node?.getBoundingClientRect?.();
-  const tRect = getRect(trigger);
-  if (!tRect) return;
-  const vp = view?.visualViewport;
-  const vpLeft = vp?.offsetLeft || 0;
-  const docW = doc?.documentElement?.clientWidth || 0;
-  const winW = vp?.width || view?.innerWidth || 0;
-  const vpW = docW > 0 && winW > 0 ? Math.min(docW, winW) : (docW || winW);
+export function positionPopover(tr, m, { pad = 8, preferAlign = 'left' } = {}) {
+  if (!tr || !m || m.hidden) return;
+  const d = m.ownerDocument, v = d?.defaultView, gr = n => n?.getBoundingClientRect?.(), tR = gr(tr);
+  if (!tR) return;
+  const vp = v?.visualViewport, vpL = vp?.offsetLeft || 0, dW = d?.documentElement?.clientWidth || 0, wW = vp?.width || v?.innerWidth || 0;
+  const vpW = dW > 0 && wW > 0 ? Math.min(dW, wW) : (dW || wW);
   if (!vpW) return;
-
-  const minLeft = vpLeft + pad;
-  const maxRight = vpLeft + vpW - pad;
-  const availW = Math.max(0, maxRight - minLeft);
-
-  menu.style.left = '';
-  menu.style.right = '';
-  menu.style.maxWidth = '';
-  let mRect = getRect(menu);
-  if (!mRect || !mRect.width) return;
-
-  if (availW > 0 && mRect.width > availW) {
-    menu.style.maxWidth = `${Math.floor(availW)}px`;
-    mRect = getRect(menu) || mRect;
-  }
-
-  const parent = menu.offsetParent || menu.parentElement || trigger.parentElement;
-  const pRect = getRect(parent);
-  const originLeft = (pRect && pRect.width ? pRect.left : tRect.left) + (parent?.clientLeft || 0);
-
-  const place = (mw) => {
-    const leftOpt = tRect.left;
-    const rightOpt = tRect.right - mw;
-    const fits = x => x >= minLeft && x + mw <= maxRight;
-    const [first, second] = preferAlign === 'right' ? [rightOpt, leftOpt] : [leftOpt, rightOpt];
-    const targetLeft = fits(first)
-      ? first
-      : (fits(second) ? second : Math.max(minLeft, Math.min(first, maxRight - mw)));
-    menu.style.right = 'auto';
-    menu.style.left = `${Math.round((targetLeft - originLeft) * 100) / 100}px`;
+  const mnL = vpL + pad, mxR = vpL + vpW - pad, avW = Math.max(0, mxR - mnL);
+  m.style.left = m.style.right = m.style.maxWidth = '';
+  let mR = gr(m);
+  if (!mR || !mR.width) return;
+  if (avW > 0 && mR.width > avW) { m.style.maxWidth = `${Math.floor(avW)}px`; mR = gr(m) || mR; }
+  const p = m.offsetParent || m.parentElement || tr.parentElement, pR = gr(p);
+  const oL = (pR && pR.width ? pR.left : tR.left) + (p?.clientLeft || 0);
+  const pl = (mw) => {
+    const lO = tR.left, rO = tR.right - mw, ok = x => x >= mnL && x + mw <= mxR;
+    const [a, b] = preferAlign === 'right' ? [rO, lO] : [lO, rO];
+    m.style.right = 'auto';
+    m.style.left = `${Math.round(((ok(a) ? a : (ok(b) ? b : Math.max(mnL, Math.min(a, mxR - mw)))) - oL) * 100) / 100}px`;
   };
-
-  place(mRect.width);
-  const after = getRect(menu);
-  if (after && after.width && (after.right > maxRight + 0.5 || after.left < minLeft - 0.5)) {
-    place(after.width);
-  }
+  pl(mR.width);
+  const af = gr(m);
+  if (af && af.width && (af.right > mxR + 0.5 || af.left < mnL - 0.5)) pl(af.width);
 }
 
 export function getOverflowTooltipText(node) {

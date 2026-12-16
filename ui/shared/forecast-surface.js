@@ -1,6 +1,7 @@
 // Five-Primitive Forecast Surface for ForkOps Sales Analytics MCP Apps.
 // Pure DOM APIs only, zero client business logic (reads canonical server outputs),
 // live manage_forecast (submit / lock / configure / link_thread) + run_package refresh wiring.
+import { createAvatar, splitPersonLabel } from './dom.js';
 import { copyTextToClipboard, errDetail, extractToolJson, safeHubSpotUrl } from './format.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -22,7 +23,7 @@ const FALLBACK_CLAUDE_URL = 'https://claude.ai/new?q=Open%20my%20weekly%20foreca
 const STALE_MSG = 'A direct report updated after your call — review your judgment.';
 const OWN_R = 'Only an owner can replace it.';
 const LBL_PM = 'Pipeline movement', LBL_SC = 'Stage calibration', LBL_IOD = 'Inspect open deals', LBL_ASK = 'Ask Claude', LBL_PN = 'Preview nudge', LBL_WS = 'Weekly schedule', LBL_ML = 'ML forecast', LBL_FC = 'Weekly forecast call', LBL_AC = 'Forecast accuracy', LBL_SW = 'Switch scenario', LBL_FN = 'Field notes', LBL_BF = 'Back to forecast';
-const K_BK = 'back', K_ED = 'edit', K_LK = 'lock', K_MD = 'model', K_SD = 'send', K_CH = 'chart', K_HM = 'home', K_ND = 'nudge', K_RL = 'roll', K_DN = 'done', K_CV = 'chev', K_MT = 'meta', K_PR = 'primary', K_LF = 'left', K_FT = 'between rule foot', K_SV = 'Saving…', K_GN = 'general';
+const K_BK = 'back', K_ED = 'edit', K_LK = 'lock', K_MD = 'model', K_SD = 'send', K_CH = 'chart', K_HM = 'home', K_ND = 'nudge', K_RL = 'roll', K_DN = 'done', K_CV = 'chev', K_MT = 'meta', K_PR = 'primary', K_LF = 'left', K_FT = 'between rule foot', K_SV = 'Saving…', K_GN = 'general', K_AC = 'aria-checked', K_AE = 'aria-expanded', PSC = { preventScroll: true };
 const STOCK_VIEWS = {
   forecast_call: /^(?:call_command_center|call_ledger_and_accuracy)$/,
   human_forecast: /^(?:rollup_overview|accuracy_ledger)$/,
@@ -43,7 +44,6 @@ const SUITE_FLOWS = [
   ['forecast_call', LBL_FC, 'Team roll-up, deal inspection & weekly lock'],
 ];
 const DSORTS = { odds: [['a', 'Size'], ['iso', 'Close date'], ['wp', 'Win odds']], won: [['a', 'Size'], ['iso', 'Close date']] };
-const ICONS = kv('more:c5,12,1.25,1;c12,12,1.25,1;c19,12,1.25,1|right:pM4 12h16m-7-7 7 7-7 7|back:pM20 12H4m7-7-7 7 7 7|down:pm6 9 6 6 6-6|chev:pm9 6 6 6-6 6|up:pM6 18 18 6M7 6h11v11|clock:c12,12,9;pM12 7v5l3 2|send:pm3 9 18-6-6 18-4-8-8-4Zm8 4L21 3|calendar:r3,5,18,16,2;pM7 3v4m10-4v4M3 10h18|tree:pM5 4v10q0 4 4 4h4M5 7h8;c16,7,3;c16,18,3|lock:r5,10,14,11,2;pM8 10V7a4 4 0 0 1 8 0v3m-4 5v2|sliders:pM4 7h5m4 0h7M4 17h10m4 0h2;c11,7,2;c16,17,2|check:pm5 12 5 5L20 6|done:c12,12,10;pm7 12 3 3 7-7|chart:pM2 18h20M4 15V9m4 6V6m4 9V3m4 12V6m4 9V9|swap:pM3 8h17l-4-4M21 16H4l4 4|restore:pM4 11a8 8 0 1 1 1 6M4 5v6h6|drag:pM12 5v14M7 8l-4 4 4 4M17 8l4 4-4 4|edit:pm4 16 13-13 4 4-13 13-5 1 1-5ZM14 6l4 4|close:pm6 6 12 12M18 6 6 18|note:r4,4,16,16,2;pM8 9h8M8 13h5|link:pM10 13a5 5 0 0 0 7.5.5l2-2a5 5 0 0 0-7-7l-1.5 1.5M14 11a5 5 0 0 0-7.5-.5l-2 2a5 5 0 0 0 7 7l1.5-1.5|plus:pM12 5v14M5 12h14');
 
 const arr = x => (Array.isArray(x) ? x : []);
 const obj = x => (x && typeof x === 'object' ? x : null);
@@ -55,7 +55,7 @@ const cap = s => (s ? s[0].toUpperCase() + s.slice(1) : '');
 const fw = s => str(s).split(/\s+/)[0] || '';
 const fmtPct = v => (v == null ? '—' : `${v.toFixed(1).replace(/\.0$/, '')}%`);
 const fmtPct1 = v => (v == null ? '—' : `${v.toFixed(1)}%`);
-const sNm = n => (n ? (n.ru ? n.l : fw(n.l)) : '');
+const sNm = n => { if (!n) return ''; const nm = splitPersonLabel(n.l, '')[0] || n.l; return n.ru ? nm : fw(nm); };
 const highConc = (s, cpct) => (cpct != null && cpct >= 25) || /(\d+(?:\.\d+)?)%\s+of\s+remaining/i.test(str(s)) && +RegExp.$1 >= 50;
 const fmtDelta = (v, u = '%') => (v == null ? '' : `${v > 0 ? '+' : (v < 0 ? '\u2212' : '')}${abs(v).toFixed(1).replace(/\.0$/, '')}${u}`);
 const fmtDays = v => (v == null ? '—' : `${round(v)}d`);
@@ -279,7 +279,7 @@ export function buildForecastModel(payload) {
       rs: pickA(outs.forecast_accuracy, diag.forecast_accuracy_rows),
     },
     hl: isO ? 'Team call' : (tier === 'manager' ? `${sNm(an) || 'Team'} ${an?.fb && !an?.sub ? 'fallback' : 'call'}` : 'Your call'),
-    ht, io, pkg: str(payload?.package?.name || engine),
+    ht, io, demo: payload?.demo_public === true, pkg: str(payload?.package?.name || engine),
   };
 }
 
@@ -321,7 +321,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
   const B = t => h('b', '', 0, t), E = (t, c = '') => h('em', c, 0, t), P = (t, c = '') => (t ? h('p', c, 0, t) : null);
   const V = (t, c = '') => S(cx('value', c), t), A = (...k) => D('actions', ...k), L = (...k) => D('list', ...k), R = (...k) => D('row', ...k);
   const FL = (...k) => D('flex', ...k), BW = (...k) => D('between wrap', ...k), GR = (...k) => D('grow', ...k), FCT = (...k) => D('facts', ...k);
-  const qs = s => stage.querySelector(s), by = k => m.bk.get(k), isOrg = () => m.tier === 'org', canOrgW = () => isOrg() && m.io, roViewer = () => isOrg() && !m.io;
+  const qs = s => stage.querySelector(s), by = k => m.bk.get(k), isOrg = () => m.tier === 'org', canOrgW = () => isOrg() && m.io, roViewer = () => isOrg() && !m.io, canTeam = () => notMl() && (canOrgW() || m.demo);
   const isFc = () => m.engine === 'forecast_call', isHf = () => m.engine === 'human_forecast', isMl = () => m.engine === 'ml_forecast', notMl = () => !isMl(), edN = () => by(eKey) || m.an;
   const canFocus = () => !view?.navigator?.userActivation || view.navigator.userActivation.isActive;
   const noMl = () => isMl() && (m.ml.st === 'cannot_compute' || (!m.ml.ok && m.ml.w === 0 && !m.ds.length));
@@ -348,7 +348,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     os.forEach(([v, t]) => { const o = h('option', '', { value: v }, t); if ('' + v === '' + val) o.selected = true; e.append(o); });
     return e;
   };
-  const mkN = (k, p, ru, l, rl, em = '') => ({ k, p, ru, l, rl, em });
+  const mkN = (k, p, ru, l, rl, em = '') => { const [nm, sg] = splitPersonLabel(l, ''); return { k, p, ru, l, nm, sg: lo(sg) === lo(rl) ? '' : sg, rl, em }; };
   const sdCur = d => sd.sm.get(d) || { wd: max(0, (sd.fW - d + 7) % 7), tm: sd.fT };
   const unmap = d => { const u = new Set(d.ns.map(x => lo(x.em)).filter(Boolean)); return m.hr.filter(r => r.email && !u.has(lo(r.email))); };
   const recs = () => (m.os.length ? [...m.os].sort((a, b) => b.ov - a.ov) : (m.top && m.top.k !== m.ak ? [m.top] : []));
@@ -420,27 +420,16 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       qP != null && svg('line', { x1: `${qP.toFixed(2)}%`, x2: `${qP.toFixed(2)}%`, y1: 0, y2: 12, stroke: vr('muted'), 'stroke-width': 1.5, 'stroke-dasharray': '2 2' })),
     Array.isArray(v) ? S('value', ...v) : (dl ? S('value', v, S('b-delta', dl)) : V(v)));
 
-  function ic(id, cls = 'ic') {
-    const sh = (ICONS[id] || '').split(';').filter(Boolean).map(t => {
-      const k = t[0], r = t.slice(1);
-      if (k === 'p') return pth(r);
-      const a = r.split(',');
-      return k === 'c' ? cir(a[0], a[1], a[2], a[3] && { fill: 'currentColor' })
-        : svg('rect', { x: a[0], y: a[1], width: a[2], height: a[3], rx: a[4] });
-    });
-    return svg('svg', { class: cls, width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.7, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, ...sh);
-  }
-
-  const stamp = () => svg('svg', { class: 'stamp', viewBox: '0 0 16 21', width: 16, height: 21 },
-    pth('M2.5 2 12 .5Q14.5 0 14.6 2.5L16 17q.1 2-2 2.2L4 20.6q-2 .3-2.3-2L0 4q-.2-1.6 2.5-2Z', 0, 0, { fill: '#C6F135' }),
-    pth('m9 4.3 2.4-.3-4 12.8L5 17Z', 0, 0, { fill: '#0C0E12' }));
+  const ic = (id, cls = 'ic') => svg('svg', { class: `${cls} ic-${id}`, viewBox: '0 0 24 24' }, svg('path'));
+  const stamp = () => svg('svg', { class: 'stamp', viewBox: '0 0 16 21' }, svg('path', { class: 'p1' }), svg('path', { class: 'p2' }));
+  const avDot = n => (n.ov ? 'bad' : (n.st || n.late ? 'warn' : (n.sub ? 'ok' : 'pend')));
 
   function rad(nm, os, sl, pf, cls = 'choices') {
     return h('div', cls, { role: 'radiogroup', ...al(nm) }, ...os.map((o, i) => {
       const ck = sl === o;
       const dot = pf === 'vote' ? svg('svg', { viewBox: '0 0 16 16' },
         cir(8, 8, 6, { stroke: 'currentColor', fill: 'none' }), ck && cir(8, 8, 3.5, { fill: 'currentColor' })) : null;
-      return btn(`${pf}${i}`, '', { role: 'radio', 'aria-checked': ck, tabindex: (sl || os[0]) === o ? 0 : -1 }, dot, o);
+      return btn(`${pf}${i}`, '', { role: 'radio', [K_AC]: ck, tabindex: (sl || os[0]) === o ? 0 : -1 }, dot, o);
     }));
   }
   const rTab = (nm, os, sl, pf) => rad(nm, os, sl, pf, 'radio');
@@ -460,7 +449,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     if (isHome()) {
       const ttl = selPkg ? btn('flows', 'flag-btn', al('Switch ForkOps view'), flagTitle(), ic('down')) : flagTitle();
       return D('mast between', D('flex flag', stamp(), ttl, m.mL && S(`${K_MT} long`, m.mL), m.mS && S(`${K_MT} short`, m.mS)),
-        FL(m.due && btn('schedule', 'time-link', al('View schedule'), D('flex deadline', ic('clock'), m.due)), openG && btn('goals', 'time-link goals-toolbar-button', al('Open goals'), 'Goals'), ib('options', 'More options', 'more')));
+        FL(m.due && btn('schedule', 'time-link', al('View schedule'), D('flex deadline', ic('clock'), m.due)), canTeam() && btn('setup_team', 'time-link team-toolbar-button', al(m.demo ? 'View team roster' : 'Edit team & schedule'), 'Team'), openG && btn('goals', 'time-link goals-toolbar-button', al('Open goals'), 'Goals'), ib('options', 'More options', 'more')));
     }
     return D('mast between', act(K_BK, stack.length ? stack[stack.length - 1][7] : pageLbl(homeScr()), K_BK, K_BK),
       FL(m.mL && S(K_MT, m.mL), ib(K_HM, 'Close', 'close')));
@@ -515,7 +504,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
   function dSortTabs(key, st) {
     return h('div', 'radio', { role: 'radiogroup', ...al('Sort deals') }, ...DSORTS[key].map(([c, lb]) => {
       const ck = st.by === c;
-      return btn(`dsort:${key}:${c}`, '', { role: 'radio', 'aria-checked': ck, tabindex: ck ? 0 : -1 }, `${lb}${ck ? (st.dir < 0 ? ' ↓' : ' ↑') : ''}`);
+      return btn(`dsort:${key}:${c}`, '', { role: 'radio', [K_AC]: ck, tabindex: ck ? 0 : -1 }, `${lb}${ck ? (st.dir < 0 ? ' ↓' : ' ↑') : ''}`);
     }));
   }
 
@@ -559,8 +548,8 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
   function dismissMlMenu(fb = false) {
     if (!mlMenu) return;
     const { list, b } = mlMenu;
-    mlMenu = null; list.remove(); b.setAttribute('aria-expanded', 'false');
-    if (fb) b.focus?.({ preventScroll: true });
+    mlMenu = null; list.remove(); b.setAttribute(K_AE, 'false');
+    if (fb) b.focus?.(PSC);
   }
 
   function mlView(base) {
@@ -902,9 +891,9 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     const els = (capR ? fl.slice(0, 10) : fl).map(n => {
       const ds = new Set([n.k]), st = [n.k];
       while (st.length) for (const c of cm.get(st.pop()) || []) if (!ds.has(c)) { ds.add(c); st.push(c); }
-      const po = [...(n.ru ? [['', 'Top level']] : []), ...ru.filter(r => !ds.has(r.k)).map(r => [r.k, r.l])];
-      return D('setup-row', inp(`sr:${n.k}`, n.rl, 'Level', 40), inp(`sn:${n.k}`, n.l, 'Name', 80), sel(`sp:${n.k}`, po, n.p || '', `Parent for ${n.l}`),
-        dp.get(n.k) || n.p ? ib(`srm:${n.k}`, `Archive ${n.l}`, 'close') : S('', ''));
+      const po = [...(n.ru ? [['', 'Top level']] : []), ...ru.filter(r => !ds.has(r.k)).map(r => [r.k, r.nm || r.l])];
+      return D('setup-row', createAvatar(document, n.nm || n.l, { sm: true }), inp(`sr:${n.k}`, n.rl, 'Level', 40), inp(`sn:${n.k}`, n.nm, 'Name', 60), inp(`ss:${n.k}`, n.sg, 'Segment', 50), sel(`sp:${n.k}`, po, n.p || '', `Parent for ${n.nm || n.l}`),
+        dp.get(n.k) || n.p ? ib(`srm:${n.k}`, `Archive ${n.nm || n.l}`, 'close') : S('', ''));
     });
     return [els.length ? els : [nt('No matching team members.')], ord.length, sQ ? `${fl.length} of ${ord.length}` : `${ord.length} people`, capR];
   }
@@ -1002,19 +991,19 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         if (mlMenu) return dismissMlMenu();
         const items = [
           ...[ml.hc && [0, 'Forecast', base && !activeSrv], [3, 'Open deals only', !base && !activeSrv]].filter(Boolean)
-            .map(([ci, lbl, ck]) => btn(`case:${ci}`, '', { role: 'menuitemradio', 'aria-checked': ck }, lbl, ck && ic('check'))),
-          ...srvScns.map(x => { const ck = m.actS === x.id; return btn(`scn:${x.id}`, '', { role: 'menuitemradio', 'aria-checked': ck }, x.title, ck && ic('check')); }),
+            .map(([ci, lbl, ck]) => btn(`case:${ci}`, '', { role: 'menuitemradio', [K_AC]: ck }, lbl, ck && ic('check'))),
+          ...srvScns.map(x => { const ck = m.actS === x.id; return btn(`scn:${x.id}`, '', { role: 'menuitemradio', [K_AC]: ck }, x.title, ck && ic('check')); }),
         ];
         const list = h('div', 'mlsw', { role: 'menu', ...al('Forecast basis') }, ...items);
         b.parentElement.append(list);
-        b.setAttribute('aria-expanded', 'true');
+        b.setAttribute(K_AE, 'true');
         mlMenu = { b, list };
-        if (canFocus()) list.querySelector('[aria-checked="true"]')?.focus?.({ preventScroll: true });
+        if (canFocus()) list.querySelector('[aria-checked="true"]')?.focus?.(PSC);
       };
       const scLbl = activeSrv ? activeSrv.title : d.scenario;
       let scEl = S(K_MT, scLbl);
       if (ml.hc || srvScns.length) {
-        const b = h('button', 'act', { type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'data-ml-scen': '1' }, scLbl, ic('down'));
+        const b = h('button', 'act', { type: 'button', 'aria-haspopup': 'menu', [K_AE]: 'false', 'data-ml-scen': '1' }, scLbl, ic('down'));
         b.addEventListener('click', () => openMenu(b));
         b.addEventListener('keydown', e => { if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); openMenu(b); } });
         scEl = S('mlsc', b);
@@ -1165,17 +1154,18 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         : (isFc
           ? [[scp ? 'Direct report' : (priMode ? 'Agenda priority' : 'Forecast'), ''], ['Won', ''], [callCol, ''], ['Model', ''], ['At risk', 'col-wide'], ['WoW Δ', 'col-wide'], ['', '']]
           : [[scp ? 'Direct report' : 'Forecast', ''], ['Won', ''], [callCol, ''], ['Model', ''], ['', '']]);
+      const canNd = !m.lk && !roViewer() && (scp ? scp.ks.some(k => k.ov || k.st) : m.os.length);
       return D('',
-        hd(scp ? scp.l : (isFc ? 'Call agenda & roll-up' : (isOrg() ? 'Team roll-up' : (m.an?.l || 'Roll-up'))), sb,
-          !m.lk && !roViewer() && (scp ? scp.ks.some(k => k.ov || k.st) : m.os.length) && act(K_ND, 'Nudge', K_SD)),
+        hd(scp ? splitPersonLabel(scp.l, '')[0] : (isFc ? 'Call agenda & roll-up' : (isOrg() ? 'Team roll-up' : (splitPersonLabel(m.an?.l || 'Roll-up', '')[0]))), sb,
+          (canTeam() || canNd) ? FL(canTeam() && sAct('setup_team', m.demo ? 'Team' : 'Edit team', 'tree'), canNd && act(K_ND, 'Nudge', K_SD)) : null),
         (lg || hasPri) && D('roll-filter between wrap',
           lg && rTab('Filter roll-up', tabs, tabs[flt], 'rflt'),
           hasPri && rTab('Order agenda', ['Hierarchy', 'Priority'], priMode ? 'Priority' : 'Hierarchy', 'rsort')),
         D(cx('roll cols', rollCls), ...hdrs.map(([t, c]) => S(c, t))),
         vis.length ? D('rows', ...vis.map(n => {
-          const cv = n.cs[cIdx] ?? n.ml, gV = n.q > 0 ? cv - n.q : null;
+          const cv = n.cs[cIdx] ?? n.ml, gV = n.q > 0 ? cv - n.q : null, [pn, seg] = splitPersonLabel(n.l, n.rl);
           return B2(`detail:${n.k}`, cx(`roll row level${flat ? 0 : n.lv}`, cx(rollCls, n.ru ? 'is-rollup' : '')),
-            S('who', priMode && S('pri-badge', `#${n.pri}`), B(n.l), E(rollSub(n, flat), n.ov || n.st ? 'warn' : (n.od < -0.5 ? 'watch' : (n.od > 0.5 ? 'good' : '')))),
+            S('who', createAvatar(document, pn, { dot: avDot(n) }), S('who-txt', h('b', '', 0, priMode && S('pri-badge', `#${n.pri}`), pn), seg && S('who-role', seg), E(rollSub(n, flat), n.ov || n.st ? 'warn' : (n.od < -0.5 ? 'watch' : (n.od > 0.5 ? 'good' : ''))))),
             V($(n.w)), V($(cv)), V($(n.p50)),
             ...(isHf ? [
               V(n.q > 0 ? $(n.q) : '—', 'col-wide'),
@@ -1200,8 +1190,9 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         n.p50 > 0 && ['Call vs. model ', $s(n.diff), '', n.diff > 0 ? 'good' : (n.diff < 0 ? 'watch' : '')],
         n.cr && ['Team sum ', $(n.cr[3])],
         n.cr && ['Judgment ', abs(n.od) >= 1 ? $s(n.od) : 'Matching team', '', n.od > 0 ? 'good' : (n.od < 0 ? 'bad' : '')]].filter(Boolean);
+      const [pn, seg] = splitPersonLabel(n.l, n.rl);
       return D('',
-        hd(n.l, `${n.rl} · ${n.sl}${n.fb && !n.sub ? ` · ${n.ru ? 'Team sum' : 'Closed won'} fallback` : ''}`, canE && !rV && act(`${K_ED}:${n.k}`, lr ? 'Add your read' : 'Edit call', K_ED)),
+        hd(pn, `${seg || n.rl} · ${n.sl}${n.fb && !n.sub ? ` · ${n.ru ? 'Team sum' : 'Closed won'} fallback` : ''}`, canE && !rV && act(`${K_ED}:${n.k}`, lr ? 'Add your read' : 'Edit call', K_ED)),
         fFacts(facts),
         D('trio block', ...LEVELS.map((l, i) => D('field', l, D('money', V($(n.cs[i])))))),
         stNote(n), rNote(n.p10, n.med, n.p90, n.sh, n.oc, n.ts), nt(n.nt),
@@ -1292,7 +1283,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
           nm && ['schedule', LBL_WS, 'calendar'],
           nm && ['notes', LBL_FN, 'note', m.ins.length ? `${m.ins.length}` : ''],
           nm && !ro && ['thread', 'Link Claude thread', 'link', m.th ? 'Linked' : 'Set once'],
-          ow && nm && ['setup_team', 'Team & schedule', 'tree', m.hm === 'auto_derived' ? 'Setup' : `${new Set(m.ns.map(n => n.lv)).size} layers`],
+          canTeam() && ['setup_team', m.demo ? 'Team roster' : 'Team & schedule', 'tree', m.hm === 'auto_derived' ? 'Setup' : `${new Set(m.ns.map(n => n.lv)).size} layers`],
           openG && ['goals', 'Goals & quotas', 'sliders', m.ml.q ? $(m.ml.q) : 'Set'],
           (ow || m.lk) && nm && [m.lk ? 'recap' : K_LK, m.lk ? 'Locked recap' : lkLbl(), K_LK],
           O.keys(saved).length && ['saved', 'Saved changes', K_DN],
@@ -1411,9 +1402,21 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         nt(`Finished ${dA} ${dW}. ${OWN_R}`), ft(act(K_HM, 'View snapshot', K_LK)));
     },
     setup_team() {
+      if (m.demo) {
+        return D('',
+          hd('Team roster', `${m.ns.length} people · ${new Set(m.ns.map(n => n.lv)).size} layers`, openG && sAct('goals', 'Goals', 'sliders')),
+          D('demo-banner', 'Read-only demo roster · Connect HubSpot to customize org & schedule.'),
+          D('rows', ...m.ns.map(n => {
+            const [pn, seg] = splitPersonLabel(n.l, n.rl);
+            return D(cx(`roster-row row level${n.lv}`, n.ru ? 'is-rollup' : ''),
+              S('who', createAvatar(document, pn, { dot: avDot(n) }), S('who-txt', B(pn), seg && S('who-role', seg))),
+              S('roster-meta', n.ru ? pl(n.ct, 'report') : (n.q > 0 ? $(n.q) : n.rl)));
+          })),
+          A(sAct(K_BK, 'Back', K_BK, K_LF), openG && okB('goals', 'View goals', 'sliders')));
+      }
       if (!sd) initSd();
       const [els, tot, cntT, capR] = sdRows(sd), un = unmap(sd), uV = exp.sunmapall || un.length <= 6 ? un : un.slice(0, 6);
-      return D('', hd('Your forecast team', 'Edit layers or archive reps safely.'),
+      return D('', hd('Your forecast team', 'Edit layers, segments, or archive reps safely.', openG && sAct('goals', 'Goals', 'sliders')),
         rTab('Team shape', PRESETS, PRESETS[sd.pre], 'spreset'),
         D('between wrap tool-row', sAct('saddmgr', 'Add leader', 'plus'), sAct('ask_org', 'Paste org chart in Claude', 'up')),
         un.length && SEC('block',
@@ -1421,6 +1424,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
           L(...uV.map((r, i) => R(GR(B(sdn(r)), E(`${r.email}${r.open_deal_count ? ` · ${r.open_deal_count} open` : ''}`)), sAct(`saddrep:${i}`, 'Add', 'plus')))),
           moreB(un.length > 6 && !exp.sunmapall, 'sunmapall', un.length)),
         tot > 10 && D('search-bar', inp('sflt', sQ, 'Filter team…', 60, 'Filter team'), S(`${K_MT} setup-count`, cntT)),
+        D('setup-cols', ...'|Level|Name|Segment|Reports to|'.split('|').map(x => S('', x))),
         D('rows setup-rows', ...els), D('setup-more', moreB(capR, 'sallnodes', tot)),
         errP(), A(cancelB(), okB('setup_schedule', 'Next: Schedule')));
     },
@@ -1468,7 +1472,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     stage.replaceChildren(D(cx('panel', NARROW_SCR.test(scr) ? 'panel--narrow' : ''), busy && (scr === 'flows' || scr === 'scenario') && D('load-bar'), mast(), isHome() ? body : D('contents', body)));
     if (f && canFocus()) {
       const e = (typeof f === 'string' && [...stage.querySelectorAll('button')].find(b => b.dataset.go === f)) || qs('h2') || qs('button');
-      if (e) { if (e.tagName === 'H2') e.tabIndex = -1; e.focus?.({ preventScroll: true }); }
+      if (e) { if (e.tagName === 'H2') e.tabIndex = -1; e.focus?.(PSC); }
     }
     rCtx();
   }
@@ -1558,7 +1562,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     }), d0 = ls[0] || { due_weekday: sd.fW, due_time_local: sd.fT };
     if (!await write('configure', {
       title: sd.ti, cadence: sd.cad, final_due_weekday: d0.due_weekday, final_due_time_local: d0.due_time_local, timezone: sd.tz, layer_schedules: ls,
-      nodes: sd.ns.map(n => ({ node_key: n.k, parent_key: n.p || null, node_type: n.ru ? 'rollup' : 'rep', display_name: str(n.l || n.k), layer_label: str(n.rl || 'AE'), ...(n.em ? { owner_email: n.em } : {}), is_active: true })),
+      nodes: sd.ns.map(n => { const nm = str(n.nm || n.l || n.k), sg = str(n.sg), rl = str(n.rl || 'AE'); return { node_key: n.k, parent_key: n.p || null, node_type: n.ru ? 'rollup' : 'rep', display_name: sg && lo(sg) !== lo(rl) ? `${nm} · ${sg}` : nm, layer_label: rl, ...(n.em ? { owner_email: n.em } : {}), is_active: true }; }),
     }, 'Setup failed.')) return;
     sd = null; notice = 'Team & schedule saved.'; reset(); paint(true);
     void sync(true);
@@ -1597,7 +1601,8 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     lTrig = '';
     const ix = key.indexOf(':'), a = ix === -1 ? key : key.slice(0, ix), g = ix === -1 ? '' : key.slice(ix + 1);
     if (m.lk && /^(?:save|edit|nudge|seal|lock)$/.test(a)) return;
-    if (roViewer() && /^(?:save|edit|nudge|seal|lock|setup_team|setup_schedule|save_setup|thread|save_thread|send_nudge|send_all_nudge)$/.test(a)) return;
+    if (roViewer() && /^(?:save|edit|nudge|seal|lock|setup_schedule|save_setup|thread|save_thread|send_nudge|send_all_nudge|saddmgr|saddrep|saddall|srm)$/.test(a)) return;
+    if (a === 'setup_team' && !canTeam()) return;
     if (/^(?:nall|oddsall|sunmapall|sallnodes|accall|ledall|wonall)$/.test(a)) { exp[a] = 1; return paint(); }
     const pm = /^(vote|itag|rflt|rsort|lflt|nflt|spreset|channel|target)(\d+)$/.exec(a);
     if (pm) {
@@ -1727,9 +1732,9 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       return;
     }
     if (sd && nm) {
-      const [p, k] = nm.split(':'), mf = { sr: 'rl', sn: 'l', sp: 'p' }[p];
+      const [p, k] = nm.split(':'), mf = { sr: 'rl', sn: 'nm', ss: 'sg', sp: 'p' }[p];
       if (p === 'scad' || p === 'stz') return void (sd[p === 'scad' ? 'cad' : 'tz'] = val);
-      if (mf) { const nd = sd.ns.find(x => x.k === k), nv = p === 'sp' ? (val || null) : val; if (nd && nd[mf] !== nv) { nd[mf] = nv; if (p === 'sp') paint(); } return; }
+      if (mf) { const nd = sd.ns.find(x => x.k === k), nv = p === 'sp' ? (val || null) : val; if (nd && nd[mf] !== nv) { nd[mf] = nv; if (p === 'sn' || p === 'ss') nd.l = nd.sg ? `${nd.nm} · ${nd.sg}` : nd.nm; if (p === 'sp') paint(); } return; }
       if (p === 'swd' || p === 'stm') { const c = sdCur(+k); c[p === 'swd' ? 'wd' : 'tm'] = p === 'swd' ? +val : val; return void sd.sm.set(+k, c); }
     }
     if (nm === 'why') { const d = curD(); if (d) vds[d.id] = { ...(vds[d.id] || { v: '' }), why: val, dirty: true }; dirty = true; return clrErr(); }
@@ -1778,7 +1783,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       if (/^(?:ArrowUp|ArrowDown|Home|End)$/.test(k)) {
         e.preventDefault();
         const bs = [...mlMenu.list.children];
-        bs[k === 'Home' ? 0 : (k === 'End' ? bs.length - 1 : 1 - max(0, bs.indexOf(document.activeElement)))]?.focus?.({ preventScroll: true });
+        bs[k === 'Home' ? 0 : (k === 'End' ? bs.length - 1 : 1 - max(0, bs.indexOf(document.activeElement)))]?.focus?.(PSC);
       }
       return;
     }
@@ -1818,6 +1823,8 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
 
   return {
     setView(v) { if (!dead) { stack = []; scr = viewScr(v); inM = scr === K_MD || scr === 'stages'; clr(); paint(); } },
+    canTeam: () => !dead && canTeam(),
+    openTeam() { if (dead || !canTeam()) return false; go('setup_team', true); return true; },
     updatePayload(p) { if (!dead) { m = buildForecastModel(p); paint(); } },
     destroy() { dead = true; activeClr = null; dismissMlMenu(); ro?.disconnect?.(); evs('remove'); document.removeEventListener('keydown', onKey); document.removeEventListener('pointerdown', onOutMl, true); document.removeEventListener('focusin', onOutMl, true); bCls(false); root.remove(); },
   };

@@ -800,8 +800,14 @@ button.fo-sample-flag::after {
     font-size: 13px;
   }
   & .rep .line {
-    flex-wrap: wrap;
-    gap: 6px;
+    flex-wrap: nowrap;
+    gap: 8px;
+    min-width: 0;
+  }
+  & .rep .line > span:not(.fo-av):not(.import) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   & .import {
     font-size: 10px;
@@ -906,7 +912,11 @@ button.fo-sample-flag::after {
     display: block;
   }
   & .hierarchy .treeHead {
-    padding: 13px 0 11px;
+    padding: 13px 0 8px;
+  }
+  & .hierarchy .treeHint {
+    margin: -2px 0 10px;
+    font-size: 12px;
   }
   & .treeHead h2 {
     font-size: 15px;
@@ -920,14 +930,31 @@ button.fo-sample-flag::after {
     font-weight: 550;
   }
   & .nodeLabel {
-    gap: 7px;
-    flex-wrap: wrap;
-    line-height: 18px;
+    gap: 8px;
+    flex-wrap: nowrap;
+    align-items: center;
+    line-height: 17px;
     min-width: 0;
+    text-align: left;
+  }
+  & .nodeTxt {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: 1px;
+  }
+  & .nodeTxt > span:first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   & .nodeLabel .small {
-    font-size: 12px;
+    font-size: 11.5px;
+    line-height: 14px;
     font-weight: 400;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   & .treeline .auto {
     text-align: right;

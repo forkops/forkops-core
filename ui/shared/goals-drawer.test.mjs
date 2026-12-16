@@ -1099,4 +1099,40 @@ test('PR 4 regressions: clean reopen loading state, HubSpot live revert/pill acc
   assert.equal(d3.mount.querySelector('.source').textContent, 'Sum of quotas');
   assert.equal(d3.mount.querySelector('.num.big').placeholder, 'Auto-sum');
   dr3.destroy();
+
+  // 4) v1.1.1: Org quotas & Rep quotas render modern .fo-av--sm avatars, split Name/Segment cleanly, and wire Manage team link
+  const d4 = makeDom();
+  let teamClicks = 0;
+  const dr4 = createGoalsDrawer(d4.doc, d4.mount, {
+    canOpenTeam: () => true,
+    onOpenTeam: () => { teamClicks += 1; },
+  });
+  await dr4.open({
+    initialPayload: makeOwnerPayload({
+      supports_hierarchy: true,
+      hierarchy: {
+        mode: 'multi_layer',
+        program_slug: 'default',
+        nodes: [{
+          node_id: 'n1', node_key: 'vp_comm', parent_node_key: null,
+          display_name: 'Ellis Park · Commercial & Strategic', role_label: 'VP',
+          node_type: 'manager', explicit_target: 2600000, auto_sum: 1200000, effective_target: 2600000, buffer_delta: 1400000,
+          children: [{
+            node_id: 'n2', node_key: 'rep_1', parent_node_key: 'vp_comm',
+            display_name: 'Maya Chen', role_label: 'AE', node_type: 'rep', owner_email: 'maya@acme.com',
+            explicit_target: 1200000, auto_sum: null, effective_target: 1200000, buffer_delta: null, children: [],
+          }],
+        }],
+      },
+    }),
+  });
+  assert.equal(d4.mount.querySelector('.nodeLabel .fo-av--sm .fo-av-t')?.textContent, 'EP');
+  assert.equal(d4.mount.querySelector('.nodeTxt > span:first-child')?.textContent, 'Ellis Park');
+  assert.equal(d4.mount.querySelector('.nodeTxt .small')?.textContent, 'Commercial & Strategic');
+  const mBtn = [...d4.mount.querySelectorAll('.treeHead button')].find((b) => b.textContent.includes('Manage team'));
+  assert.ok(mBtn, 'Manage team button must appear in Org quotas header when canOpenTeam() is true');
+  mBtn.click();
+  assert.equal(teamClicks, 1);
+  assert.equal(dr4.isOpen(), false, 'Clicking Manage team must close clean drawer and open Team view');
+  dr4.destroy();
 });

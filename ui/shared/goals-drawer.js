@@ -1,6 +1,6 @@
 // Zero-dependency Native Goals Drawer for ForkOps MCP Apps (get_goals_drawer / save_goals_slice).
 import { currencySymbol } from './currency.js';
-import { btn as dBtn, el as dEl, on } from './dom.js';
+import { btn as dBtn, createAvatar, el as dEl, on, splitPersonLabel } from './dom.js';
 import { copyTextToClipboard, errDetail } from './format.js';
 
 const [N, SEP, TM, CW, RPS, AH, MT, MD, PR, AT, KD, TL, ST, BE, HI, QT, SCLS, METL, TTR, TR, SUBC, AEXP, AINV, PD, RVH, TMB, HIER, ASUM, HS, DSC, RST, EMP, ENT, CLK, ESC, CUST, STAT, FLD, TH, CG, LBL, CELL, REP, ADD, NONE, PTH] =
@@ -360,17 +360,18 @@ export function createGoalsDrawer(doc, mountEl, o = {}) {
       if (hier) {
         const pane = div('orglist scroll');
         const addN = (n, lvl) => {
-          const [nk, name, role, lf, key, kids0] = n, isO = branches.has(nk);
-          const lbl = div(`${LN} nodeLabel`, sp(0, name), !lf && role && sp(SM, role));
+          const [nk, name, role, lf, key, kids0] = n, isO = branches.has(nk), [pn, seg] = splitPersonLabel(name, role);
+          const lbl = div(`${LN} nodeLabel`, createAvatar(doc, pn, { sm: true }), div('nodeTxt', sp(0, pn), !lf && seg && sp(SM, seg)));
           const tog = lf ? lbl : btn(`${LN} treeBtn`, () => { isO ? branches.delete(nk) : branches.add(nk); render(); }, { [AEXP]: isO }, ic(isO ? 2 : 1), lbl);
           tog.style.paddingLeft = `${Math.min(5, lvl) * 14 + (lf ? 21 : 0)}px`;
-          const row = div('row treeline', tog, sp(`auto ${M2}`), field(key, `${name} quota`, CELL));
+          const row = div('row treeline', tog, sp(`auto ${M2}`), field(key, `${pn} quota`, CELL));
           lf || (row._k = nk);
           pane.append(row);
           if (!lf && isO) for (const c of kids0) addN(c, lvl + 1);
         };
         for (const r of tree) addN(r, 0);
-        sec = div(`ruled ${HIER}`, div(`${LN} treeHead`, ic(16), el('h2', 0, 'Org quotas'), sp(`push ${SM}`, 'Leave a manager blank to use the sum.')), pane);
+        const tmBtn = o.onOpenTeam && (!o.canOpenTeam || o.canOpenTeam()) && (canEd || isDemo) && btn(`${LK} push`, () => askGuard(() => { closeNow(); o.onOpenTeam(); }, 'Leave unsaved goals'), isDemo ? 'View team' : 'Manage team', ic(1));
+        sec = div(`ruled ${HIER}`, div(`${LN} treeHead`, ic(16), el('h2', 0, 'Org quotas'), tmBtn || sp(`push ${SM}`, 'Leave a manager blank to use the sum.')), tmBtn && el('p', `${SM} treeHint`, 'Leave a manager blank to use the sum.'), pane);
       } else {
         sec = fold(RPS, 10, 'Rep quotas', '', () => {
           const tot = data.total_owner_count || ow.length, ul = div('replist scroll');
@@ -383,7 +384,7 @@ export function createGoalsDrawer(doc, mountEl, o = {}) {
               const cb0 = ico(4, `Clear ${nm}`, editOr('clear_rep', () => { const rv = hd && !oSt(x)[2] && x[6] != Z; undoStage(k, `${nm} ${rv ? 'reverted to HubSpot' : 'cleared'}`, rv ? RVH : hd ? TMB : Z); }));
               cb0.hidden = v == Z;
               const bdg = hs && sp(`import ${M2}`, 'HubSpot');
-              return div('rep row', div(LN, nm, bdg), sp(`${MN} prior`, fmt(x[2], u0, 1)), field(k, `${nm} quota`, CELL, hd, v, cb0, bdg, x[6]), div('remove', cb0));
+              return div('rep row', div(LN, createAvatar(doc, nm, { sm: true }), sp(0, nm), bdg), sp(`${MN} prior`, fmt(x[2], u0, 1)), field(k, `${nm} quota`, CELL, hd, v, cb0, bdg, x[6]), div('remove', cb0));
             }) : [div(EMP, 'No matching owners. Try a different name.')], 1);
             ul.scrollTop = 0;
           };

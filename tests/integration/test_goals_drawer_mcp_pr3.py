@@ -1026,3 +1026,61 @@ def test_pr3_zero_cold_start_circular_imports():
             check=False,
         )
         assert proc.returncode == 0, f"Cold-start import failed for {stmt!r}:\n{proc.stderr}"
+
+
+def test_pr3_hierarchy_splits_combined_name_and_segment_without_duplication(pg_database_url: str):
+    """Combined 'Name · Segment' display_name splits cleanly into display_name and role_label."""
+    pool = ConnectionPool(pg_database_url, max_size=4)
+    team_id = uuid4()
+    try:
+        with pool.transaction(read_only=False) as conn:
+            Store(conn, team_id).ensure_workspace(name="Split Label Org", timezone="America/Chicago")
+            conn.execute(
+                "INSERT INTO public.workspace_semantic_profile (team_id, fiscal_year_start_month, default_pipeline_id) VALUES (%s, 2, 'default')",
+                (team_id,),
+            )
+            prog_id = uuid4()
+            conn.execute(
+                "INSERT INTO public.forecast_programs (team_id, program_id, slug, title, pipeline_id) VALUES (%s, %s, 'default', 'Sales', 'default')",
+                (team_id, prog_id),
+            )
+            nids = {k: uuid4() for k in ("cro", "vp_comm", "rep_maya")}
+            for nk, pk, depth, lbl, nt, dn, em in (
+                ("cro", None, 0, "CRO", "rollup", "Dana Voss · CRO", "cro@split-label.test"),
+                ("vp_comm", "cro", 1, "VP", "rollup", "Ellis Park · Commercial & Strategic", "vp@split-label.test"),
+                ("rep_maya", "vp_comm", 2, "AE", "rep", "Maya Chen", "maya@split-label.test"),
+            ):
+                conn.execute(
+                    """
+                    INSERT INTO public.forecast_hierarchy_nodes (
+                        team_id, program_id, node_id, node_key, parent_node_id,
+                        layer_depth, layer_label, node_type, display_name, owner_email
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (team_id, prog_id, nids[nk], nk, nids[pk] if pk else None, depth, lbl, nt, dn, em),
+                )
+        server = create_server(
+            auth_provider=LocalSingleTenantAuthProvider(
+                team_id=team_id, actor_role="owner", actor_email="owner@split-label.test", pool=pool
+            )
+        )
+        drawer = _call(
+            server,
+            "get_goals_drawer",
+            {"package_name": "human_forecast", "period": "FY27 Q4"},
+        ).structured_content
+        roots = drawer["hierarchy"]["nodes"]
+        assert roots[0]["display_name"] == "Dana Voss"
+        assert roots[0]["role_label"] == "CRO"
+        vp = roots[0]["children"][0]
+        assert vp["display_name"] == "Ellis Park"
+        assert vp["role_label"] == "Commercial & Strategic"
+        rep = vp["children"][0]
+        assert rep["display_name"] == "Maya Chen"
+        assert rep["role_label"] == "AE"
+    finally:
+        with pool.transaction(read_only=False) as conn:
+            conn.execute("DELETE FROM public.forecast_hierarchy_nodes WHERE team_id = %s", (team_id,))
+            conn.execute("DELETE FROM public.forecast_programs WHERE team_id = %s", (team_id,))
+            conn.execute("DELETE FROM public.workspaces WHERE team_id = %s", (team_id,))
+        pool.close()
