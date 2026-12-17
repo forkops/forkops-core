@@ -165,17 +165,20 @@ def test_mcp_full_postgres_lifecycle_goals_visibility_and_rbac(pg_database_url: 
         renamed = _call(owner_server, "rename_package", {"package": "acme_forecast", "title": "Acme Board Forecast"}).structured_content
         assert renamed["title"] == "Acme Board Forecast"
 
-        # Grant Viewer access to Maya with owner_email row_scope -> Maya can run fork, cannot patch/fork!
+        # Grant Viewer access to Maya with owner_email row_scope (requires confirmation_token per F-02)
+        grant_args = {
+            "package": "acme_forecast",
+            "action": "add",
+            "email": "maya@acme.com",
+            "role": "viewer",
+            "row_scope": {"owner_email": "maya@acme.com"},
+        }
+        grant_prompt = _call(owner_server, "manage_package_access", grant_args).structured_content
+        assert grant_prompt["requires_confirmation"] is True
         grant = _call(
             owner_server,
             "manage_package_access",
-            {
-                "package": "acme_forecast",
-                "action": "add",
-                "email": "maya@acme.com",
-                "role": "viewer",
-                "row_scope": {"owner_email": "maya@acme.com"},
-            },
+            {**grant_args, "confirmation_token": grant_prompt["confirmation_token"]},
         ).structured_content
         assert grant["member"]["email"] == "maya@acme.com"
         assert grant["member"]["row_scope"] == {"owner_email": "maya@acme.com"}
@@ -228,24 +231,27 @@ def test_mcp_postgres_configurable_forecast_category_labels_and_worst_case_alias
         )
         owner_server = create_server(auth_provider=owner_auth)
 
-        # 1. Configure program with custom labels ["Worst Case", "Commit", "Best Case"]
+        # 1. Configure program with custom labels ["Worst Case", "Commit", "Best Case"] (2-step confirm per F-02)
+        cfg_args = {
+            "action": "configure",
+            "program": "default",
+            "payload": {
+                "title": "Sales Forecast",
+                "cadence": "weekly",
+                "timezone": "America/Chicago",
+                "category_labels": ["Worst Case", "Commit", "Best Case"],
+                "nodes": [
+                    {"node_key": "cro", "parent_key": None, "node_type": "rollup", "display_name": "Dana Voss · CRO", "layer_label": "CRO", "owner_email": "cro@acme.com"},
+                    {"node_key": "maya", "parent_key": "cro", "node_type": "rep", "display_name": "Maya Chen · West", "layer_label": "AE", "owner_email": "maya@acme.com"},
+                ],
+            },
+        }
+        cfg_prompt = _call(owner_server, "manage_forecast", cfg_args).structured_content
+        assert cfg_prompt["requires_confirmation"] is True
         cfg = _call(
             owner_server,
             "manage_forecast",
-            {
-                "action": "configure",
-                "program": "default",
-                "payload": {
-                    "title": "Sales Forecast",
-                    "cadence": "weekly",
-                    "timezone": "America/Chicago",
-                    "category_labels": ["Worst Case", "Commit", "Best Case"],
-                    "nodes": [
-                        {"node_key": "cro", "parent_key": None, "node_type": "rollup", "display_name": "Dana Voss · CRO", "layer_label": "CRO", "owner_email": "cro@acme.com"},
-                        {"node_key": "maya", "parent_key": "cro", "node_type": "rep", "display_name": "Maya Chen · West", "layer_label": "AE", "owner_email": "maya@acme.com"},
-                    ],
-                },
-            },
+            {**cfg_args, "confirmation_token": cfg_prompt["confirmation_token"]},
         ).structured_content
         assert cfg["program"]["category_labels"] == ["Worst Case", "Commit", "Best Case"]
 

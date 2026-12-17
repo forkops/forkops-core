@@ -778,15 +778,15 @@ def test_pr2_hierarchy_overrides_auto_sum_and_scoped_manager(pg_conn: psycopg.Co
     assert mgr_nodes["maya"]["quota"] == 1_100_000.0
     assert mgr_nodes["sam"]["quota"] == 1_100_000.0
 
-    # 3) Unscoped non-owner viewer (maya@hier.test, row_scope={}): ZERO manager custom targets & ZERO peer rep quotas!
+    # 3) Unscoped non-owner viewer (maya@hier.test, row_scope={}): F-12 strictly scopes non-owners
+    #    to their own hierarchy node + downward subtree (NEVER org tier, ZERO peer nodes/rationales)!
     unscoped_viewer = Reader(pg_conn, team_id, actor_role="viewer", actor_email="maya@hier.test")
     hf_unscoped = compute_human_forecast(unscoped_viewer, params={"period": "FY27 Q4"}, as_of="2026-11-18")
+    unscoped_summary = _output_rows(hf_unscoped, "rollup_summary")[0]
+    assert unscoped_summary["actor_scope_tier"] == "rep"
     unscoped_nodes = {r["node_key"]: r for r in _output_rows(hf_unscoped, "hierarchy_rollup")}
+    assert set(unscoped_nodes.keys()) == {"maya"}
     assert unscoped_nodes["maya"]["quota"] == 1_100_000.0
-    assert unscoped_nodes["sam"]["quota"] == 0.0
-    assert unscoped_nodes["jo"]["quota"] == 0.0
-    assert unscoped_nodes["west_dir"]["quota"] == 0.0
-    assert unscoped_nodes["east_mgr"]["quota"] == 1_100_000.0  # only Maya's own quota, NEVER east_mgr's $2.5M override!
 
     # 4) Clear explicit org team target -> auto-sums cleanly to manager rollup ($4.6M), never double-counting!
     save_goals_slice(

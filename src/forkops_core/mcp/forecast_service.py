@@ -16,6 +16,7 @@ from psycopg.types.json import Jsonb
 from forkops_core.db.reader import QueryError
 from forkops_core.observability.db_tls import connect_postgres
 from forkops_core.packages.access import AccessDeniedError
+from forkops_core.packages.access import require_attributed_actor as _require_attributed_actor
 from forkops_core.packages.access import require_owner as _require_actor_owner
 from forkops_core.packages.engine_helpers import (
     fiscal_quarter_label,
@@ -91,15 +92,34 @@ class _PackageAccessShim:
         )
 
     @staticmethod
+    def require_attributed(reader, *, action: str = "perform this action") -> _AccessCtx:
+        actor = getattr(reader, "actor", None)
+        if actor is not None:
+            _require_attributed_actor(actor, action=action)
+            return _AccessCtx(role=actor.actor_role, user_id=actor.actor_user_id, email=actor.actor_email)
+        email = getattr(reader, "actor_email", None)
+        uid = getattr(reader, "user_id", None)
+        if not (isinstance(email, str) and email.strip()) and uid is None:
+            raise AccessDeniedError(
+                f"An attributed actor identity (actor_email or actor_user_id) is required to {action}."
+            )
+        return _AccessCtx(
+            role=str(getattr(reader, "actor_role", "owner") or "owner"),
+            user_id=uid,
+            email=email,
+        )
+
+    @staticmethod
     def require_owner(reader, *, action: str = "perform this action") -> _AccessCtx:
         actor = getattr(reader, "actor", None)
         if actor is not None:
             _require_actor_owner(actor, action=action)
+            _require_attributed_actor(actor, action=action)
             return _AccessCtx(role=actor.actor_role, user_id=actor.actor_user_id, email=actor.actor_email)
         role = str(getattr(reader, "actor_role", "owner") or "owner")
         if role != "owner":
             raise AccessDeniedError(f"Only workspace owners can {action}.")
-        return _AccessCtx(role=role, user_id=getattr(reader, "user_id", None), email=getattr(reader, "actor_email", None))
+        return _PackageAccessShim.require_attributed(reader, action=action)
 
 
 package_access = _PackageAccessShim()
@@ -110,6 +130,7 @@ VALID_SUBMISSION_KINDS: frozenset[str] = frozenset({"submission", "assessment"})
 VALID_ACTIONS: frozenset[str] = frozenset({"configure", "submit", "lock", "link_thread", "nudge"})
 VALID_INSIGHT_TAGS: frozenset[str] = frozenset({"competitor", "pricing", "product", "timing", "general"})
 MAX_BULK_NUDGE_BATCH = 60
+MAX_FORECAST_AMOUNT = Decimal("100000000000000")  # < 10^14, matching MAX_ABS_GOAL_AMOUNT (F-13)
 
 
 def _parse_money_opt(value: Any, field: str) -> Decimal | None:
@@ -124,6 +145,8 @@ def _parse_money_opt(value: Any, field: str) -> Decimal | None:
         raise QueryError(f"{field} must be a valid numeric amount.") from None
     if not d.is_finite() or d < ZERO:
         raise QueryError(f"{field} must be a finite non-negative amount.")
+    if d >= MAX_FORECAST_AMOUNT:
+        raise QueryError(f"{field} must be less than 100 trillion (1e14).")
     return d
 
 
@@ -693,7 +716,8 @@ def _get_or_create_cycle(
     now_dt: datetime,
     fy_start_month: int,
     create_if_missing: bool = True,
-) -> dict[str, Any]:
+    return_none_if_missing: bool = False,
+) -> dict[str, Any] | None:
     tz = resolve_zone(prog.get("timezone"))
     sched = resolve_active_cycle_schedule(
         prog,
@@ -720,6 +744,8 @@ def _get_or_create_cycle(
         if existing is not None:
             return existing
         if not create_if_missing:
+            if return_none_if_missing:
+                return None
             raise QueryError(f"Forecast cycle {fp} / {ck} not found.")
         cyc = {
             "cycle_id": uuid4(),
@@ -750,6 +776,8 @@ def _get_or_create_cycle(
     if row is not None:
         return dict(row)
     if not create_if_missing:
+        if return_none_if_missing:
+            return None
         raise QueryError(f"Forecast cycle {fp} / {ck} not found.")
     inserted = reader.conn.execute(
         """INSERT INTO public.forecast_cycles
@@ -879,10 +907,11 @@ def submit_forecast(
     submission_kind: str | None = None,
     expected_version: int | None = None,
     allow_locked_override: bool = False,
+    enforce_server_source: bool = False,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Submit or update a rep, manager, or leader forecast call for a cycle (append-only versioned)."""
-    ctx = package_access.resolve_workspace_access(reader)
+    ctx = package_access.require_attributed(reader, action="submitting forecasts")
     slug = str(program or "default").strip().lower()
     prog, nodes = _load_program_and_nodes(reader, slug)
 
@@ -932,10 +961,14 @@ def submit_forecast(
     bc_d = _parse_money_opt(best_case_amount, "best_case_amount")
     _validate_forecast_ordering(commit_d, ml_d, bc_d, labels=cat_labels)
 
-    raw_source = source if source not in (None, "") else ("call_override" if clean_kind == "assessment" else "human_mcp")
-    clean_source = str(raw_source).strip().lower()
-    if clean_source not in VALID_SOURCES:
-        raise QueryError(f"source must be one of: {', '.join(sorted(VALID_SOURCES))}.")
+    if enforce_server_source:
+        # F-38: Derive provenance server-side for MCP calls; never trust caller-supplied source labels.
+        clean_source = "call_override" if clean_kind == "assessment" else "human_mcp"
+    else:
+        raw_source = source if source not in (None, "") else ("call_override" if clean_kind == "assessment" else "human_mcp")
+        clean_source = str(raw_source).strip().lower()
+        if clean_source not in VALID_SOURCES:
+            raise QueryError(f"source must be one of: {', '.join(sorted(VALID_SOURCES))}.")
 
     verdicts_provided = deal_verdicts is not None
     clean_verdicts = _validate_deal_verdicts(deal_verdicts)
@@ -967,11 +1000,32 @@ def submit_forecast(
     profile = load_engine_semantic_profile(reader)
     fy_start_month = int(profile.get("fiscal_year_start_month") or DEFAULT_FY_START_MONTH)
 
+    # F-13: Non-owners may submit strictly to the active open cycle (cannot create/backdate
+    # arbitrary historical or future cycles).
+    eff_fiscal_period = fiscal_period
+    eff_cycle_key = cycle_key
+    if not is_owner:
+        tz_chk = resolve_zone(prog.get("timezone"))
+        active_sched = resolve_active_cycle_schedule(
+            prog,
+            as_of_date=now_dt.astimezone(tz_chk).date(),
+            fy_start_month=fy_start_month,
+        )
+        req_fp = (fiscal_period or "").strip()
+        req_ck = (cycle_key or "").strip()
+        if (req_fp and req_fp != active_sched.fiscal_period) or (req_ck and req_ck != active_sched.cycle_key):
+            raise AccessDeniedError(
+                f"Only workspace owners may submit forecasts outside the active open cycle "
+                f"({active_sched.fiscal_period} / {active_sched.cycle_key})."
+            )
+        eff_fiscal_period = active_sched.fiscal_period
+        eff_cycle_key = active_sched.cycle_key
+
     cycle = _get_or_create_cycle(
         reader,
         prog=prog,
-        fiscal_period=fiscal_period,
-        cycle_key=cycle_key,
+        fiscal_period=eff_fiscal_period,
+        cycle_key=eff_cycle_key,
         now_dt=now_dt,
         fy_start_month=fy_start_month,
         create_if_missing=True,
@@ -1291,7 +1345,7 @@ def link_claude_thread(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Save or clear a user's standing Claude thread/project URL for weekly check-in reminders."""
-    ctx = package_access.resolve_workspace_access(reader)
+    ctx = package_access.require_attributed(reader, action="linking Claude check-in threads")
     slug = str(program or "default").strip().lower()
     prog, nodes = _load_program_and_nodes(reader, slug)
 
@@ -1681,14 +1735,14 @@ def prepare_nudge_forecast(
     custom_note: str | None = None,
     fiscal_period: str | None = None,
     cycle_key: str | None = None,
-    dry_run: bool = False,
+    dry_run: bool = True,
     updated_by: UUID | None = None,
     now: datetime | None = None,
     environ: Mapping[str, str] | None = None,
     transport: Any = None,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """Validate permissions, recheck live overdue/stale status, enforce cooldown/caps, and queue Claude nudges."""
-    ctx = package_access.resolve_workspace_access(reader)
+    ctx = package_access.require_attributed(reader, action="sending forecast nudges")
     slug = str(program or "default").strip().lower()
     prog, raw_nodes = _load_program_and_nodes(reader, slug)
     if not raw_nodes:
@@ -1752,6 +1806,7 @@ def prepare_nudge_forecast(
         now_dt=now_dt,
         fy_start_month=fy_start_month,
         create_if_missing=not dry_run,
+        return_none_if_missing=dry_run,
     )
     if cycle is None:
         sched = resolve_active_cycle_schedule(prog, as_of_date=now_dt.astimezone(tz).date(), fy_start_month=fy_start_month)
@@ -2095,7 +2150,7 @@ def prepare_manage_forecast(
             custom_note=data.get("custom_note"),
             fiscal_period=data.get("fiscal_period"),
             cycle_key=data.get("cycle_key"),
-            dry_run=bool(data.get("dry_run", False)),
+            dry_run=bool(data.get("dry_run", True)),
             updated_by=updated_by,
             now=now,
             environ=environ,
@@ -2148,6 +2203,7 @@ def prepare_manage_forecast(
                 submission_kind=data.get("submission_kind"),
                 expected_version=data.get("expected_version"),
                 allow_locked_override=bool(data.get("allow_locked_override", False)),
+                enforce_server_source=True,
                 now=now,
             ),
             None,

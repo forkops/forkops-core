@@ -443,7 +443,7 @@ def patch_package(
     digest = compute_spec_sha256(validated)
     edit_summary = "; ".join(summaries)
 
-    if publish or auto_forked:
+    if publish:
         saved = store.save_version(
             name=target_slug,
             definition=validated,
@@ -499,7 +499,7 @@ def patch_package(
             "ok": True,
             "saved": True,
             "saved_to": "draft",
-            "auto_forked": False,
+            "auto_forked": auto_forked,
             "package": target_slug,
             "base_version": base_version,
             "has_draft": True,
@@ -508,6 +508,79 @@ def patch_package(
             "health_contract_sha256": report.health_contract_sha256,
         }
     )
+
+
+def inspect_high_impact_spec_changes(
+    before_spec: Mapping[str, Any] | None,
+    after_spec: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Identify workflow prompt changes and non-empty custom view JS changes between specs (F-02/F-03)."""
+    before_wfs = {
+        str(w.get("id") or ""): w
+        for w in ((before_spec or {}).get("workflows") or ())
+        if isinstance(w, Mapping) and w.get("id")
+    }
+    changed_workflows: list[str] = []
+    for wf in after_spec.get("workflows") or ():
+        if not isinstance(wf, Mapping) or not wf.get("id"):
+            continue
+        wid = str(wf["id"])
+        if before_wfs.get(wid) != wf:
+            changed_workflows.append(wid)
+
+    before_views = {
+        str(v.get("id") or ""): str(v.get("js") or "")
+        for v in ((before_spec or {}).get("views") or ())
+        if isinstance(v, Mapping) and v.get("id")
+    }
+    changed_custom_js_views: list[str] = []
+    for v in after_spec.get("views") or ():
+        if not isinstance(v, Mapping) or not v.get("id"):
+            continue
+        vid = str(v["id"])
+        js_code = str(v.get("js") or "").strip()
+        if js_code and js_code != before_views.get(vid, "").strip():
+            changed_custom_js_views.append(vid)
+
+    return {
+        "has_workflow_prompt_changes": bool(changed_workflows),
+        "changed_workflows": changed_workflows,
+        "has_custom_js_changes": bool(changed_custom_js_views),
+        "changed_custom_js_views": changed_custom_js_views,
+        "requires_confirmation": bool(changed_workflows or changed_custom_js_views),
+    }
+
+
+def inspect_draft_high_impact_changes(reader: Reader, *, package: str) -> dict[str, Any]:
+    """Inspect a caller's pending draft for workflow prompt or custom view JS additions/changes."""
+    if getattr(reader, "conn", None) is None:
+        return {
+            "has_workflow_prompt_changes": False,
+            "changed_workflows": [],
+            "has_custom_js_changes": False,
+            "changed_custom_js_views": [],
+            "requires_confirmation": False,
+            "draft_spec_digest": None,
+        }
+    slug = package_name(package)
+    store = PackageStore(reader.conn, reader.team_id)
+    actor_key = reader.actor.actor_email or str(reader.actor.actor_user_id or "owner")
+    draft_row = store.get_draft(slug, updated_by=actor_key)
+    if draft_row is None:
+        return {
+            "has_workflow_prompt_changes": False,
+            "changed_workflows": [],
+            "has_custom_js_changes": False,
+            "changed_custom_js_views": [],
+            "requires_confirmation": False,
+            "draft_spec_digest": None,
+        }
+    draft_spec = dict(draft_row["definition"])
+    active_row = store.get_version(slug)
+    active_spec = dict(active_row["definition"]) if active_row is not None else None
+    info = inspect_high_impact_spec_changes(active_spec, draft_spec)
+    info["draft_spec_digest"] = compute_spec_sha256(draft_spec)
+    return info
 
 
 def diff_package(

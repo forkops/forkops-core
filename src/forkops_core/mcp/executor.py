@@ -308,25 +308,27 @@ def list_workspace_and_official_packages(reader: Reader) -> list[dict[str, Any]]
 
 
 def _build_deals_index(reader: Reader, row_scope: Mapping[str, str]) -> tuple[dict[str, dict[str, Any]], int, bool]:
-    """Build compact `deals_by_id` dictionary for Source Deals drawer drilldowns."""
+    """Build compact `deals_by_id` dictionary for Source Deals drawer drilldowns.
+
+    Applies row-scope predicates identically to SQL `forkops_query.v_deals` and
+    `filter_deal_for_engine` (F-24): trimmed lower `owner_email`, trimmed lower
+    `d.segment`, and trimmed `pipeline_id` defaulting empty/NULL to `'default'`.
+    """
     deals = reader.rows("deals")
     state = reader.sync_state_map()
     portal_id = state.get("hubspot.portal_id")
-    owner_filter = row_scope.get("owner_email")
-    pipe_filter = row_scope.get("pipeline_id")
-    seg_filter = row_scope.get("segment")
+    owner_filter = str(row_scope.get("owner_email") or "").strip().lower()
+    pipe_filter = str(row_scope.get("pipeline_id") or "").strip()
+    seg_filter = str(row_scope.get("segment") or "").strip().lower()
 
     filtered: list[dict[str, Any]] = []
     for d in deals:
         if owner_filter and str(d.get("owner_email") or "").strip().lower() != owner_filter:
             continue
-        if pipe_filter and str(d.get("pipeline_id") or "") != pipe_filter:
+        if pipe_filter and (str(d.get("pipeline_id") or "").strip() or "default") != pipe_filter:
             continue
-        if seg_filter:
-            rf = d.get("revenue_fields") if isinstance(d.get("revenue_fields"), Mapping) else {}
-            seg = str(rf.get("segment") or d.get("dealtype") or "").strip().lower()
-            if seg != seg_filter:
-                continue
+        if seg_filter and str(d.get("segment") or "").strip().lower() != seg_filter:
+            continue
         filtered.append(d)
 
     total = len(filtered)

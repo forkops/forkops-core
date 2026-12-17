@@ -275,6 +275,14 @@ def _compute_human_forecast_inner(
     state = {r["key"]: r["value"] for r in reader.rows("sync_state")}
     portal_id = str(state.get("hubspot.portal_id") or "").strip()
     actor_role, is_owner = _resolve_actor_role(reader)
+    is_demo_actor = bool(
+        getattr(reader, "is_demo", False)
+        or getattr(getattr(reader, "actor", None), "is_demo", False)
+    )
+    actor_email = normalize_email(
+        getattr(reader, "actor_email", None)
+        or getattr(getattr(reader, "actor", None), "actor_email", None)
+    )
     history_syncing = is_history_syncing(reader, state)
     program_slug = str(cfg.get("program_slug") or "default").strip() or "default"
     variance_thresh = max(1.0, min(50.0, float_opt(cfg.get("variance_gap_threshold_pct"), 10.0)))
@@ -341,8 +349,28 @@ def _compute_human_forecast_inner(
     raw_allowed_ids = (sql_hook_results or {}).get("allowed_deal_ids") if isinstance(sql_hook_results, Mapping) else None
     allowed_deal_ids = frozenset(str(x) for x in raw_allowed_ids) if raw_allowed_ids is not None else None
 
+    # F-12: Non-owner callers (except synthetic FairHarbor demo showcase) with an empty
+    # row_scope MUST NEVER enter org tier — mirror SQL `v_forecast_submissions` strictly by
+    # pinning to `actor_email`'s own hierarchy node + downward subtree (or fail closed).
+    effective_hierarchy_scope: dict[str, str] | None = (
+        {str(k): str(v) for k, v in row_scope.items() if str(v).strip()}
+        if isinstance(row_scope, Mapping) and row_scope
+        else None
+    )
+    non_owner_unmatched = False
+    if not is_owner and not is_demo_actor:
+        has_explicit_dim = bool(
+            effective_hierarchy_scope
+            and (effective_hierarchy_scope.get("owner_email") or effective_hierarchy_scope.get("segment"))
+        )
+        if not has_explicit_dim:
+            if actor_email:
+                effective_hierarchy_scope = {**(effective_hierarchy_scope or {}), "owner_email": actor_email}
+            else:
+                non_owner_unmatched = True
+
     prepared_stored_nodes: list[dict[str, Any]] | None = None
-    effective_deal_scope: Mapping[str, Any] | None = row_scope
+    effective_deal_scope: Mapping[str, Any] | None = effective_hierarchy_scope
     if stored_nodes:
         # Resolve parent_key from parent_node_id before deal scoping so managers see their subtree's deals
         id_to_key = {str(n["node_id"]): str(n["node_key"]) for n in stored_nodes}
@@ -353,7 +381,7 @@ def _compute_human_forecast_inner(
             }
             for n in stored_nodes
         ]
-        effective_deal_scope = expand_row_scope_for_hierarchy(prepared_stored_nodes, row_scope)
+        effective_deal_scope = expand_row_scope_for_hierarchy(prepared_stored_nodes, effective_hierarchy_scope)
 
     deals = project_engine_deals(
         list(reader.rows("deals")),
@@ -372,7 +400,7 @@ def _compute_human_forecast_inner(
         hierarchy_mode = "auto_derived"
         nodes = build_auto_derived_hierarchy(deals, reps, program_title=str(program.get("title") or "All Sales"))
 
-    scoped_nodes = filter_hierarchy_for_row_scope(nodes, row_scope)
+    scoped_nodes = [] if non_owner_unmatched else filter_hierarchy_for_row_scope(nodes, effective_hierarchy_scope)
     if not scoped_nodes:
         return {
             "status": "cannot_compute",
@@ -391,7 +419,7 @@ def _compute_human_forecast_inner(
             "diagnostics": {
                 "status": "cannot_compute",
                 "hierarchy_mode": hierarchy_mode,
-                "actor_scope_tier": "rep" if row_scope else "org",
+                "actor_scope_tier": "org" if (is_owner or is_demo_actor) and not effective_hierarchy_scope else "rep",
                 "actor_role": actor_role,
                 "can_write": is_owner,
                 "history_syncing": history_syncing,
@@ -561,11 +589,16 @@ def _compute_human_forecast_inner(
     total_days_in_quarter = max(1, (q_end - q_start).days + 1)
     day_of_quarter = max(1, min(total_days_in_quarter, (as_of_date - q_start).days + 1))
 
-    # Determine strict 3-tier actor scope (org / manager / rep) strictly from scoped_nodes
-    scope_owner_email = normalize_email((row_scope or {}).get("owner_email")) if isinstance(row_scope, Mapping) else None
+    # Determine strict 3-tier actor scope (org / manager / rep) strictly from scoped_nodes.
+    # Non-owners (except synthetic FairHarbor demo) NEVER enter org tier.
+    scope_owner_email = (
+        normalize_email((effective_hierarchy_scope or {}).get("owner_email"))
+        if isinstance(effective_hierarchy_scope, Mapping)
+        else None
+    ) or actor_email
     has_rollup_in_scope = any(str(n.get("node_type") or "") == "rollup" for n in scoped_nodes)
     scoped_roots = [n for n in scoped_nodes if not n.get("parent_key")]
-    if not row_scope:
+    if (is_owner or is_demo_actor) and not effective_hierarchy_scope:
         actor_scope_tier = "org"
         actor_node_key = str(scoped_roots[0]["node_key"]) if scoped_roots else str(scoped_nodes[0]["node_key"])
     elif has_rollup_in_scope:

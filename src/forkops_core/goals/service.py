@@ -36,6 +36,35 @@ from forkops_core.time import (
 MAX_ABS_GOAL_AMOUNT = Decimal("100000000000000")  # < 10^14 -> fits NUMERIC(18,4)
 POSITIVE_AMOUNT_ERROR = "Enter a positive value under 100 trillion."
 MAX_DECIMALS_ERROR = "Use up to four decimal places."
+MAX_GOAL_PERIOD_LEN = 64
+MAX_GOAL_DIMENSION_KEY_LEN = 64
+MAX_GOAL_DIMENSION_VALUE_LEN = 256
+MAX_GOAL_PIPELINE_ID_LEN = 128
+MAX_GOAL_CITATION_NOTE_LEN = 500
+MAX_GOAL_VERSION_NOTE_LEN = 1000
+
+
+def _validate_goal_text(
+    raw: str | None,
+    *,
+    field: str,
+    max_len: int,
+    allow_newlines: bool = False,
+) -> str | None:
+    if raw is None:
+        return None
+    val = str(raw).strip()
+    if not val:
+        return None
+    if len(val) > max_len:
+        raise GoalValidationError(f"Goal {field} exceeds maximum length of {max_len} characters.")
+    if allow_newlines:
+        if "\x00" in val or any((ord(ch) < 32 and ch not in {"\n", "\r", "\t"}) or ord(ch) == 127 for ch in val):
+            raise GoalValidationError(f"Goal {field} contains invalid control characters.")
+    else:
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in val):
+            raise GoalValidationError(f"Goal {field} contains invalid control characters.")
+    return val
 
 GoalKey = tuple[str, str, str, str, str, str]
 
@@ -158,14 +187,14 @@ def normalize_goal_row(row: GoalRow, *, allow_zero: bool = False) -> dict[str, A
     if source not in VALID_GOAL_SOURCES:
         raise GoalValidationError(f"Unsupported goal source: {source!r}")
 
-    period = str(row.period or "").strip()
+    period = _validate_goal_text(row.period, field="period", max_len=MAX_GOAL_PERIOD_LEN) or ""
     if not period:
         raise GoalValidationError("Goal period must be non-empty")
 
     metric, alias_binding = resolve_goal_metric(row.metric)
 
-    dim_key = str(row.dimension_key or "").strip()
-    dim_val = str(row.dimension_value or "").strip()
+    dim_key = _validate_goal_text(row.dimension_key, field="dimension_key", max_len=MAX_GOAL_DIMENSION_KEY_LEN) or ""
+    dim_val = _validate_goal_text(row.dimension_value, field="dimension_value", max_len=MAX_GOAL_DIMENSION_VALUE_LEN) or ""
     if dim_type == "team" and not dim_val:
         dim_val = "team"
     if dim_type == "rep":
@@ -175,7 +204,13 @@ def normalize_goal_row(row: GoalRow, *, allow_zero: bool = False) -> dict[str, A
     if not dim_val:
         raise GoalValidationError("Goal dimension_value must be non-empty")
 
-    pipeline_id = str(row.pipeline_id or "").strip() or None
+    pipeline_id = _validate_goal_text(row.pipeline_id, field="pipeline_id", max_len=MAX_GOAL_PIPELINE_ID_LEN)
+    citation_note = _validate_goal_text(
+        row.citation_note,
+        field="citation_note",
+        max_len=MAX_GOAL_CITATION_NOTE_LEN,
+        allow_newlines=True,
+    )
     is_deleted = bool(getattr(row, "is_deleted", False))
 
     if is_deleted:
@@ -201,7 +236,7 @@ def normalize_goal_row(row: GoalRow, *, allow_zero: bool = False) -> dict[str, A
         "amount": amount,
         "is_deleted": is_deleted,
         "source": source,
-        "citation_note": row.citation_note,
+        "citation_note": citation_note,
     }
 
 
@@ -538,6 +573,7 @@ def _record_goal_version_internal(
         raise GoalValidationError("At least one goal row is required to create a goal version")
     if source not in VALID_GOAL_SOURCES:
         raise GoalValidationError(f"Unsupported goal version source: {source!r}")
+    note = _validate_goal_text(note, field="note", max_len=MAX_GOAL_VERSION_NOTE_LEN, allow_newlines=True)
 
     normalized = [normalize_goal_row(r) for r in rows]
     seen_keys: set[GoalKey] = set()
@@ -712,6 +748,7 @@ def save_goals_slice(
         raise GoalValidationError("Provide at least one goal change.")
     if source not in VALID_GOAL_SOURCES:
         raise GoalValidationError(f"Unsupported goal version source: {source!r}")
+    note = _validate_goal_text(note, field="note", max_len=MAX_GOAL_VERSION_NOTE_LEN, allow_newlines=True)
 
     parsed: list[tuple[dict[str, Any], str]] = []
     seen_keys: set[GoalKey] = set()
@@ -1053,6 +1090,7 @@ def restore_goal_version(
     """Restore the full goal plan from `target_version` by appending a new immutable `vN+1`."""
     if isinstance(target_version, bool) or not isinstance(target_version, int) or target_version < 1:
         raise GoalValidationError(f"target_version must be a positive integer, got {target_version!r}")
+    note = _validate_goal_text(note, field="note", max_len=MAX_GOAL_VERSION_NOTE_LEN, allow_newlines=True)
 
     ts = confirmed_at or utcnow()
     conn.execute(
