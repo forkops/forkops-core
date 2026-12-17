@@ -4,6 +4,31 @@ All notable changes to **ForkOps Core** (`forkops-core`) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-17
+
+### Added
+
+- **Native Enterprise OIDC SSO (`src/forkops_core/auth/oidc.py`, #15)**
+  - Added `OidcAuthScopeProvider` (`FORKOPS_AUTH_MODE=oidc`; default remains `local`) supporting Okta, Google Workspace, Microsoft Entra ID, and Auth0 via cached OIDC Discovery JWKS with rate-limited key-rotation refresh.
+  - Strictly enforces asymmetric JWT algorithms (`RS*`, `ES*`, `PS*`, `EdDSA` only), `iss`, `aud`, `exp`, `nbf`, `sub`, `email_verified=true`, optional fail-closed `FORKOPS_OIDC_ALLOWED_DOMAINS`, and group/email role mapping (`FORKOPS_OIDC_OWNER_GROUPS`, `FORKOPS_OIDC_MEMBER_GROUPS`, `FORKOPS_OIDC_ADMIN_EMAILS`, `FORKOPS_OIDC_DEFAULT_ROLE=member|viewer`), automatically activating PostgreSQL Read ABI v1.0 Member Quota Visibility (`v_goals`), Forecast Hierarchy subtree isolation, and `package_members` `row_scope`.
+- **Optional Built-in Python OAuth 2.1 DCR Proxy (`src/forkops_core/auth/oauth_proxy.py`, `sql/0002_core_oauth_proxy.sql`, #15)**
+  - Added pure-Python OAuth 2.1 Dynamic Client Registration proxy (`FORKOPS_MCP_OAUTH_PROXY=true`) bridging Claude.ai Web, ChatGPT, Claude Code, and Codex to enterprise OIDC IdPs with zero Node.js, Next.js, or Supabase dependencies.
+  - Added idempotent vanilla PostgreSQL 16+ migration `sql/0002_core_oauth_proxy.sql` isolated in `forkops_internal` (`REVOKE ALL` from `PUBLIC` and `forkops_package_reader`), storing only SHA-256 hashes of client secrets, PKCE auth requests, single-use auth codes, 5-minute opaque access tokens, and 30-day rotating refresh tokens with automatic full-family revocation on replay detection.
+  - Exposed `/.well-known/oauth-authorization-server`, `/.well-known/oauth-protected-resource` (`/mcp` + root), `/oauth/register`, `/oauth/authorize` (S256 PKCE + `nonce` + cookie-bound `state`), `/oauth/callback`, `/oauth/token`, and `/oauth/revoke`.
+- **AWS Self-Hosting Runbook (`docs/self-hosting.md`, #15)**
+  - Added step-by-step AWS ECS/EKS + RDS PostgreSQL 16+ deployment guide covering the AWS RDS Global CA bundle, read-only HubSpot Private App scopes, Okta/Google/Entra/Auth0 OIDC setup, and connecting Claude.ai, ChatGPT, Claude Code, and Codex.
+
+### Hardened & Improved
+
+- **AWS ALB & Reverse-Proxy HTTP Transport (`src/forkops_core/mcp/__main__.py`, `transport.py`, `discovery.py`, #13)**
+  - Added `--public-host` (`FORKOPS_PUBLIC_HOST`, comma-separated) and `--resource-url` (`FORKOPS_MCP_RESOURCE_URL`) to `forkops-mcp --transport http` to derive DNS-rebinding `allowed_hosts`/`allowed_origins`, `/.well-known/mcp.json`, and RFC 9728 `/.well-known/oauth-protected-resource`, and disabled uvicorn access logging (`access_log=False`).
+- **Non-Root Container & Fail-Closed Bearer Auth (`docker/Dockerfile`, `docker/docker-compose.yml`, `docker/.env.example`, `transport.py`, #13)**
+  - Switched `docker/Dockerfile` to non-root user `forkops` (UID `10001`), removed the weak `change-me-before-exposing` fallback from Docker Compose (`${FORKOPS_MCP_BEARER_TOKEN:?...}`), and rejected placeholder and `< 32`-character bearer tokens in `transport.py`.
+- **AWS RDS TLS Verification Default (`src/forkops_core/observability/db_tls.py`, #13)**
+  - Defaulted `sslmode=verify-full` whenever `FORKOPS_PG_SSLROOTCERT` / `sslrootcert` is configured and `FORKOPS_PG_SSLMODE` is unset.
+- **Resilient Sync Worker & ECS/EKS Health Probes (`src/forkops_core/connectors/sync/schedule.py`, #13)**
+  - Wrapped polling sync cycles with allowlisted structured JSON error logging and bounded exponential backoff (`10s` → `300s`), plus an optional lightweight `/healthz` + `/readyz` HTTP probe thread (`FORKOPS_WORKER_HEALTH_PORT` / `--health-port`).
+
 ## [1.1.6] - 2026-12-17
 
 ### Improved
