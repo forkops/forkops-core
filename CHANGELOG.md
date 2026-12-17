@@ -4,6 +4,16 @@ All notable changes to **ForkOps Core** (`forkops-core`) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.5] - 2026-12-16
+
+### Improved
+
+- **Human Forecast Card Two-Lane Visualization (`ui/shared/forecast-surface.js`, `ui/design-system/forecast-surface.css`)**
+  - Replaced the `$0`-anchored single calibrated capsule in **Person Detail** and **Edit Call** with a shared two-lane linear bench (`Forecast` warm stone range band + endpoint bookends + circular ink dot on the top lane; `Model P50` thin horizontal guide + indigo diamond `36px` below; single vertical dashed `Quota` plumb line spanning both lanes with an exclusive top label row centered precisely over its coordinate; right-side comparison bracket displaying signed `Forecast − Model` difference and `vs model` caption).
+  - Zoomed the shared linear scale to `min(Worst Case, Model P50, Quota)`–`max(Best Case, Model P50, Quota)` while keeping `Closed Won` out of the positioning domain and prominently visible in the four-item micro-ledger; handles exact quota ties (`At quota` in emerald with knockout ring centered on the plumb line), unavailable Quota/Model values, and collapsed zero-width domains honestly without artificial marker displacement.
+  - Updated the card's default middle tier label to `Forecast` with `50/50 call` in the hero eyebrow and `Forecast (50/50)` on the Edit Call input while honoring custom configured `category_labels` and preserving stored data, deal verdicts, and MCP contracts.
+  - Wired full interactive parity across Detail and Edit Call: Live Hero Swap + Spotlight Dim with zero vertical chart shift, `Escape` unwind, touch tap-toggle, locked-domain pointer drag scrubbing with grab-offset retention and `pointercancel` rollback, full keyboard slider navigation (`Arrow`, `Alt+Arrow`, `Shift+Arrow`, `PageUp`/`PageDown`, `Home`/`End`), live `$K` input validation, `Match team`, auto-fit typography, dark-theme `.band`/`.guide` contrast tokens, and responsive container breakpoints (`320px`–`1200px`) with zero horizontal overflow.
+
 ## [1.1.4] - 2026-12-16
 
 ### Improved
