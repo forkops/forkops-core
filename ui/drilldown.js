@@ -2,7 +2,7 @@
 // and Option A in-App full-list view ("Open all N as a view").
 // Strictly DOM APIs (textContent only), zero client metric math, exact server tie-out.
 
-import { AE, AH, AL, AP, isArr, sa, btn as makeBtn, el as makeEl, on, safeFocus } from './shared/dom.js';
+import { AE, AH, AL, AP, isArr, sa, btn as makeBtn, el as makeEl, on, safeFocus, ap, clT, pd, rc } from './shared/dom.js';
 import { safeHubSpotUrl } from './shared/format.js';
 
 const MAX_INLINE_ROWS = 8;
@@ -42,38 +42,38 @@ const extLink = (doc, label, rawUrl, openLink) => {
   const safe = safeHubSpotUrl(rawUrl);
   if (!safe) return null;
   const a = makeEl(doc, 'a', label, 'fo-link', { href: safe, target: '_blank', rel: 'noopener noreferrer' });
-  on(a, 'click', e => { if (typeof openLink === 'function') { e.preventDefault(); openLink(safe); } });
+  on(a, 'click', e => { if (typeof openLink === 'function') { pd(e); openLink(safe); } });
   return a;
 };
 const unfurlWrap = (doc, open, id) => {
   const u = makeEl(doc, 'div', undefined, open ? 'fo-unfurl is-open' : 'fo-unfurl', id ? { id } : undefined);
   const i = makeEl(doc, 'div', undefined, 'fo-unfurl__inner');
-  u.append(i);
+  ap(u, i);
   return [u, i];
 };
 const headRow = (doc, cls, cols) => {
   const r = makeEl(doc, 'div', undefined, cls);
-  for (const h of cols) r.append(makeEl(doc, 'span', h));
+  for (const h of cols) ap(r, makeEl(doc, 'span', h));
   return r;
 };
 const moreRow = (doc, count, openFullView, specFn) => {
   const m = makeEl(doc, 'div', undefined, 'fo-panel__more'), b = makeBtn(doc, 'Open all ' + count + ' as a view', 'fo-link');
   on(b, 'click', () => openFullView(specFn()));
-  m.append(b, makeEl(doc, 'span', ' · top ' + MAX_INLINE_ROWS + ' shown', 'fo-prov'));
+  ap(m, b, makeEl(doc, 'span', ' · top ' + MAX_INLINE_ROWS + ' shown', 'fo-prov'));
   return m;
 };
 
 function renderSlashCrumbs(doc, container, items) {
-  container.replaceChildren();
+  rc(container);
   items.forEach((item, idx) => {
-    if (idx > 0) container.append(makeEl(doc, 'i', '/'));
+    if (idx > 0) ap(container, makeEl(doc, 'i', '/'));
     if (item.onClick && !item.current) {
       const b = makeBtn(doc, item.label, item.role ? 'fo-crumb fo-crumb--root' : 'fo-crumb');
       on(b, 'click', item.onClick);
-      container.append(b);
+      ap(container, b);
     } else if (item.role) {
-      container.append(makeEl(doc, 'b', item.label));
-    } else container.append(makeEl(doc, 'span', item.label, item.current ? 'fo-crumb is-current' : 'fo-crumb'));
+      ap(container, makeEl(doc, 'b', item.label));
+    } else ap(container, makeEl(doc, 'span', item.label, item.current ? 'fo-crumb is-current' : 'fo-crumb'));
   });
 }
 
@@ -155,7 +155,7 @@ export function mountPipelineBridge({
 
   const segButtons = [];
   if (windowSegEl) {
-    windowSegEl.replaceChildren();
+    rc(windowSegEl);
     for (const wKey of wins) {
       const b = btn(WIN_LABELS[wKey] || wKey, '', { role: 'radio', 'data-w': wKey, 'aria-checked': String(wKey === st.win) });
       on(b, 'click', () => {
@@ -173,7 +173,7 @@ export function mountPipelineBridge({
         onWindowChange?.(wKey);
       });
       segButtons.push({ key: wKey, btn: b });
-      windowSegEl.append(b);
+      ap(windowSegEl, b);
     }
     if (hasCustom) {
       const cb = btn(WIN_LABELS.custom, '', { role: 'radio', 'data-w': 'custom', 'aria-checked': 'false' });
@@ -199,7 +199,7 @@ export function mountPipelineBridge({
         safeFocus(fromInput, { preventScroll: true });
       });
       segButtons.push({ key: 'custom', btn: cb });
-      windowSegEl.append(cb);
+      ap(windowSegEl, cb);
     }
   }
 
@@ -211,7 +211,7 @@ export function mountPipelineBridge({
   }
 
   async function applyCustomDates(e) {
-    if (e && typeof e.preventDefault === 'function') e.preventDefault();
+    if (e && typeof e.preventDefault === 'function') pd(e);
     if (!hasCustom || !fromInput || !toInput) return;
     const fromVal = String(fromInput.value || '').trim();
     const toVal = String(toInput.value || '').trim();
@@ -271,21 +271,21 @@ export function mountPipelineBridge({
     dateBar = el('form', '', 'fo-date-bar', { [AL]: 'Custom date range' });
     dateBar.hidden = true;
     const fromLbl = el('label', '', 'fo-date-field');
-    fromLbl.append(el('span', 'from'));
+    ap(fromLbl, el('span', 'from'));
     fromInput = el('input', '', 'fo-date-input', { type: 'date', name: 'from', [AL]: 'Start date' });
-    fromLbl.append(fromInput);
+    ap(fromLbl, fromInput);
     const toLbl = el('label', '', 'fo-date-field');
-    toLbl.append(el('span', 'to'));
+    ap(toLbl, el('span', 'to'));
     toInput = el('input', '', 'fo-date-input', { type: 'date', name: 'to', [AL]: 'End date' });
-    toLbl.append(toInput);
+    ap(toLbl, toInput);
     applyBtn = el('button', 'Apply', 'fo-date-apply', { type: 'submit' });
     dateNote = el('span', defaultHint(), 'fo-date-note', { role: 'status', 'aria-live': 'polite' });
-    dateBar.append(fromLbl, el('span', '–', 'fo-date-sep', { [AH]: 'true' }), toLbl, applyBtn, dateNote);
+    ap(dateBar, fromLbl, el('span', '–', 'fo-date-sep', { [AH]: 'true' }), toLbl, applyBtn, dateNote);
     on(dateBar, 'submit', applyCustomDates);
   }
 
   const bridgeWrap = el('div', '', 'fo-bridge-wrap');
-  host.replaceChildren(...(dateBar ? [dateBar, bridgeWrap] : [bridgeWrap]));
+  rc(host, ...(dateBar ? [dateBar, bridgeWrap] : [bridgeWrap]));
 
   const syncUrl = () => {
     if (!st.l1 || st.win === 'custom') return syncDrillUrl(view, null);
@@ -311,34 +311,34 @@ export function mountPipelineBridge({
 
   function buildBucketPanel(b, w) {
     const panel = el('div', '', 'fo-panel', { 'data-panel': b.key });
-    panel.append(headRow(doc, 'fo-panel__head', ['deal', 'owner', 'what changed', 'stage', 'impact', '']));
+    ap(panel, headRow(doc, 'fo-panel__head', ['deal', 'owner', 'what changed', 'stage', 'impact', '']));
     for (const d of (b.deals || []).slice(0, MAX_INLINE_ROWS)) {
       const isOpen = st.l2 === d.id, uid = 'fo-u-d-' + st.win + '-' + d.id;
       const drow = btn('', 'fo-drow', { 'data-deal': d.id, [AE]: String(isOpen), 'aria-controls': uid });
-      drow.append(cell(doc, d.name), cell(doc, d.owner, 'm'), cell(doc, d.change, 'm'), cell(doc, d.stage, 'm'), cell(doc, d.impact, 'n'), el('span', '›', 'fo-chev', { [AH]: 'true' }));
+      ap(drow, cell(doc, d.name), cell(doc, d.owner, 'm'), cell(doc, d.change, 'm'), cell(doc, d.stage, 'm'), cell(doc, d.impact, 'n'), el('span', '›', 'fo-chev', { [AH]: 'true' }));
       on(drow, 'click', () => { st.l2 = st.l2 === d.id ? null : d.id; render(false); if (st.l2 && announce) announce.textContent = d.name + ' details opened.'; });
 
       const [unfurl, inner] = unfurlWrap(doc, isOpen, uid), dl = el('dl', '', 'fo-detail');
       for (const [label, fromVal, toVal] of d.fields || []) {
         const box = el('div'), dd = el('dd');
-        if (fromVal === toVal) dd.append(el('span', toVal, 'same'));
-        else dd.append(el('span', fromVal, 'from'), el('span', '→', 'arrow'), el('span', toVal));
-        box.append(el('dt', String(label).toLowerCase()), dd); dl.append(box);
+        if (fromVal === toVal) ap(dd, el('span', toVal, 'same'));
+        else ap(dd, el('span', fromVal, 'from'), el('span', '→', 'arrow'), el('span', toVal));
+        ap(box, el('dt', String(label).toLowerCase()), dd); ap(dl, box);
       }
       const linkBox = el('div'), hsLink = extLink(doc, 'Open in HubSpot ↗', d.url, openLink);
-      if (hsLink) linkBox.append(hsLink);
-      dl.append(linkBox); inner.append(dl); panel.append(drow, unfurl);
+      if (hsLink) ap(linkBox, hsLink);
+      ap(dl, linkBox); ap(inner, dl); ap(panel, drow, unfurl);
     }
 
     const totalRow = el('div', '', 'fo-panel__total');
-    totalRow.append(el('span', plural(b.count, 'deal')), el('span', b.exact, 'n'));
-    panel.append(totalRow);
+    ap(totalRow, el('span', plural(b.count, 'deal')), el('span', b.exact, 'n'));
+    ap(panel, totalRow);
 
     const excl = w.excluded_missing_amount || {}, exclCount = (excl.start || 0) + (excl.end || 0);
-    if (exclCount > 0) panel.append(el('div', plural(exclCount, 'deal') + ' excluded: missing amount', 'fo-panel__excluded'));
+    if (exclCount > 0) ap(panel, el('div', plural(exclCount, 'deal') + ' excluded: missing amount', 'fo-panel__excluded'));
 
     if ((b.deals || []).length > MAX_INLINE_ROWS && typeof openFullView === 'function') {
-      panel.append(moreRow(doc, b.count, openFullView, () => ({
+      ap(panel, moreRow(doc, b.count, openFullView, () => ({
         kind: 'movement_bucket',
         crumbs: [rootLbl, b.label],
         title: b.label + ' · ' + w.label,
@@ -354,15 +354,15 @@ export function mountPipelineBridge({
   const totalBridgeRow = (label, count, disp, cls, trackChild) => {
     const r = el('div', '', cls, { role: 'presentation' });
     const tr = el('span', '', 'fo-brow__track');
-    if (trackChild) tr.append(trackChild);
-    r.append(el('span', label), el('span', plural(count, 'deal'), 'fo-brow__count'), tr, el('span', disp, 'fo-brow__val'), el('span', '', 'fo-chev'));
+    if (trackChild) ap(tr, trackChild);
+    ap(r, el('span', label), el('span', plural(count, 'deal'), 'fo-brow__count'), tr, el('span', disp, 'fo-brow__val'), el('span', '', 'fo-chev'));
     return r;
   };
 
   function buildFlowSummary(fs, buckets) {
     const bar = el('div', '', 'fo-bridge-summary', { role: 'group', [AL]: 'Pipeline movement summary' });
     const read = el('div', '', 'fo-bridge-summary__read');
-    read.append(
+    ap(read, 
       el('span', fs.read_label, 'fo-status fo-status--quiet fo-status--' + (fs.verdict || 'neutral')),
       el('span', fs.read_detail, 'fo-bridge-summary__detail'),
     );
@@ -376,10 +376,10 @@ export function mountPipelineBridge({
       [dragMod, 'Slipped & lost', fs.erosion_disp],
     ]) {
       const item = el('span', '', 'fo-bsw');
-      item.append(el('i', '', 'fo-bsw__chip fo-bsw__chip--' + chipMod, { [AH]: 'true' }), el('b', lbl), el('span', val, 'fo-bsw__val'));
-      legend.append(item);
+      ap(item, el('i', '', 'fo-bsw__chip fo-bsw__chip--' + chipMod, { [AH]: 'true' }), el('b', lbl), el('span', val, 'fo-bsw__val'));
+      ap(legend, item);
     }
-    bar.append(read, legend);
+    ap(bar, read, legend);
     return bar;
   }
 
@@ -391,27 +391,27 @@ export function mountPipelineBridge({
     if (provEl) { provEl.textContent = w.range || ''; provEl.hidden = !w.range; }
     updateSegChecked();
 
-    bridgeWrap.replaceChildren();
+    rc(bridgeWrap);
     if (w.state === 'syncing') {
       const box = el('div', '', 'fo-syncing-field', { role: 'status', 'aria-live': 'polite' });
       const lbl = el('span', '', 'fo-syncing-label');
-      lbl.append(el('span', '', 'fo-syncing-dot', { [AH]: 'true' }), el('span', 'Building pipeline history…'));
-      box.append(lbl, el('p', w.support || 'Deal property history is finishing its initial backfill. Refresh shortly for the full bridge.'));
-      bridgeWrap.append(box); updateCrumbs(); onOpenChange?.(false); return syncUrl();
+      ap(lbl, el('span', '', 'fo-syncing-dot', { [AH]: 'true' }), el('span', 'Building pipeline history…'));
+      ap(box, lbl, el('p', w.support || 'Deal property history is finishing its initial backfill. Refresh shortly for the full bridge.'));
+      ap(bridgeWrap, box); updateCrumbs(); onOpenChange?.(false); return syncUrl();
     }
     if (w.state === 'cant_compute') {
       const cc = el('div', '', 'fo-cc-field');
-      cc.append(el('span', 'can’t compute', 'fo-cc'), el('p', w.support || 'Pipeline movement history is unavailable for this window.'));
-      bridgeWrap.append(cc); updateCrumbs(); onOpenChange?.(false); return syncUrl();
+      ap(cc, el('span', 'can’t compute', 'fo-cc'), el('p', w.support || 'Pipeline movement history is unavailable for this window.'));
+      ap(bridgeWrap, cc); updateCrumbs(); onOpenChange?.(false); return syncUrl();
     }
 
     const buckets = w.buckets || [];
-    if (w.flow_summary) bridgeWrap.append(buildFlowSummary(w.flow_summary, buckets));
+    if (w.flow_summary) ap(bridgeWrap, buildFlowSummary(w.flow_summary, buckets));
 
     const bridge = el('div', '', 'fo-bridge');
     const axis = el('span', '', 'fo-brow__axis', { [AH]: 'true' });
-    axis.append(el('span', '← outflows', 'fo-brow__axis-l'), el('span', 'inflows →', 'fo-brow__axis-r'));
-    bridge.append(totalBridgeRow('Start open', w.start_count, w.start_disp, 'fo-brow fo-brow--total', axis));
+    ap(axis, el('span', '← outflows', 'fo-brow__axis-l'), el('span', 'inflows →', 'fo-brow__axis-r'));
+    ap(bridge, totalBridgeRow('Start open', w.start_count, w.start_disp, 'fo-brow fo-brow--total', axis));
     const maxAbs = Math.max(1, ...buckets.map(b => Math.abs(b.signed || 0))), namedSet = new Set(w.named || []);
 
     for (const b of buckets) {
@@ -423,9 +423,9 @@ export function mountPipelineBridge({
       const widthPct = has ? (Math.abs(b.signed || 0) / maxAbs * 50) : 0;
       bar.style.width = has ? (Math.round(widthPct * 100) / 100) + '%' : '1px';
       bar.style.left = !has ? '50%' : ((b.signed || 0) > 0 ? '50%' : (Math.round((50 - widthPct) * 100) / 100) + '%');
-      track.append(bar);
+      ap(track, bar);
       const valCls = !has ? '' : isNamed ? (cat === 'won' ? ' t-good' : cat === 'erosion' ? ' t-bad' : '') : '';
-      rowBtn.append(
+      ap(rowBtn, 
         el('span', b.label, 'fo-brow__label'), el('span', has ? plural(b.count, 'deal') : '', 'fo-brow__count'), track,
         el('span', b.disp, 'fo-brow__val' + valCls), el('span', '›', 'fo-chev', { [AH]: 'true' }),
       );
@@ -435,8 +435,8 @@ export function mountPipelineBridge({
         if (announce) announce.textContent = st.l1 ? (b.label + ' opened: ' + b.count + ' deals totaling ' + b.exact) : (b.label + ' closed.');
       });
       const [unfurl, inner] = unfurlWrap(doc, isOpen, 'fo-u-' + st.win + '-' + b.key);
-      if (isOpen) inner.append(buildBucketPanel(b, w));
-      item.append(rowBtn, unfurl); bridge.append(item);
+      if (isOpen) ap(inner, buildBucketPanel(b, w));
+      ap(item, rowBtn, unfurl); ap(bridge, item);
     }
 
     let netNode = null;
@@ -445,9 +445,9 @@ export function mountPipelineBridge({
       const netText = 'Net ' + w.net_disp + (w.flow_summary?.net_pct_disp ? ' · ' + w.flow_summary.net_pct_disp : '');
       netNode = el('span', netText, 'fo-bridge-net fo-bridge-net--' + netVerdict);
     }
-    bridge.append(totalBridgeRow('End open', w.end_count, w.end_disp, 'fo-brow fo-brow--total fo-brow--end', netNode));
+    ap(bridge, totalBridgeRow('End open', w.end_count, w.end_disp, 'fo-brow fo-brow--total fo-brow--end', netNode));
     if (windowChanged) bridge.classList.add('is-tick');
-    bridgeWrap.append(bridge); updateCrumbs(); onOpenChange?.(Boolean(st.l1)); syncUrl();
+    ap(bridgeWrap, bridge); updateCrumbs(); onOpenChange?.(Boolean(st.l1)); syncUrl();
   }
 
   const handleEscape = () => {
@@ -490,18 +490,18 @@ export function mountStoryDrill({
 
   function buildRepDeals(rep) {
     const box = el('div', '', 'fo-rep-deals');
-    box.append(headRow(doc, 'fo-rep-deals__head', ['deal', 'closed', 'stage', 'amount', '']));
+    ap(box, headRow(doc, 'fo-rep-deals__head', ['deal', 'closed', 'stage', 'amount', '']));
     for (const d of (rep.deals || []).slice(0, MAX_INLINE_ROWS)) {
       const row = el('div', '', 'fo-rep-deals__row'), linkCell = el('span'), a = extLink(doc, 'HubSpot ↗', d.url, openLink);
-      if (a) linkCell.append(a);
-      row.append(cell(doc, d.name), el('span', d.closed, 'm'), cell(doc, d.stage, 'm'), cell(doc, d.amount_exact, 'n'), linkCell);
-      box.append(row);
+      if (a) ap(linkCell, a);
+      ap(row, cell(doc, d.name), el('span', d.closed, 'm'), cell(doc, d.stage, 'm'), cell(doc, d.amount_exact, 'n'), linkCell);
+      ap(box, row);
     }
     const total = el('div', '', 'fo-rep-deals__total');
-    total.append(el('span', plural(rep.deal_count, 'deal')), el('span', rep.closed_won_exact, 'n'));
-    box.append(total);
+    ap(total, el('span', plural(rep.deal_count, 'deal')), el('span', rep.closed_won_exact, 'n'));
+    ap(box, total);
     if ((rep.deals || []).length > MAX_INLINE_ROWS && typeof openFullView === 'function') {
-      box.append(moreRow(doc, rep.deal_count, openFullView, () => ({
+      ap(box, moreRow(doc, rep.deal_count, openFullView, () => ({
         kind: 'story_rep_deals', crumbs: [periodLabel || 'QTD', rep.name],
         title: rep.name + ' · Closed won', subtitle: rep.deal_count + ' deals · ' + rep.closed_won_exact,
         columns: [col('name', 'deal', 0, { isLink: true }), col('closed', 'closed'), col('stage', 'stage'), col('amount_exact', 'amount', 1, { sortKey: 'amount' })],
@@ -513,38 +513,38 @@ export function mountStoryDrill({
 
   function render() {
     sa(triggerBtn, AE, String(st.open));
-    panelHost.hidden = !st.open; panelHost.classList.toggle('is-open', st.open); panelHost.replaceChildren();
+    panelHost.hidden = !st.open; clT(panelHost, 'is-open', st.open); rc(panelHost);
     const [unfurl, inner] = unfurlWrap(doc, st.open);
     if (st.open) {
       const panel = el('div', '', 'fo-panel fo-story__panel');
-      panel.append(headRow(doc, 'fo-panel__head', ['rep', 'deals', 'goal', 'pace', 'closed won', '']));
+      ap(panel, headRow(doc, 'fo-panel__head', ['rep', 'deals', 'goal', 'pace', 'closed won', '']));
       const reps = drillData.reps || [];
       for (const rep of reps.slice(0, MAX_INLINE_ROWS)) {
         const hasDeals = (rep.deals || []).length > 0, isOpen = st.repId === rep.id && hasDeals;
         const drow = btn('', 'fo-drow', { 'data-rep': rep.id, [AE]: String(isOpen) });
         drow.disabled = !hasDeals;
-        drow.append(cell(doc, rep.name), el('span', String(rep.deal_count), 'n m'), el('span', rep.quota_disp, 'n m'), el('span', rep.pace_disp, 'n' + (rep.verdict === 'good' ? ' t-good' : rep.verdict === 'bad' ? ' t-bad' : '')), cell(doc, rep.closed_won_exact, 'n'), el('span', hasDeals ? '›' : '', 'fo-chev', { [AH]: 'true' }));
+        ap(drow, cell(doc, rep.name), el('span', String(rep.deal_count), 'n m'), el('span', rep.quota_disp, 'n m'), el('span', rep.pace_disp, 'n' + (rep.verdict === 'good' ? ' t-good' : rep.verdict === 'bad' ? ' t-bad' : '')), cell(doc, rep.closed_won_exact, 'n'), el('span', hasDeals ? '›' : '', 'fo-chev', { [AH]: 'true' }));
         if (hasDeals) on(drow, 'click', () => { st.repId = st.repId === rep.id ? null : rep.id; render(); if (announce) announce.textContent = st.repId ? (rep.name + ' deals opened.') : (rep.name + ' deals closed.'); });
         const [repUnfurl, repInner] = unfurlWrap(doc, isOpen);
-        if (isOpen) repInner.append(buildRepDeals(rep));
-        panel.append(drow, repUnfurl);
+        if (isOpen) ap(repInner, buildRepDeals(rep));
+        ap(panel, drow, repUnfurl);
       }
       const totalRow = el('div', '', 'fo-panel__total');
-      totalRow.append(el('span', plural(drillData.rep_count, 'rep') + ' · ' + plural(drillData.deal_count, 'deal')), el('span', drillData.total_exact, 'n'));
-      panel.append(totalRow);
-      if (addRepBtn) panel.append(addRepBtn());
-      if (drillData.excluded_missing_amount > 0) panel.append(el('div', drillData.excluded_missing_amount + ' excluded: missing amount', 'fo-panel__excluded'));
+      ap(totalRow, el('span', plural(drillData.rep_count, 'rep') + ' · ' + plural(drillData.deal_count, 'deal')), el('span', drillData.total_exact, 'n'));
+      ap(panel, totalRow);
+      if (addRepBtn) ap(panel, addRepBtn());
+      if (drillData.excluded_missing_amount > 0) ap(panel, el('div', drillData.excluded_missing_amount + ' excluded: missing amount', 'fo-panel__excluded'));
       if (reps.length > MAX_INLINE_ROWS && typeof openFullView === 'function') {
-        panel.append(moreRow(doc, reps.length, openFullView, () => ({
+        ap(panel, moreRow(doc, reps.length, openFullView, () => ({
           kind: 'story_reps', crumbs: [periodLabel || 'QTD', 'Reps'],
           title: 'Closed won by rep', subtitle: drillData.rep_count + ' reps · ' + drillData.deal_count + ' deals · ' + drillData.total_exact,
           columns: [col('name', 'rep'), col('deal_count', 'deals', 1), col('quota_disp', 'goal', 1), col('pace_disp', 'pace', 1), col('closed_won_exact', 'closed won', 1, { sortKey: 'closed_won' })],
           rows: reps, totalLabel: drillData.rep_count + ' reps · ' + drillData.deal_count + ' deals', totalValue: drillData.total_exact,
         })));
       }
-      inner.append(panel);
+      ap(inner, panel);
     }
-    panelHost.append(unfurl); syncUrl();
+    ap(panelHost, unfurl); syncUrl();
   }
 
   on(triggerBtn, 'click', () => {
@@ -568,21 +568,21 @@ export function mountStoryDrill({
 export function mountFullListView({ document: doc, host, spec, openLink, onBack, announce }) {
   const el = (t, tx, c, a) => makeEl(doc, t, tx === '' ? undefined : tx, c, a);
   const btn = (tx, c, a) => makeBtn(doc, tx, c, a);
-  host.replaceChildren();
+  rc(host);
   const wrap = el('section', '', 'fo-fullview', { [AL]: spec.title || 'Full view' });
   const bar = el('div', '', 'fo-fullview__bar'), crumbs = el('nav', '', 'fo-label fo-crumbs', { [AL]: 'View path' });
   const crumbList = spec.crumbs || [];
   renderSlashCrumbs(doc, crumbs, crumbList.map((c, idx) => ({ label: c, role: idx === 0, current: idx === crumbList.length - 1, onClick: idx === 0 && crumbList.length > 1 ? onBack : undefined })));
   const backBtn = btn('← Back to overview', 'fo-btn');
   on(backBtn, 'click', onBack);
-  bar.append(crumbs, backBtn);
-  wrap.append(bar, el('h2', spec.title || '', 'fo-headline'));
-  if (spec.subtitle) wrap.append(el('p', spec.subtitle, 'fo-support'));
+  ap(bar, crumbs, backBtn);
+  ap(wrap, bar, el('h2', spec.title || '', 'fo-headline'));
+  if (spec.subtitle) ap(wrap, el('p', spec.subtitle, 'fo-support'));
 
   const controls = el('div', '', 'fo-fullview__controls'), search = el('input', '', 'fo-fullview__search', { [AL]: 'Filter rows' });
   search.type = 'search'; search.placeholder = 'Filter by name, owner, stage…';
   const matchCount = el('span', '', 'fo-prov');
-  controls.append(search, matchCount); wrap.append(controls);
+  ap(controls, search, matchCount); ap(wrap, controls);
 
   const tableWrap = el('div', '', 'fo-fullview__table-wrap'), table = el('table', '', 'fo-table'), thead = el('thead'), headTr = el('tr'), tbody = el('tbody');
   let sortCol = null, asc = false;
@@ -594,9 +594,9 @@ export function mountFullListView({ document: doc, host, spec, openLink, onBack,
       for (const h of ths) sa(h, 'aria-sort', 'none');
       sa(th, 'aria-sort', asc ? 'ascending' : 'descending'); populate();
     });
-    ths.push(th); th.append(sb); headTr.append(th);
+    ths.push(th); ap(th, sb); ap(headTr, th);
   }
-  thead.append(headTr); table.append(thead, tbody); tableWrap.append(table); wrap.append(tableWrap);
+  ap(thead, headTr); ap(table, thead, tbody); ap(tableWrap, table); ap(wrap, tableWrap);
 
   const rawRows = [...(spec.rows || [])];
   function populate() {
@@ -609,29 +609,29 @@ export function mountFullListView({ document: doc, host, spec, openLink, onBack,
         return (av === bv ? 0 : av == null ? 1 : bv == null ? -1 : (av < bv ? -1 : 1) * (asc ? 1 : -1));
       });
     }
-    tbody.replaceChildren();
+    rc(tbody);
     for (const r of filtered) {
       const tr = el('tr');
       for (const c of cols) {
         const td = el('td', '', c.numeric ? 'n' : ''), text = String(r[c.key] ?? '—');
         const a = c.isLink && r.url ? extLink(doc, text, r.url, openLink) : null;
-        if (a) td.append(a); else td.textContent = text;
-        tr.append(td);
+        if (a) ap(td, a); else td.textContent = text;
+        ap(tr, td);
       }
-      tbody.append(tr);
+      ap(tbody, tr);
     }
     if (!term && spec.totalLabel) {
       const totalTr = el('tr', '', 'fo-total');
-      for (let i = 0; i < cols.length; i++) totalTr.append(el('td', i === 0 ? spec.totalLabel : i === cols.length - 1 ? (spec.totalValue || '') : '', i === cols.length - 1 ? 'n' : ''));
-      tbody.append(totalTr);
+      for (let i = 0; i < cols.length; i++) ap(totalTr, el('td', i === 0 ? spec.totalLabel : i === cols.length - 1 ? (spec.totalValue || '') : '', i === cols.length - 1 ? 'n' : ''));
+      ap(tbody, totalTr);
     }
     matchCount.textContent = filtered.length + ' of ' + rawRows.length + ' shown';
   }
 
   on(search, 'input', populate);
   populate();
-  if (spec.excludedNote) wrap.append(el('p', spec.excludedNote, 'fo-prov'));
-  host.append(wrap);
+  if (spec.excludedNote) ap(wrap, el('p', spec.excludedNote, 'fo-prov'));
+  ap(host, wrap);
   safeFocus(backBtn, { preventScroll: true });
   if (announce) announce.textContent = 'Opened full view: ' + (spec.title || '') + '.';
 }

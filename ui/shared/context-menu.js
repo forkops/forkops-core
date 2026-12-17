@@ -1,5 +1,5 @@
 // Shared right-click layout menu & Undo toast (owner-only, zero resting chrome).
-import { btn, el, on } from './dom.js';
+import { btn, el, on, ap, isArr, pd, stp } from './dom.js';
 
 const SKIP = 'a,input,textarea,select,[contenteditable],.ctx-menu,.manage-backdrop,.drawer-backdrop';
 const F = { preventScroll: true };
@@ -81,66 +81,66 @@ export function createLayoutContextMenu(doc, root, opts = {}) {
   const open = (t, x, y) => {
     close(); prev = doc.activeElement;
     menu = el(doc, 'div', undefined, 'ctx-menu', { role: 'menu', 'aria-label': 'Customize ' + t.label, 'data-ctx-kind': t.kind, ...(t.id ? { 'data-ctx-id': t.id } : {}) });
-    menu.append(el(doc, 'div', t.label, 'ctx-menu__head'));
+    ap(menu, el(doc, 'div', t.label, 'ctx-menu__head'));
     const flips = opts.getQuickFlips?.(t);
-    if (Array.isArray(flips) && flips.length) {
+    if (isArr(flips) && flips.length) {
       const row = el(doc, 'div', undefined, 'ctx-flip-row', { role: 'group', 'aria-label': 'Quick display' });
       for (const fl of flips) {
         const fb = btn(doc, fl.label, 'ctx-flip-btn' + (fl.active ? ' is-active' : ''), { 'data-ctx-flip': fl.action || fl.label.toLowerCase(), 'aria-pressed': String(Boolean(fl.active)) });
-        on(fb, 'click', e => { e.stopPropagation(); if (!fl.active) { close(); fl.onClick?.(); } });
-        row.append(fb);
+        on(fb, 'click', e => { stp(e); if (!fl.active) { close(); fl.onClick?.(); } });
+        ap(row, fb);
       }
-      menu.append(row);
+      ap(menu, row);
     }
     const mk = (txt, act, extra = '') => btn(doc, txt, 'ctx-menu__item' + extra, { role: 'menuitem', 'data-ctx-action': act });
     const hb = mk('Hide ' + t.label, 'hide');
     if (opts.canHideTarget && !opts.canHideTarget(t)) { hb.disabled = true; hb.title = 'At least one view must stay visible'; }
-    on(hb, 'click', e => { e.stopPropagation(); if (!hb.disabled) { close(); opts.onHide?.(t); } });
-    menu.append(hb);
+    on(hb, 'click', e => { stp(e); if (!hb.disabled) { close(); opts.onHide?.(t); } });
+    ap(menu, hb);
     if (opts.onTweak) {
       const tb = mk('Tweak with Claude…', 'tweak');
       const fm = el(doc, 'form', undefined, 'ctx-tweak-form'); fm.hidden = true;
       const inp = el(doc, 'input', undefined, 'ctx-tweak-input', { type: 'text', placeholder: 'What should change? (optional)', 'aria-label': 'Tweak ' + t.label, maxlength: '240' });
       const sb = btn(doc, 'Send', 'ctx-tweak-send', { 'data-ctx-action': 'tweak-send' });
       const go = () => { const note = inp.value.trim(); close(); opts.onTweak(t, note); };
-      on(sb, 'click', e => { e.stopPropagation(); go(); });
-      on(fm, 'submit', e => { e.preventDefault(); e.stopPropagation(); go(); });
-      on(inp, 'keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); go(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); } });
-      fm.append(inp, sb);
-      on(tb, 'click', e => { e.stopPropagation(); tb.hidden = true; fm.hidden = false; place(x, y); inp.focus?.(F); });
-      menu.append(tb, fm);
+      on(sb, 'click', e => { stp(e); go(); });
+      on(fm, 'submit', e => { pd(e); stp(e); go(); });
+      on(inp, 'keydown', e => { if (e.key === 'Enter') { pd(e); stp(e); go(); } else if (e.key === 'Escape') { pd(e); stp(e); close(true); } });
+      ap(fm, inp, sb);
+      on(tb, 'click', e => { stp(e); tb.hidden = true; fm.hidden = false; place(x, y); inp.focus?.(F); });
+      ap(menu, tb, fm);
     }
     const n = opts.getHiddenCount ? Number(opts.getHiddenCount() || 0) : 0;
     if (opts.onManageLayout && n > 0) {
-      menu.append(el(doc, 'div', undefined, 'ctx-menu__sep', { role: 'separator' }));
+      ap(menu, el(doc, 'div', undefined, 'ctx-menu__sep', { role: 'separator' }));
       const mb = mk(`Manage layout (${n} hidden)…`, 'manage', ' ctx-menu__item--muted');
-      on(mb, 'click', e => { e.stopPropagation(); close(); opts.onManageLayout(); });
-      menu.append(mb);
+      on(mb, 'click', e => { stp(e); close(); opts.onManageLayout(); });
+      ap(menu, mb);
     }
-    on(menu, 'click', e => e.stopPropagation());
+    on(menu, 'click', e => stp(e));
     on(menu, 'keydown', e => {
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); return close(true); }
+      if (e.key === 'Escape') { pd(e); stp(e); return close(true); }
       if ((e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || doc.activeElement?.tagName === 'INPUT') return;
       const its = [...menu.querySelectorAll('.ctx-menu__item:not([hidden]):not(:disabled)')];
       if (!its.length) return;
-      e.preventDefault();
+      pd(e);
       const i = its.indexOf(doc.activeElement);
       its[e.key === 'ArrowDown' ? (i + 1) % its.length : (i <= 0 ? its.length - 1 : i - 1)]?.focus?.(F);
     });
-    root.append(menu); place(x, y);
+    ap(root, menu); place(x, y);
     menu.querySelector('.ctx-menu__item:not(:disabled)')?.focus?.(F);
   };
   const binds = [
     [root, 'contextmenu', e => {
       if (opts.isDisabled?.() || e.shiftKey || win?.getSelection?.()?.toString?.()?.trim?.() || e.target?.closest?.(SKIP)) return;
       const t = resolveContextTarget(e.target, root);
-      if (t) { e.preventDefault(); e.stopPropagation(); open(t, Number(e.clientX) || 24, Number(e.clientY) || 24); }
+      if (t) { pd(e); stp(e); open(t, Number(e.clientX) || 24, Number(e.clientY) || 24); }
     }],
     [root, 'keydown', e => {
-      if (e.key === 'Escape' && menu) { e.preventDefault(); return close(true); }
+      if (e.key === 'Escape' && menu) { pd(e); return close(true); }
       if ((e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) || opts.isDisabled?.()) return;
       const t = resolveContextTarget(e.target, root);
-      if (t) { e.preventDefault(); const r = t.node.getBoundingClientRect?.(); open(t, r ? r.left + 12 : 24, r ? r.top + 12 : 24); }
+      if (t) { pd(e); const r = t.node.getBoundingClientRect?.(); open(t, r ? r.left + 12 : 24, r ? r.top + 12 : 24); }
     }],
     [doc, 'click', e => { if (menu && !menu.contains(e.target)) close(); }],
     ...(win ? [[win, 'scroll', () => close(), true], [win, 'resize', () => close()], [win, 'blur', () => close()]] : []),
@@ -160,14 +160,14 @@ export function createUndoToast(doc, root) {
       hide(); if (!message) return;
       paused = false;
       box = el(doc, 'div', undefined, 'layout-toast', { role: 'status', 'aria-live': 'polite' });
-      box.append(el(doc, 'span', message, 'layout-toast__msg'));
-      const add = (txt, cls, act, fn) => { const b = btn(doc, txt, cls, act ? { 'data-toast-action': act } : { 'aria-label': 'Dismiss' }); on(b, 'click', () => { hide(); fn?.(); }); box.append(b); };
+      ap(box, el(doc, 'span', message, 'layout-toast__msg'));
+      const add = (txt, cls, act, fn) => { const b = btn(doc, txt, cls, act ? { 'data-toast-action': act } : { 'aria-label': 'Dismiss' }); on(b, 'click', () => { hide(); fn?.(); }); ap(box, b); };
       if (onUndo) add('Undo', 'layout-toast__btn', 'undo', onUndo);
       if (onManage) add('Manage', 'layout-toast__link', 'manage', onManage);
       add('×', 'layout-toast__close');
       for (const ev of ['mouseenter', 'focusin']) on(box, ev, () => { paused = true; stop(); });
       for (const ev of ['mouseleave', 'focusout']) on(box, ev, () => { paused = false; arm(Math.min(dur, 3500)); });
-      root.append(box); arm(durationMs);
+      ap(root, box); arm(durationMs);
     },
     hide,
     destroy: hide,

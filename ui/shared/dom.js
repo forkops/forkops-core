@@ -16,6 +16,11 @@ export function btn(doc, text, className, attrs) {
 export const on = (node, ev, fn) => node.addEventListener(ev, fn);
 export const isArr = Array.isArray;
 export const sa = (node, k, v) => node.setAttribute(k, v);
+export const ap = (node, ...c) => node.append(...c);
+export const rc = (node, ...c) => node?.replaceChildren(...c);
+export const pd = e => e.preventDefault();
+export const stp = e => e.stopPropagation();
+export const clT = (node, k, v) => (v === undefined ? node.classList.add(k) : node.classList.toggle(k, v));
 export const [AL, AH, AP, AE] = 'aria-label|aria-hidden|aria-pressed|aria-expanded'.split('|');
 
 export function splitPersonLabel(l, r = '') {

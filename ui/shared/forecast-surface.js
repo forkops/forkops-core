@@ -1,7 +1,7 @@
 // Five-Primitive Forecast Surface for ForkOps Sales Analytics MCP Apps.
 // Pure DOM APIs only, zero client business logic (reads canonical server outputs),
 // live manage_forecast (submit / lock / configure / link_thread) + run_package refresh wiring.
-import { createAvatar, splitPersonLabel } from './dom.js';
+import { AE, AH, AL, AP, createAvatar, isArr, sa, splitPersonLabel } from './dom.js';
 import { copyTextToClipboard, errDetail, extractToolJson, safeHubSpotUrl } from './format.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -23,7 +23,7 @@ const FALLBACK_CLAUDE_URL = 'https://claude.ai/new?q=Open%20my%20weekly%20foreca
 const STALE_MSG = 'A direct report updated after your call — review your judgment.';
 const OWN_R = 'Only an owner can replace it.';
 const [LBL_PM, LBL_SC, LBL_IOD, LBL_ASK, LBL_PN, LBL_WS, LBL_ML, LBL_FC, LBL_AC, LBL_SW, LBL_FN, LBL_BF] = 'Pipeline movement|Stage calibration|Inspect open deals|Ask Claude|Preview nudge|Weekly schedule|ML forecast|Weekly forecast call|Forecast accuracy|Switch scenario|Field notes|Back to forecast'.split('|');
-const [K_BK, K_ED, K_LK, K_MD, K_SD, K_CH, K_HM, K_ND, K_RL, K_DN, K_CV, K_MT, K_PR, K_LF, K_FT, K_SV, K_GN, K_AC, K_AE] = 'back|edit|lock|model|send|chart|home|nudge|roll|done|chev|meta|primary|left|between rule foot|Saving…|general|aria-checked|aria-expanded'.split('|'), PSC = { preventScroll: true };
+const [K_BK, K_ED, K_LK, K_MD, K_SD, K_CH, K_HM, K_ND, K_RL, K_DN, K_CV, K_MT, K_PR, K_LF, K_FT, K_SV, K_GN, K_AC] = 'back|edit|lock|model|send|chart|home|nudge|roll|done|chev|meta|primary|left|between rule foot|Saving…|general|aria-checked'.split('|'), PSC = { preventScroll: true };
 const [K_GD, K_BD, K_WT, K_MU, K_IN, K_PP, K_TR, K_WN, K_OD, K_RG, K_CP, K_BR, K_SG, K_SC, K_WD, K_ST, K_SS, K_SL, K_CW, K_CM, K_HF, K_FC, K_ML, K_CK, K_RS, K_SW, K_DA, K_CL, L_FR, L_OO, L_HF, K_RW, K_GR, K_BL, K_NT, K_DT, K_SV2, K_RC, K_CLG, K_DD, K_ACC, K_BW, K_FL, K_VL, K_SM, K_STN, K_OP, K_VIS, K_HID, K_BC, K_MLY, K_WC, K_CMT, K_VR, K_RGT, K_DWN, K_TGD, K_RAD, K_BP, K_BPI, K_TRB, K_RNW] = 'good|bad|watch|muted|ink|paper|track|won|odds|range|compare|bridge|stages|schedule|won_deals|setup_team|setup_schedule|sliders|col-wide|cmd-pill|human_forecast|forecast_call|ml_forecast|check|restore|stroke-width|stroke-dasharray|clip-path|Forecast|Open deals only|Human forecast|row|grow|block|note|detail|saved|recap|call_ledger|deal_detail|accuracy|between|flex|value|small|stone|opacity|visibility|hidden|Best Case|Most Likely|Worst Case|Commit|View roll-up|right|down|tag|radio|bp-box|bp-box-in|between wrap|rows'.split('|');
 const STOCK_VIEWS = {
   forecast_call: /^(?:call_command_center|call_ledger_and_accuracy)$/,
@@ -36,7 +36,7 @@ const MOVE_LBL = kv('start_open:Started|starting_open:Started|new:New|new_create
 const RISK_LBL = kv('past_due:Past due|stage_stalled:Stalled|serial_slipper:Serial slipper|concentration_risk:Concentration|commit_vs_model_audit:Commit audit|stalled_commit_rescue:Stalled commit|slip_risk:Slip risk');
 const LED_LBL = kv('call_override:Override|forecast_rationale:Rationale|deal_verdict:Verdict|call_action:Action|field_insight:Note');
 const TIER_LBL = kv('full_stage_slip:Full stage + slip|stage_only:Stage calibration|simple_win_rate:Historical win rate|insufficient_history:Insufficient history');
-const NARROW_SCR = /^(?:edit|saved|lock|recap|nudge|thread|ask|discard|options|flows|scenario|setup_team|setup_schedule|schedule|notes|new_deals|deal_detail)$/;
+const NARROW_SCR = /^(?:saved|lock|recap|nudge|thread|ask|discard|options|flows|scenario|setup_team|setup_schedule|schedule|notes|new_deals|deal_detail)$/;
 const PAGES = kv('home:Weekly call|roll:Roll-up|model:ML forecast|flows:Switch view|detail:Details|deal_detail:Deal details|won_deals:Won deals|new_deals:New deals|range:Landing range|odds:Deal odds|compare:Comparison|bridge:Movement|saved:Saved changes|lock:Lock snapshot|recap:Locked recap|setup_team:Team setup|setup_schedule:Schedule setup|notes:Field notes|thread:Claude thread|accuracy:Accuracy|call_ledger:Call ledger|stages:Diagnostics');
 const SUITE_FLOWS = [
   ['revenue_pulse', 'Revenue Pulse', 'Bookings pacing, pipeline movement & where we win'],
@@ -46,7 +46,7 @@ const SUITE_FLOWS = [
 ];
 const DSORTS = { odds: [['a', 'Size'], ['iso', 'Close date'], ['wp', 'Win odds']], won: [['a', 'Size'], ['iso', 'Close date']] };
 
-const arr = x => (Array.isArray(x) ? x : []);
+const arr = x => (isArr(x) ? x : []);
 const obj = x => (x && typeof x === 'object' ? x : null);
 const num = (v, fb = 0) => { const n = Number(v); return Number.isFinite(n) ? n : fb; };
 const numOpt = v => (v == null || v === '' ? null : (Number.isFinite(Number(v)) ? Number(v) : null));
@@ -75,8 +75,8 @@ export function detectForecastEngine(p) {
 
 function collectOutputs(p) {
   const m = {};
-  for (const o of arr(p?.outputs)) if (isStr(o?.id) && Array.isArray(o.rows)) m[o.id] = o.rows;
-  for (const [k, v] of O.entries(p?.datasets || p?.queries || {})) if (!m[k] && Array.isArray(v?.rows)) m[k] = v.rows;
+  for (const o of arr(p?.outputs)) if (isStr(o?.id) && isArr(o.rows)) m[o.id] = o.rows;
+  for (const [k, v] of O.entries(p?.datasets || p?.queries || {})) if (!m[k] && isArr(v?.rows)) m[k] = v.rows;
   return m;
 }
 
@@ -300,22 +300,23 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
   let comp = '', lTrig = '', dead = false, thInp = m.th || '';
   let sd = null, notice = '', sQ = '', rFlt = 0, rSort = 0, lFlt = 0, rScp = null, rExp = {}, exp = {};
   let dId = '', loadKey = '', loadLbl = '';
-  let mlMenu = null, activeClr = null, svgUid = 0;
+  let mlMenu = null, activeClr = null, capFit = null, capClr = null, svgUid = 0;
   const df = { odds: { q: '', rep: '', by: 'a', dir: -1 }, won: { q: '', rep: '', by: 'a', dir: -1 } };
 
   const root = document.createElement('div');
   root.className = 'fo-fc';
-  root.setAttribute('data-forecast-surface', m.engine);
+  sa(root, 'data-forecast-surface', m.engine);
   const stage = document.createElement('div');
   stage.className = 'fo-fc-stage';
-  stage.setAttribute('aria-live', 'polite');
+  sa(stage, 'aria-live', 'polite');
   root.append(stage);
-  host.replaceChildren(root);
+  const rc = (n, ...c) => n?.replaceChildren(...c), gr = n => n.getBoundingClientRect(), pd = e => e.preventDefault(), tx = (n, s) => { if (n.textContent !== s) n.textContent = s; }, sp = (n, k, v) => n.style.setProperty(k, '' + v);
+  rc(host, root);
 
   const h = (tag, cls, at, ...k) => {
     const n = document.createElement(tag);
     if (cls) n.className = cls;
-    if (at) for (const a in at) if (at[a] != null && at[a] !== false) n.setAttribute(a, '' + at[a]);
+    if (at) for (const a in at) if (at[a] != null && at[a] !== false) sa(n, a, '' + at[a]);
     for (const c of k) if (c) n.append(typeof c === 'object' ? c : document.createTextNode('' + c));
     return n;
   };
@@ -332,7 +333,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
   const dgR = (a, b, c, d, cl = '') => D('row diag-grid', GR(B(a), E(b)), V(c), S(cx(K_MT, cl), d));
   const scnL = (xs, aId, sDis) => L(...xs.map(x => { const ld = busy && loadKey === x.id; return btn(`scn:${x.id}`, cx(K_RW, ld ? 'is-loading' : ''), sDis(), GR(B(x.title), E(ld ? 'Loading…' : x.description)), ld ? S('spin') : ic(aId === x.id ? K_CK : K_CV)); }));
   const subOf = () => `${m.ct.sub} of ${m.ct.tot} submitted`, sdn = r => r.name || r.email, stNote = n => n.st && nt(STALE_MSG, 'note warn-note');
-  const al = l => ({ 'aria-label': l }), dis = () => (busy ? { disabled: 'true' } : 0), revGo = k => `${m.lk || roViewer() ? K_DT : K_ED}:${k}`;
+  const al = l => ({ [AL]: l }), dis = () => (busy ? { disabled: 'true' } : 0), revGo = k => `${m.lk || roViewer() ? K_DT : K_ED}:${k}`;
   const btn = (g, c, a, ...k) => h('button', c, { type: 'button', 'data-go': g, ...(a || {}) }, ...k), B2 = (g, c, ...k) => btn(g, c, 0, ...k);
   const ib = (g, l, i, a) => btn(g, 'icon', { ...al(l), ...(a || {}) }, ic(i));
   const act = (g, t, i = '', c = '', a = 0) => btn(g, cx('act', c), a, i && ic(i), t);
@@ -368,6 +369,15 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
   const pageLbl = s => (s === K_HM ? (isHf() ? L_HF : 'Weekly call') : (PAGES[s] || cap(s)));
   const push = tr => stack.push([scr, mKey, inM, sc, rScp, rFlt, tr, pageLbl(scr)]);
   const $ = v => fmtMoney(v, m.sym), $s = v => fmtSigned(v, m.sym), $v = (a, b) => vsModel(a, b, m.sym);
+  const $c = (val, rnd = false) => {
+    const v = num(val), a = round(abs(v)), sg = v < 0 ? '\u2212' : '';
+    if (!a) return `${m.sym}0`;
+    if (a < 1e3) return `${sg}${m.sym}${a.toLocaleString('en-US')}`;
+    if (a < 1e6) return `${sg}${m.sym}${+(a / 1e3).toFixed(1)}K`;
+    if (rnd || a % 1e4 === 0) return `${sg}${m.sym}${(a / 1e6).toFixed(2)}M`;
+    return `${sg}${m.sym}${+(a / 1e6).toFixed(3)}M`;
+  };
+  const $cs = (v, rnd = false) => (num(v) > 0 ? `+${$c(v, rnd)}` : (num(v) < 0 ? $c(v, rnd) : `${m.sym}0`));
   const dLbl = () => { const l = max(m.ds.length, num(m.ml.oc)); return l === 2 ? 'See both deals' : (l === 1 ? 'See open deal' : `See ${l} deals`); };
   const cyc = () => ({ ...(m.pr ? { fiscal_period: m.pr } : {}), ...(m.ck ? { cycle_key: m.ck } : {}) });
   const edOf = n => (n ? n.ds.slice(0, 5) : []);
@@ -392,19 +402,12 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     if (dk === K_WN) return B2(`ask_won:${d.id}`, K_RW, GR(B(d.t), E(`${d.p} · Closed ${d.cl}`)), V($(d.a), K_GD), ic('up'));
     return R(GR(B(d.t), E(`${d.p} · ${d.sg} · Close ${d.cl}${d.rf ? ` · ${d.rf}` : ''}`)), V($(d.a)));
   };
-  const liveJ = n => {
-    const v = n?.cr ? numOpt(dr[`n${m.pi}`]) : null;
-    if (v == null || v < 0) return ['', 'judg-line muted'];
-    const d = v * 1000 - n.cr[m.pi];
-    return abs(d) < 1 ? ['Judgment: Matching team', 'judg-line muted']
-      : [`Judgment: ${d > 0 ? '+' : '\u2212'}${$(abs(d))} ${d > 0 ? 'above' : 'below'} team`, `judg-line ${d > 0 ? K_GD : K_BD}`];
-  };
 
   const vr = c => `var(--${c})`;
   const svg = (t, a, ...k) => {
     const n = document.createElementNS(SVG_NS, t);
-    if (t === 'svg' && !a?.interactive) n.setAttribute('aria-hidden', 'true');
-    if (a) for (const x in a) if (a[x] != null && x !== 'interactive') n.setAttribute(x, '' + a[x]);
+    if (t === 'svg' && !a?.interactive) sa(n, AH, 'true');
+    if (a) for (const x in a) if (a[x] != null && x !== 'interactive') sa(n, x, '' + a[x]);
     for (const c of k) if (c) n.append(c);
     return n;
   };
@@ -422,11 +425,11 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     svg('svg', { interactive: true, width: w, height: 41, viewBox: `0 0 ${w} 41`, preserveAspectRatio: 'none' }, ...els), ...ts);
   const tklB = (g, c, st, ...k) => (g ? btn(g, `tick-label ${c}`, st ? { style: st } : 0, ...k) : h('span', `tick-label ${c}`, st ? { style: st } : 0, ...k));
   const bar = (l, cls, x, w, y, ht, col, v, qP = null, dl = '') => D(cx(K_BR, qP != null || dl ? 'has-delta' : ''),
-    Array.isArray(l) ? S(cls, ...l) : S(cls, l),
+    isArr(l) ? S(cls, ...l) : S(cls, l),
     svg('svg', { height: 12 },
       svg('rect', { ...(x != null ? { x: `${x.toFixed(2)}%` } : {}), width: `${w.toFixed(2)}%`, y, height: ht, rx: 1, fill: vr(col) }),
       qP != null && svg('line', { x1: `${qP.toFixed(2)}%`, x2: `${qP.toFixed(2)}%`, y1: 0, y2: 12, stroke: vr(K_MU), [K_SW]: 1.5, [K_DA]: '2 2' })),
-    Array.isArray(v) ? S(K_VL, ...v) : (dl ? S(K_VL, v, S('b-delta', dl)) : V(v)));
+    isArr(v) ? S(K_VL, ...v) : (dl ? S(K_VL, v, S('b-delta', dl)) : V(v)));
 
   const ic = (id, cls = 'ic') => svg('svg', { class: `${cls} ic-${id}`, viewBox: '0 0 24 24' }, svg('path'));
   const stamp = () => svg('svg', { class: 'stamp', viewBox: '0 0 16 21' }, svg('path', { class: 'p1' }), svg('path', { class: 'p2' }));
@@ -537,7 +540,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
   }
 
   const on = (el, evs) => { for (const k in evs) el.addEventListener(k, evs[k]); };
-  const sA = (n, o) => { for (const k in o) n.setAttribute(k, '' + o[k]); return n; };
+  const sA = (n, o) => { for (const k in o) sa(n, k, '' + o[k]); return n; };
   const sTxt = (x, y, t, cls = '', c = K_IN, an = 'middle') => { const n = svg('text', { x, y, class: cls, fill: vr(c), 'text-anchor': an }); n.textContent = t; return n; };
   const mlP = (d, c, w = 1, a) => pth(d, vr(c), w, { fill: 'none', ...(a || {}) });
   const mlL = (x, y, X, Y, c = K_TR, t = 1, a) => mlP(`M${x} ${y}L${X} ${Y}`, c, t, a);
@@ -556,7 +559,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
   function dismissMlMenu(fb = false) {
     if (!mlMenu) return;
     const { list, b } = mlMenu;
-    mlMenu = null; list.remove(); b.setAttribute(K_AE, 'false');
+    mlMenu = null; list.remove(); sa(b, AE, 'false');
     if (fb) b.focus?.(PSC);
   }
 
@@ -620,12 +623,12 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       const ew = (desc.hidden ? rng : desc).offsetWidth || 0, edge = ew > 0 ? ew + 12 : min(lo - 7, mob ? 225 : 268);
       const stacked = ew > 0 ? lo < ew + 18 : lo < (mob ? 205 : 250);
       z.classList.toggle('is-stacked', stacked);
-      guide.setAttribute('d', `M${min(lo - 7, edge)} 70H${max(0, lo - 7)}`);
+      sa(guide, 'd', `M${min(lo - 7, edge)} 70H${max(0, lo - 7)}`);
       guide.style.visibility = stacked || edge > lo - 11 ? K_HID : 'visible';
     };
     view?.requestAnimationFrame?.(align); document.fonts?.ready?.then?.(align); align();
     const clear = () => {
-      key = ''; desc.hidden = true; rng.style.opacity = ''; ndl.setAttribute(K_OP, 0);
+      key = ''; desc.hidden = true; rng.style.opacity = ''; sa(ndl, K_OP, 0);
       last?.removeAttribute('data-current'); last = null;
       if (activeClr === clear) activeClr = null;
       align();
@@ -640,7 +643,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       if (k === key) return;
       key = k; last?.removeAttribute('data-current');
       last = { bank: won, add: left, plan }[k] || null;
-      last?.setAttribute('data-current', '');
+      if (last) sa(last, 'data-current', '');
       const hn = base && m.ml.hc;
       const ch = {
         bank: [B('Won'), V(v.won), d.wins && `· ${d.wins}`],
@@ -653,8 +656,8 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         range: [V(`${v.p10} – ${v.p90}`)],
       };
       rng.style.opacity = '0'; desc.hidden = false;
-      desc.replaceChildren(...(ch[k] || ch.range).filter(Boolean));
-      if (k === 'add' && hn && desc.offsetWidth > 0 && desc.offsetWidth > lo - 7) desc.replaceChildren(V(v.left), '=', V(v.open), '+', V(v.new));
+      rc(desc, ...(ch[k] || ch.range).filter(Boolean));
+      if (k === 'add' && hn && desc.offsetWidth > 0 && desc.offsetWidth > lo - 7) rc(desc, V(v.left), '=', V(v.open), '+', V(v.new));
       align();
     };
     const pt = e => {
@@ -698,8 +701,8 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     rst.hidden = true;
     const topbar = D('mlr', H2('Where the quarter could land'), hint, rst);
     if (d.kind === 'none' || !sls.length) {
-      lead.replaceChildren(B(d.short.expected), 'projected for the period.');
-      det.replaceChildren('All projected revenue is already closed won.');
+      rc(lead, B(d.short.expected), 'projected for the period.');
+      rc(det, 'All projected revenue is already closed won.');
       return D('', topbar, ro, mlBuildTree(d, base, w / 2, w, true));
     }
     const art = svg('svg', { class: 'chart', width: w, height: H, viewBox: `0 0 ${w} ${H}` });
@@ -758,17 +761,17 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     const baseSub = () => (base && m.ml.hc ? `Includes ${d.short.new} from new deals expected to close this quarter.` : 'Only deals already open can add to won revenue.');
 
     const rest = () => {
-      cur = null; rst.hidden = true; hint.hidden = false; slG.setAttribute(K_VIS, K_HID); pMk?.setAttribute(K_OP, 1);
+      cur = null; rst.hidden = true; hint.hidden = false; sa(slG, K_VIS, K_HID); if (pMk) sa(pMk, K_OP, 1);
       if (spikes) {
         const sc0 = d.spikes_copy || { lead_em: `${sls.length} possible finishes`, lead_rest: `from ${d.deals}.`, detail: `${d.short.expected} is the average.` };
-        lead.replaceChildren(B(sc0.lead_em), sc0.lead_rest); det.replaceChildren(sc0.detail);
+        rc(lead, B(sc0.lead_em), sc0.lead_rest); rc(det, sc0.detail);
       } else if (hasQ && g.hit) {
-        lead.replaceChildren(h('b', K_GD, 0, g.hit), 'chance of hitting the', V(g.quota), 'quota.');
-        det.replaceChildren(d.chart.quota != null ? 'The green tail shows outcomes at or above quota.'
+        rc(lead, h('b', K_GD, 0, g.hit), 'chance of hitting the', V(g.quota), 'quota.');
+        rc(det, d.chart.quota != null ? 'The green tail shows outcomes at or above quota.'
           : (d.chart.quota_below ? `Every simulated outcome exceeds the ${g.quota} quota.` : baseSub()));
       } else {
-        lead.replaceChildren(h('b', K_MD, 0, '80% likely'), K_BW, V(d.short.p10), 'and', V(d.short.p90));
-        det.replaceChildren(baseSub());
+        rc(lead, h('b', K_MD, 0, '80% likely'), K_BW, V(d.short.p10), 'and', V(d.short.p90));
+        rc(det, baseSub());
       }
       sA(plot, { 'aria-valuenow': defI, 'aria-valuetext': `${utter(lead)} ${utter(det)}` });
     };
@@ -778,17 +781,17 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       if (activeClr && activeClr !== clear) activeClr();
       activeClr = clear; cur = i;
       const sl = sls[i], x = X(sl.a), rX = X(sl.b), [cx, cy] = px[i];
-      pMk?.setAttribute(K_OP, 0); slG.setAttribute(K_VIS, 'visible'); hint.hidden = true; rst.hidden = false;
-      ndl.replaceChildren(...(!spikes
+      if (pMk) sa(pMk, K_OP, 0); sa(slG, K_VIS, 'visible'); hint.hidden = true; rst.hidden = false;
+      rc(ndl, ...(!spikes
         ? (sA(bOd, { x, width: max(0, w - 3 - x) }), sA(sBx, { x, width: max(1, rX - x) }), [mlL(x, 29, x, y, K_IN, 1.3), cir(cx, cy, 4.8, { stroke: vr(K_PP), [K_SW]: 2, fill: vr(K_IN) })])
         : [mlL(cx, cy + 4, cx, y - 2, K_MD, sm ? 10 : 14), cir(cx, cy, 6, { fill: vr(K_IN), stroke: vr(K_PP), [K_SW]: 1.5 })]));
-      if (!spikes && !i) lead.replaceChildren(B(sl.odds), 'of outcomes, including the lower tail.');
-      else lead.replaceChildren(h('b', K_MD, 0, sl.odds), 'chance of at least', V(sl.threshold));
-      det.replaceChildren(V(sl.label), '·', B(sl.chance), spikes ? 'exactly' : 'in slice');
+      if (!spikes && !i) rc(lead, B(sl.odds), 'of outcomes, including the lower tail.');
+      else rc(lead, h('b', K_MD, 0, sl.odds), 'chance of at least', V(sl.threshold));
+      rc(det, V(sl.label), '·', B(sl.chance), spikes ? 'exactly' : 'in slice');
       sA(plot, { 'aria-valuenow': i, 'aria-valuetext': `${sl.odds} at or above ${sl.threshold}, ${sl.chance} in ${sl.label}` });
     };
     const lkp = e => { const r = plot.getBoundingClientRect?.(), p = r && r.width > 0 ? (e.clientX - r.left - 3) / (w - 6) : 0.5, i = sls.findIndex(sl => p < sl.b); return i < 0 ? sls.length - 1 : i; };
-    rst.addEventListener('click', clear);
+    on(rst, { click: clear });
     const t0 = Date.now(), mvP = e => { if (hld || (!pin && e.pointerType !== 'touch' && Date.now() - t0 > 150)) inspect(lkp(e)); };
     on(plot, {
       pointerdown: e => { if (e.button != null && e.button !== 0) return; hld = true; pin = false; try { plot.setPointerCapture?.(e.pointerId); } catch {} inspect(lkp(e)); },
@@ -798,7 +801,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       pointercancel: clear,
       keydown: e => {
         const hr = cur ?? defI, v = { ArrowLeft: hr - 1, ArrowDown: hr - 1, ArrowRight: hr + 1, ArrowUp: hr + 1, Home: 0, End: sls.length - 1, Enter: hr, ' ': hr }[e.key];
-        if (v != null) { e.preventDefault(); e.stopPropagation(); pin = true; inspect(min(sls.length - 1, max(0, v))); }
+        if (v != null) { pd(e); e.stopPropagation(); pin = true; inspect(min(sls.length - 1, max(0, v))); }
       },
     });
     rest();
@@ -814,28 +817,220 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     }), ex > 0 && S('av-more', `+${ex}`));
   }
 
-  function capRail(n, c, ml, b, showT) {
-    const tV = n.cr ? n.cr[m.pi] : 0, mx = max(n.q, b, ml, c, n.p90 ?? n.p50, tV, n.w, 1) * 1.08;
-    const pc = v => max(1.5, min(98.5, (max(0, v) / mx) * 100)), f = v => v.toFixed(2);
-    const xW = n.w > 0 ? max(2, (n.w / mx) * 100) : 0, xC = pc(min(c, ml)), xB = pc(max(b, ml)), xML = pc(ml), xM = pc(n.p50), wH = max(5, xW);
-    const hit = (k, cl, st, ...ks) => h('div', `c-hit ${cl}`, { ...(showT || !k ? {} : { 'data-cap': k, tabindex: 0 }), style: st }, ...ks);
-    return [D('cap-rail', D('cap-trk'),
-      hit(K_WN, 'c-won-h', `width:${f(wH)}%`, n.w > 0 ? h('div', 'c-won', { style: `width:${min(100, (xW / wH) * 100).toFixed(1)}%` }) : D('c-won0')),
-      hit(K_RG, 'c-rng-h', `left:${f(xC)}%;width:${f(max(4, xB - xC))}%`, D('c-sh'), D('c-fg')),
-      n.q > 0 && hit('quota', 'c-q-h', `left:${f(pc(n.q))}%`, D('c-q')),
-      showT && n.cr && hit('', 'c-t-h', `left:${f(pc(tV))}%`, D('c-t')),
-      hit('call', 'c-ml-h', `left:${f(xML)}%`, D('c-dot')),
-      n.p50 > 0 && hit(K_MD, cx('c-md-h', abs(xM - xML) < 3.4 ? 'is-close' : ''), `left:${f(xM)}%`, D('c-dia')),
-    ), mx];
-  }
-  const drCap = n => capRail(n, num(dr.n0) * 1e3, num(dr.n1) * 1e3, num(dr.n2) * 1e3, true);
-  function syncCap(upSc) {
-    const n = edN();
-    if (!n) return;
-    const [el, mx] = drCap(n), j = qs('#fo-fc-judg'), scI = upSc && qs('[name="scrub_ml"]');
-    qs('.cap-svg-host')?.replaceChildren(el);
-    if (scI) { scI.max = '' + max(1, round(mx / 1e3)); scI.value = '' + max(0, num(dr.n1)); }
-    if (j) [j.textContent, j.className] = liveJ(n);
+  function buildBenchCard(n, isEd, saveB = null) {
+    const ls = lvls(), loL = ls[0], midL = lo(ls[1]) === 'most likely' ? L_FR : ls[1], hiL = ls[2];
+    const hasQ = n.q > 0, hasM = n.p50 > 0, hasTeam = !!n.cr, teamV = hasTeam ? n.cr[m.pi] : null;
+    const hasR = !hasTeam && n.p10 != null && n.p90 != null && n.p90 > n.p10;
+    const wonPct = hasQ ? `${round((100 * n.w) / n.q)}%` : '';
+    const d0 = isEd
+      ? { w: round(num(dr.n0) * 1e3), c: round(num(dr.n1) * 1e3), b: round(num(dr.n2) * 1e3) }
+      : { w: n.cs[0], c: n.ml, b: n.cs[2] };
+    let valid = true, active = '', drag = null, dMin = 0, dMax = 0, prof = {};
+    const metricEl = S('metric', midL), fiftyEl = S('fifty', '50/50 call'), lblEl = S('cap-lbl', metricEl, fiftyEl);
+    const amtEl = V('', 'cap-hero'), delEl = V('', 'cap-del'), heroRow = D('cap-hero-row', amtEl, delEl);
+    const lowEl = h('b', 'low'), highEl = h('b', 'high'), DC = 'data-cap', Q = 'quota', C = 'call', GP = 'gap', TM = 'team', JG = 'judg';
+    const flankEl = h('div', 'cap-flank', { tabindex: 0, [DC]: K_RG }, S('', `${loL} `, lowEl), h('span', 'cap-sep', { [AH]: 'true' }, '·'), S('', `${hiL} `, highEl));
+    const qValEl = h('b', K_VL, 0, hasQ ? $c(n.q) : ''), qLblEl = S('quota-label', 'Quota ', qValEl);
+    const targEl = h('div', 'target', { [DC]: Q, tabindex: 0, hidden: !hasQ }, qLblEl, S('plumb'));
+    const intEl = h('div', 'interval', { [DC]: K_RG, [AH]: 'true' }, S('band'));
+    const callMk = h('div', 'call-mark', { tabindex: isEd ? -1 : 0, [DC]: C }, S('dot'));
+    const modMk = h('div', 'model-mark', { tabindex: 0, [DC]: K_MD, hidden: !hasM }, S('diamond'));
+    const scrubEl = h('div', 'scrub', { hidden: !isEd, role: 'slider', tabindex: 0, ...al(`${midL}, 50/50 call in thousands of dollars`), 'aria-orientation': 'horizontal' });
+    const plotEl = D('plot', D('guide top-guide'), D('guide bottom-guide'), intEl, targEl, callMk, modMk, scrubEl);
+    const gapValEl = h('b', K_VL), compEl = h('div', 'comparison', { [DC]: GP, tabindex: 0 }, gapValEl, S('', 'vs model'));
+    const cName = h('span', 'call-name', { [DC]: C }, midL), mName = h('span', 'model model-name', { [DC]: K_MD }, 'Model P50');
+    const benchEl = h('figure', 'bench', { role: 'group' }, D('lane-titles', cName, mName), plotEl, compEl);
+    const c3k = hasTeam ? TM : (hasQ ? Q : (hasR ? TM : Q)), CV = `${K_VL} cap-v`;
+    const mkCell = (ck, k, vEl, cls = '') => h('div', cx('cap-cell', cls), { tabindex: 0, [DC]: ck }, S('cap-k', `${k} `), vEl);
+    const c1V = D(`${CV} ${K_GD}`, S('banked', $c(n.w)), wonPct && ' ', wonPct && S('cap-sub', wonPct));
+    const c2V = D(cx(CV, hasM ? K_MD : K_MT), hasM ? $c(n.p50) : '—');
+    const c3V = D(CV, hasTeam ? $c(teamV, true) : (hasQ ? $c(n.q) : (hasR ? `${$c(n.p10)}–${$c(n.p90)}` : '—')));
+    const c4V = h('div', CV, isEd ? { id: 'fo-fc-judg' } : 0);
+    const ledger = [
+      mkCell(K_WN, 'Won', c1V),
+      mkCell(K_MD, 'Model', c2V),
+      mkCell(c3k, hasTeam ? 'Team sum' : (hasQ ? 'Quota' : (hasR ? 'Range' : 'Quota')), c3V, 'third'),
+      mkCell(JG, hasTeam ? 'Judgment' : 'vs. model', c4V, 'fourth'),
+    ], marks = [cName, mName, intEl, targEl, callMk, modMk, compEl], lVs = [c1V, c2V, c3V, c4V];
+
+    let edWrap = null, matchB = null, errEl = null, inps = [];
+    if (isEd) {
+      matchB = btn('match_sum', 'act match', { hidden: !hasTeam }, hasTeam ? `Match team (${$c(teamV)})` : '');
+      const mkI = (i, lbl, sub, aria) => {
+        const vs = '' + (dr[`n${i}`] ?? ''), el = h('input', '', { name: `n${i}`, inputmode: 'decimal', maxlength: 9, autocomplete: 'off', ...al(aria), style: `--digits:${max(1, vs.length)}` });
+        el.value = vs; inps.push(el);
+        return h('label', cx('field ul-field', i === 1 ? 'is-hero' : ''), 0, S('ul-lbl', lbl, sub && ' ', sub && S('', sub)), S('money snug-money', m.sym, el, 'K'));
+      };
+      errEl = h('p', 'error cap-err small bad', { role: 'alert', hidden: true });
+      edWrap = D('editor',
+        D('between wrap cap-edit-hd', S('small muted', `Drag the dot or edit in ${m.sym}K`), matchB),
+        D('trio cap-trio', mkI(0, loL, '', `${loL} in thousands of dollars`), mkI(1, midL, '(50/50)', `${midL}, 50/50 call in thousands of dollars`), mkI(2, hiL, '', `${hiL} in thousands of dollars`)),
+        errEl);
+    }
+
+    const capBox = bp('cap-wrap is-lively', cx('cap-card has-dim', isEd ? 'cap-edit' : ''),
+      D('cap-top', h('div', 'cap-head', { 'aria-live': 'polite', 'aria-atomic': 'true' }, lblEl, heroRow), flankEl),
+      benchEl, edWrap, D('cap-ledger-wrap', D('cap-ledger', ...ledger)));
+    const card = capBox.firstChild;
+
+    const cut = (el, px) => { el.style.fontSize = `${px}px`; }, gcs = el => view.getComputedStyle(el), sz = el => parseFloat(gcs(el).fontSize || '14');
+    function fit() {
+      if (!card.offsetWidth || !view?.getComputedStyle) return;
+      for (const x of [amtEl, delEl, flankEl, gapValEl, ...lVs]) x.style.removeProperty('font-size');
+      const sp0 = heroRow.clientWidth - (parseFloat(gcs(heroRow).columnGap) || 0), tot = amtEl.offsetWidth + delEl.offsetWidth;
+      if (sp0 > 0 && tot > sp0) {
+        cut(delEl, max(10, Math.floor(sz(delEl) * sp0 / tot)));
+        if (amtEl.offsetWidth > 0) cut(amtEl, max(13, Math.floor(sz(amtEl) * (sp0 - delEl.offsetWidth - 1) / amtEl.offsetWidth)));
+      }
+      const av = card.clientWidth - (parseFloat(gcs(card).paddingLeft) || 0) * 2;
+      if (av > 0 && flankEl.scrollWidth > av + 14) cut(flankEl, max(9, Math.floor(sz(flankEl) * (av + 12) / flankEl.scrollWidth)));
+      const gW = compEl.clientWidth - 10;
+      if (gW > 0 && gapValEl.offsetWidth > gW) cut(gapValEl, max(10, Math.floor(sz(gapValEl) * gW / gapValEl.offsetWidth)));
+      for (const c of lVs) if (c.clientWidth > 0 && c.scrollWidth > c.clientWidth + 1) cut(c, max(10, Math.floor(sz(c) * c.clientWidth / c.scrollWidth)));
+      if (!isEd) return;
+      for (const el of inps) {
+        el.style.removeProperty('font-size');
+        const w0 = (el.parentElement?.clientWidth || 0) - 23;
+        if (w0 > 0) { const mx0 = Math.floor(w0 / (max(2.5, el.value.length) * 0.6 + 0.17)); if (sz(el) > mx0) cut(el, max(11, mx0)); }
+      }
+    }
+
+    const REL = { [C]: [C, K_RG], [K_RG]: [K_RG], [Q]: [Q], [K_WN]: [], [GP]: [C, K_MD, GP], [K_MD]: [K_MD, GP], [TM]: [K_RG, C], [JG]: hasTeam ? [C] : [C, K_MD, GP] };
+    function spotlight(k = '', force = false) {
+      if (!force && active === k) return;
+      active = k;
+      if (k) card.dataset.hi = k; else card.removeAttribute('data-hi');
+      const [lb, vl, sb = '', tn = '', stn = K_MT] = prof[k || C] || prof[C];
+      tx(metricEl, lb); fiftyEl.hidden = k !== '' && k !== C; tx(amtEl, vl); tx(delEl, sb);
+      lblEl.className = cx('cap-lbl', tn); amtEl.className = cx('value cap-hero', tn); delEl.className = cx('value cap-del', stn);
+      const col = k === K_RG ? (hasTeam ? TM : '') : (k === C ? JG : (k === GP ? (hasTeam ? K_MD : JG) : k));
+      ledger.forEach(c => c.classList.toggle('is-on', !!k && c.dataset.cap === col));
+      const onL = REL[k] || [];
+      marks.forEach(x => x.classList.toggle('lit', onL.includes(x.dataset.cap)));
+      activeClr = k && !isEd ? () => spotlight('') : null;
+      fit();
+    }
+
+    function refresh() {
+      const { w: wr, c: cl, b: bs } = d0;
+      const gap = cl - n.p50, toQ = cl - n.q, pVal = m.pi === 0 ? wr : (m.pi === 2 ? bs : cl), adj = hasTeam ? (pVal - teamV) : gap;
+      const tn = (hasTeam || hasM) ? (adj > 0 ? K_GD : (adj < 0 ? K_WT : K_MT)) : K_MT;
+      const qDel = v => (!hasQ ? '' : (abs(v - n.q) < 0.5 ? 'At quota' : `${$cs(v - n.q)} vs quota`));
+      const gapT = !hasM ? '' : (abs(gap) < 0.5 ? 'At model' : `${$cs(gap)} vs model`), exGap = !hasM ? '—' : (abs(gap) < 0.5 ? `${m.sym}0` : $cs(gap));
+      const dTeam = hasTeam ? $c(teamV, true) : '', defSub = hasQ ? qDel(cl) : gapT, defTone = hasQ ? (toQ >= -0.5 ? K_GD : K_MT) : (hasM && gap >= 0 ? K_GD : K_MT);
+      prof = {
+        [C]: [midL, $c(cl), defSub, '', defTone],
+        [Q]: ['Quota target', hasQ ? $c(n.q) : '—', hasQ ? (abs(toQ) >= 0.5 ? `${$cs(toQ)} call vs quota` : 'Call at quota') : 'No quota set'],
+        [K_MD]: ['Model P50', hasM ? $c(n.p50) : '—', hasM ? (hasQ ? qDel(n.p50) : gapT) : '', hasM ? K_MD : K_MT],
+        [K_WN]: ['Closed Won', $c(n.w), hasQ ? `${wonPct} of ${$c(n.q)} quota` : 'Closed won QTD', K_GD],
+        [K_RG]: ['Forecast range', `${$c(wr)}–${$c(bs)}`, `${$c(max(0, bs - wr))} spread`],
+        [GP]: ['Forecast vs model', exGap, hasM ? `${$c(cl)} vs ${$c(n.p50)}` : '', hasM ? K_MD : K_MT],
+        [TM]: hasTeam ? ['Team sum', dTeam, abs(adj) >= 0.5 ? `${$cs(adj)} judgment` : 'Matching team'] : ['Model P10–P90', hasR ? `${$c(n.p10)}–${$c(n.p90)}` : '—', n.med != null ? `Median ${$c(n.med)}` : '', K_MD],
+        [JG]: hasTeam ? ['Manager judgment', abs(adj) >= 0.5 ? $cs(adj) : 'Matching', `${$c(pVal)} vs ${dTeam} sum`, tn] : ['Forecast vs model', exGap, hasM ? `${$c(cl)} vs ${$c(n.p50)}` : '', tn],
+      };
+      tx(lowEl, $c(wr)); tx(highEl, $c(bs)); tx(gapValEl, exGap);
+      sa(compEl, AL, hasM ? `${midL} ${gapT}` : `${midL} vs model unavailable`);
+      tx(c4V, hasTeam ? (abs(adj) < 0.5 ? 'Matching' : $cs(adj)) : exGap);
+      c4V.className = cx(CV, tn);
+      const pts = [wr, bs, ...(hasM ? [n.p50] : []), ...(hasQ ? [n.q] : [])];
+      if (!drag) { dMin = min(...pts); dMax = max(...pts); }
+      const loD = drag ? drag.dMin : dMin, hiD = drag ? drag.dMax : dMax, pc = v => (hiD === loD ? '50%' : `${((v - loD) * 100) / (hiD - loD)}%`);
+      for (const [k, v] of [['lo', wr], ['hi', bs], [C, cl], ...(hasM ? [['ml', n.p50]] : []), ...(hasQ ? [['q', n.q]] : [])]) sp(plotEl, `--${k}`, pc(v));
+      sa(benchEl, AL, `${loL} ${$c(wr)}, ${midL} (50/50 call) ${$c(cl)}, ${hiL} ${$c(bs)}${hasM ? `, Model P50 ${$c(n.p50)}` : ''}${hasQ ? `, Quota ${$c(n.q)}` : ''}.`);
+      sa(callMk, AL, `${midL}, 50/50 call ${$c(cl)}${defSub ? `, ${defSub}` : ''}`);
+      if (hasM) sa(modMk, AL, `Model P50 ${$c(n.p50)}${hasQ ? `, ${qDel(n.p50)}` : ''}`);
+      if (isEd) {
+        sA(scrubEl, { 'aria-valuemin': wr / 1e3, 'aria-valuemax': bs / 1e3, 'aria-valuenow': cl / 1e3, 'aria-valuetext': `${$c(cl)}${defSub ? `, ${defSub}` : ''}${gapT ? `, ${gapT}` : ''}` });
+        if (matchB && hasTeam) { const outR = m.pi === 1 && (teamV < wr || teamV > bs); matchB.disabled = !valid || outR; matchB.title = outR ? 'Team sum is outside the current range' : ''; }
+      }
+      spotlight(active, true);
+    }
+
+    if (isEd) {
+      const digs = el => sp(el, '--digits', max(1, el.value.length));
+      const fillInps = () => [d0.w, d0.c, d0.b].forEach((v, i) => { const s = '' + v / 1e3; dr[`n${i}`] = s; if (inps[i]) { inps[i].value = s; digs(inps[i]); } });
+      const setVal = (msg, bads = []) => {
+        valid = !msg;
+        inps.forEach((el, i) => { const bd = bads.includes(i); sa(el, 'aria-invalid', '' + bd); el.closest('label')?.classList.toggle('invalid', bd); });
+        errEl.hidden = valid; tx(errEl, msg);
+        if (saveB) saveB.disabled = busy || !valid;
+        if (matchB && hasTeam) matchB.disabled = !valid || (m.pi === 1 && (teamV < d0.w || teamV > d0.b));
+        sa(scrubEl, 'aria-disabled', '' + !valid);
+      };
+      const readInps = () => {
+        const vs = [];
+        for (let i = 0; i < 3; i++) {
+          const t0 = inps[i].value.trim(); dr[`n${i}`] = t0;
+          if (!/^(?:\d{1,5}(?:\.\d{0,3})?|\.\d{1,3})$/.test(t0)) return setVal(`Enter ${[loL, midL, hiL][i]} in ${m.sym}K, up to 99,999.999.`, [i]);
+          vs.push(round(Number(t0) * 1e3));
+        }
+        if (vs[0] > vs[2]) return setVal(`${loL} must be at or below ${hiL}.`, [0, 2]);
+        if (vs[1] < vs[0] || vs[1] > vs[2]) return setVal(`Keep ${midL} between ${loL} and ${hiL}.`, [1]);
+        setVal(''); [d0.w, d0.c, d0.b] = vs; refresh();
+      };
+      const setCall = v => { if (!valid) return; const nx = min(d0.b, max(d0.w, v)); if (nx === d0.c) return; d0.c = nx; dirty = true; clrErr(); fillInps(); refresh(); };
+      card._match = () => { if (!hasTeam || !valid) return; spotlight(); if (m.pi === 1) setCall(teamV); else { [d0.w, d0.c, d0.b] = n.cr.slice(0, 3); dirty = true; clrErr(); fillInps(); refresh(); } };
+      inps.forEach(el => on(el, {
+        focus: () => { spotlight(); try { el.select(); } catch {} },
+        input: () => { dirty = true; clrErr(); digs(el); readInps(); fit(); },
+        blur: () => { if (valid) fillInps(); },
+        keydown: e => {
+          if (valid && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+            pd(e); el.value = '' + max(0, round((Number(el.value) + (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 10 : 1)) * 1e3) / 1e3);
+            dirty = true; clrErr(); digs(el); readInps();
+          }
+        },
+      }));
+      const moveX = x => {
+        if (!drag || x === drag.last) return;
+        drag.last = x;
+        const v = drag.dMin + ((x - drag.left + drag.offset) / max(1, drag.width)) * (drag.dMax - drag.dMin);
+        if (v <= d0.w || v >= d0.b) return setCall(min(d0.b, max(d0.w, v)));
+        const step = drag.dMax - drag.dMin < 2e5 ? 100 : 1e3;
+        setCall(round(v / step) * step);
+      };
+      const endDrag = e => { if (!drag || e.pointerId !== drag.id) return; if (e.type === 'pointercancel') setCall(drag.start); drag = null; spotlight(); };
+      on(scrubEl, {
+        pointerdown: e => {
+          if (!valid || drag || e.button !== 0 || !e.isPrimary) return;
+          pd(e);
+          const bx = gr(plotEl), dt = gr(callMk), off = dt.left + dt.width / 2 - e.clientX;
+          drag = { id: e.pointerId, left: bx.left, width: bx.width, offset: abs(off) <= 12 ? off : 0, start: d0.c, dMin, dMax };
+          try { scrubEl.setPointerCapture(e.pointerId); } catch {}
+          scrubEl.focus?.(PSC); spotlight();
+          if (abs(off) > 12) moveX(e.clientX);
+        },
+        pointermove: e => { if (drag && drag.id === e.pointerId) moveX(e.clientX); else fromP(e); },
+        pointercancel: endDrag, lostpointercapture: endDrag, pointerup: endDrag,
+        keydown: e => {
+          if (!valid) return;
+          const stp = e.altKey ? 100 : (e.shiftKey ? 1e4 : 1e3), v = d0.c;
+          const mv = { ArrowRight: v + stp, ArrowUp: v + stp, ArrowLeft: v - stp, ArrowDown: v - stp, PageUp: v + 1e4, PageDown: v - 1e4, Home: d0.w, End: d0.b };
+          if (O.hasOwn(mv, e.key)) { pd(e); spotlight(); setCall(mv[e.key]); }
+        },
+      });
+    }
+
+    const hitC = nd => nd?.closest?.(`[${DC}]`), inX = (el, x) => { const b = gr(el); return x >= b.left && x <= b.right; };
+    const fromP = e => {
+      if (drag || e.pointerType === 'touch') return;
+      if (isEd && e.target === scrubEl) spotlight(inX(callMk, e.clientX) ? C : (hasQ && inX(targEl, e.clientX) ? Q : (inX(intEl, e.clientX) ? K_RG : '')));
+      else spotlight(hitC(e.target)?.dataset.cap || '');
+    };
+    on(card, {
+      pointerover: fromP,
+      pointerleave: e => { if (!drag && e.pointerType !== 'touch') spotlight(''); },
+      focusin: e => {
+        try { if (view?.CSS?.supports?.('selector(:focus-visible)') && !e.target.matches(':focus-visible')) return; } catch {}
+        const h0 = hitC(e.target); if (h0) spotlight(h0.dataset.cap);
+      },
+      focusout: e => { if (!drag && !hitC(e.relatedTarget)) spotlight(''); },
+      pointerdown: e => { if (e.pointerType !== 'touch' || e.target === scrubEl) return; const k = hitC(e.target)?.dataset.cap || ''; spotlight(active === k ? '' : k); },
+    });
+    capFit = fit;
+    capClr = () => { if (!drag) spotlight(''); };
+    refresh();
+    return capBox;
   }
 
   const rNote = (p10, med, p90, sh, oc, ts) => ((sh === 'binary' || sh === 'lumpy') && oc && p10 != null && p90 != null
@@ -970,7 +1165,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         if (ps.length) strip = D('cmd-strip', ...ps);
       } else if (isHf()) {
         const ps = [
-          ...scns().map((l, i) => btn(`case:${i}`, cx(K_CM, sc === i ? 'is-active' : ''), { 'aria-pressed': sc === i }, l, V($(n.cs[VIEW_ORDER[i]] ?? n.ml)))),
+          ...scns().map((l, i) => btn(`case:${i}`, cx(K_CM, sc === i ? 'is-active' : ''), { [AP]: sc === i }, l, V($(n.cs[VIEW_ORDER[i]] ?? n.ml)))),
           m.fc.wow != null && B2(K_BR, K_CM, V($s(m.fc.wow), m.fc.wow >= 0 ? K_GD : K_BD), 'WoW'),
           abs(n.od) >= 1 && B2(dtG(n.k), K_CM, V($s(n.od), n.od > 0 ? K_GD : K_WT), 'judgment'),
           n.q > 0 && B2(K_CP, K_CM, V($s(val - n.q), val >= n.q ? K_GD : K_BD), 'vs quota'),
@@ -1018,16 +1213,15 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         ];
         const list = h('div', 'mlsw', { role: 'menu', ...al('Forecast basis') }, ...items);
         b.parentElement.append(list);
-        b.setAttribute(K_AE, 'true');
+        sa(b, AE, 'true');
         mlMenu = { b, list };
         if (canFocus()) list.querySelector('[aria-checked="true"]')?.focus?.(PSC);
       };
       const scLbl = activeSrv ? activeSrv.title : d.scenario;
       let scEl = S(K_MT, scLbl);
       if (ml.hc || srvScns.length) {
-        const b = h('button', 'act', { type: 'button', 'aria-haspopup': 'menu', [K_AE]: 'false', 'data-ml-scen': '1' }, scLbl, ic(K_DWN));
-        b.addEventListener('click', () => openMenu(b));
-        b.addEventListener('keydown', e => { if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); openMenu(b); } });
+        const b = h('button', 'act', { type: 'button', 'aria-haspopup': 'menu', [AE]: 'false', 'data-ml-scen': '1' }, scLbl, ic(K_DWN));
+        on(b, { click: () => openMenu(b), keydown: e => { if (e.key === 'ArrowDown') { pd(e); e.stopPropagation(); openMenu(b); } } });
         scEl = S('mlsc', b);
       }
       const dEl = hasDeals
@@ -1197,7 +1391,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
           const lvC = isCh ? 'is-child' : `level${flat || hasTog ? 0 : n.lv}`;
           const rCls = cx(`roll row ${lvC}`, cx(rollCls, open ? 'is-open' : (!hasTog && n.ru ? 'is-rollup' : '')));
           const who = S('who',
-            !isCh && (hc ? btn(`rtog:${n.k}`, cx('rtog', open ? 'is-open' : ''), { [K_AE]: open, ...al(`${open ? 'Collapse' : 'Expand'} ${pl(hc, 'direct report')}`) }, ic(K_CV)) : (hasTog && S('rtog-sp'))),
+            !isCh && (hc ? btn(`rtog:${n.k}`, cx('rtog', open ? 'is-open' : ''), { [AE]: open, ...al(`${open ? 'Collapse' : 'Expand'} ${pl(hc, 'direct report')}`) }, ic(K_CV)) : (hasTog && S('rtog-sp'))),
             createAvatar(document, pn, { dot: avDot(n) }),
             S('who-txt', h('b', '', 0, priMode && S('pri-badge', `#${n.pri}`), pn, hc > 0 && S('rcnt', '' + hc)), !isCh && seg && S('who-role', seg), E(rollSub(n, flat || isCh), n.ov || n.st ? 'warn' : (n.od < -0.5 ? K_WT : (n.od > 0.5 ? K_GD : '')))));
           const cells = [
@@ -1222,39 +1416,11 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       if (!n) return hd('Details unavailable');
       const own = n.k === m.ak, canE = !m.lk && !roViewer() && (own || canOrgW()), lr = !own && canOrgW(), rV = lr && !n.ru, td = n.ds[0], nrp = m.tier !== 'rep';
       const jDir = n.ru && n.ks.length && (!own || m.ns.length > 12), exD = [...n.ds.slice(1)].sort((a, b) => b.a - a.a).slice(0, 4), nTot = max(n.ds.length, num(n.oc)), shw = (td ? 1 : 0) + exD.length;
-      const [pn, seg] = splitPersonLabel(n.l, n.rl), ls = lvls(), wPct = n.q > 0 ? round((n.w / n.q) * 100) : null;
-      const hDel = n.q > 0 ? [$s(n.ml - n.q) + ' vs quota', n.ml >= n.q ? K_GD : K_MT] : (n.p50 > 0 ? [$s(n.diff) + ' vs model', n.diff >= 0 ? K_GD : K_MT] : ['', K_MT]);
-      const cell = (ck, k, v, cl = '', sub = '') => h('div', 'cap-cell', { 'data-cap': ck, tabindex: 0 }, S('cap-k', `${k} `), D(cx('value cap-v', cl), v, sub && S('cap-sub', ` ${sub}`)));
-      const hasR = !n.cr && n.p10 != null && n.p90 != null && n.p90 > n.p10, c3k = n.cr || hasR ? 'team' : 'quota';
-      const col3 = n.cr ? cell('team', 'Team sum', $(n.cr[3])) : (hasR ? cell('team', 'Range', `${$(n.p10)}–${$(n.p90)}`) : cell('quota', 'Quota', n.q > 0 ? $(n.q) : '—'));
-      const jCl = n.cr ? (n.od > 0 ? K_GD : (n.od < 0 ? K_WT : K_MT)) : (n.p50 > 0 ? (n.diff > 0 ? K_GD : (n.diff < 0 ? K_WT : '')) : K_MT);
-      const col4 = n.cr ? cell('judg', 'Judgment', abs(n.od) >= 1 ? $s(n.od) : 'Matching', jCl) : cell('judg', 'vs. model', n.p50 > 0 ? $s(n.diff) : '—', jCl);
-      const hLbl = S('cap-lbl', ls[1]), hVal = V($(n.ml), 'cap-hero'), hSub = S(cx('value cap-del', hDel[1]), hDel[0]);
-      const capBox = bp('cap-wrap is-lively', 'cap-card has-dim',
-        D('cap-top',
-          D('', hLbl, D('cap-hero-row', hVal, hSub)),
-          D('cap-flank', S('', `${ls[0]} `, B($(n.cs[0]))), S('cap-sep', '·'), S('', `${ls[2]} `, B($(n.cs[2]))))),
-        D('cap-track', capRail(n, n.cs[0], n.ml, n.cs[2], false)[0],
-          D('cap-meta', S('value good', `${$(n.w)} won${wPct != null ? ` (${wPct}%)` : ''}`),
-            S('value muted', n.p50 > 0 && S('model', `◆ ${$(n.p50)} model`), n.p50 > 0 && n.q > 0 && ' · ', n.q > 0 && `${$(n.q)} quota`))),
-        D('cap-ledger-wrap', D('cap-ledger', cell('won', 'Won', $(n.w), K_GD, wPct != null ? `${wPct}%` : ''), cell('model', 'Model', n.p50 > 0 ? $(n.p50) : '—', n.p50 > 0 ? K_MD : K_MT), col3, col4)));
-      const card = capBox.firstChild, hp = (a, b, e = '', c = '', d = c, f = K_MT) => [a, b, c, d, e, f], baseH = hp(ls[1], $(n.ml), hDel[0], '', '', hDel[1]);
-      card._els = [hLbl, hVal, hSub];
-      card._c3 = c3k;
-      card._cap = {
-        _: baseH, call: baseH,
-        won: hp('Closed Won', $(n.w), wPct != null ? `${wPct}% of ${$(n.q)} quota` : 'Closed won QTD', K_GD),
-        model: hp('Model P50', n.p50 > 0 ? $(n.p50) : '—', n.p50 > 0 ? `${$s(n.diff)} call vs model` : '', n.p50 > 0 ? K_MD : K_MT, n.p50 > 0 ? K_MD : ''),
-        range: hp('Forecast Range', `${$(n.cs[0])}–${$(n.cs[2])}`, `${$(max(0, n.cs[2] - n.cs[0]))} spread`),
-        quota: hp('Quota Target', n.q > 0 ? $(n.q) : '—', n.q > 0 ? `${$s(n.ml - n.q)} call vs quota` : ''),
-        team: n.cr ? hp('Team Sum', $(n.cr[3]), abs(n.od) >= 1 ? `${$s(n.od)} judgment` : 'Matching team')
-          : (hasR ? hp('Model P10–P90', `${$(n.p10)}–${$(n.p90)}`, n.med != null ? `Median ${$(n.med)}` : '', K_MD) : null),
-        judg: n.cr ? hp('Manager Judgment', abs(n.od) >= 1 ? $s(n.od) : 'Matching', `${$(n.ml)} vs ${$(n.cr[3])} sum`, jCl)
-          : hp('Call vs Model', n.p50 > 0 ? $s(n.diff) : '—', n.p50 > 0 ? `${$(n.ml)} vs ${$(n.p50)} model` : '', jCl, ''),
-      };
+      const [pn, seg] = splitPersonLabel(n.l, n.rl);
+      const cta = canE && !rV ? (lr ? okB(edG(n.k), 'Add your read') : btn(edG(n.k), `act ${K_PR}`, dis(), 'Edit call')) : null;
       return D('',
-        avHd(n, pn, `${seg || n.rl} · ${n.sl}${n.fb && !n.sub ? ` · ${n.ru ? 'Team sum' : 'Closed won'} fallback` : ''}`, canE && !rV && okB(edG(n.k), lr ? 'Add your read' : 'Edit call')),
-        capBox,
+        avHd(n, pn, `${seg || n.rl} · ${n.sl}${n.fb && !n.sub ? ` · ${n.ru ? 'Team sum' : 'Closed won'} fallback` : ''}`, cta),
+        buildBenchCard(n, false),
         stNote(n), rNote(n.p10, n.med, n.p90, n.sh, n.oc, n.ts), nt(n.nt),
         n.ins[0] && nt(`${cap(n.ins[0].tag || 'field')}: ${n.ins[0].note}`), td && rDeal(td, false),
         exD.length && L(...exD.map(d => B2(`deal_detail:${d.id}`, K_RW, GR(B(d.t), E(`${d.sg}${d.v ? ` · ${d.v}` : ''}`)), V($(d.a)), S(`${K_MT} ${K_MD}`, d.od1), ic(K_CV)))),
@@ -1270,28 +1436,15 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     edit() {
       const n = edN();
       if (!n) return hd('Cannot edit', 'Select a node first.');
-      const own = n.k === m.ak, vO = !own && !n.ru, ed = edOf(n), td = curD(), lj = n.cr && liveJ(n), nTot = max(n.ds.length, num(n.oc));
-      const [pn, seg] = splitPersonLabel(n.l, n.rl), ls = lvls();
-      const [capEl, maxAx] = !vO ? drCap(n) : [null, 0];
-      const scEl = !vO && h('input', 'cap-scrub', { name: 'scrub_ml', type: K_RG, min: 0, max: max(1, round(maxAx / 1e3)), step: maxAx >= 5e5 ? 5 : 1, ...al(`Drag ${ls[1]} call`) });
-      if (scEl) scEl.value = '' + max(0, num(dr.n1));
+      const own = n.k === m.ak, vO = !own && !n.ru, ed = edOf(n), td = curD(), nTot = max(n.ds.length, num(n.oc));
+      const [pn, seg] = splitPersonLabel(n.l, n.rl);
+      const saveB = okB('save', busy ? K_SV : (own ? (n.sub ? 'Update call' : 'Submit call') : (vO ? 'Save verdict' : 'Save adjustment')));
       return D('',
         avHd(n, own ? 'Your forecast' : (vO ? 'Your verdict' : `Your read on ${pn}`),
           own ? `${seg || n.rl} · ${n.fb && !n.sub ? `Starting from ${n.ru ? 'team sum' : 'closed won'}` : n.sl}` : (vO ? 'Rep’s call stays intact.' : `${seg || n.rl} · ${n.sl}`)),
         ...(!vO ? [
           stNote(n),
-          bp('cap-wrap', 'cap-card cap-edit',
-            D('between wrap cap-edit-hd', S(K_MT, 'Drag on capsule or edit below'),
-              n.cr && sAct('match_sum', `Match team (${$(n.cr[m.pi])})`, '', K_SM)),
-            D('cap-scrub-wrap', D('cap-svg-host', capEl), scEl),
-            D('trio cap-trio', ...ls.map((l, i) => {
-              const vs = '' + (dr[`n${i}`] ?? ''), el = h('input', '', { name: `n${i}`, inputmode: 'decimal', maxlength: 9, ...al(`${l} ($K)`), style: `--digits:${max(1, vs.length)}` });
-              el.value = vs;
-              return h('label', cx('field ul-field', i === 1 ? 'is-hero' : ''), 0, S('ul-lbl', l), S('money snug-money', m.sym, el, 'K'));
-            })),
-            D('between wrap cap-edit-ft',
-              lj ? h('p', lj[1], { id: 'fo-fc-judg' }, lj[0]) : (n.q > 0 && S(K_MT, `Quota ${$(n.q)}`)),
-              n.p50 > 0 && S('meta model', `Model ${$(n.p50)}`))),
+          buildBenchCard(n, true, saveB),
           S('field-lbl', 'Rationale'),
           inp(K_NT, dr.note, 'Rationale (optional)', 240),
         ] : []),
@@ -1300,7 +1453,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         SEC(K_BL, BW(S('form-label', 'Field note'), rTab('Field note tag', INSIGHT_TAGS.map(cap), cap(iTag || K_GN), 'itag')),
           inp('insight', dr.insight, 'Deal or market intel (optional)', 280, 'Field note')),
         errP(true, errC && refP && sAct('refresh', 'Refresh now', K_RS)),
-        A(cancelB('cancel'), okB('save', busy ? K_SV : (own ? (n.sub ? 'Update call' : 'Submit call') : (vO ? 'Save verdict' : 'Save adjustment')))));
+        A(cancelB('cancel'), saveB));
     },
     saved() {
       const k = lastSv || eKey || m.ak, z = saved[k], n = by(k) || m.an;
@@ -1552,10 +1705,11 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
 
   function paint(f = false) {
     if (dead) return;
-    activeClr = null;
+    activeClr = null; capFit = null; capClr = null;
     dismissMlMenu();
     const body = (SCR[scr] || SCR[homeScr()] || SCR.home)();
-    stage.replaceChildren(D(cx('panel', NARROW_SCR.test(scr) ? 'panel--narrow' : ''), busy && (scr === 'flows' || scr === 'scenario') && D('load-bar'), mast(), isHome() ? body : D('contents', body)));
+    rc(stage, D(cx('panel', NARROW_SCR.test(scr) ? 'panel--narrow' : ''), busy && (scr === 'flows' || scr === 'scenario') && D('load-bar'), mast(), isHome() ? body : D('contents', body)));
+    capFit?.();
     if (f && canFocus()) {
       const e = (typeof f === 'string' && [...stage.querySelectorAll('button, [role="button"][data-go]')].find(b => b.dataset.go === f)) || qs('h2') || qs('button');
       if (e) { if (e.tagName === 'H2') e.tabIndex = -1; e.focus?.(PSC); }
@@ -1733,7 +1887,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       case 'customize': return void openE?.();
       case 'goals': return void openG?.({ period: m.pr || undefined, pipelineId: m.pid, metric: 'closed_won', packageName: m.engine, returnFocusEl: qs('[data-go="goals"]') || undefined });
       case 'dprev': case 'dnext': dIdx = max(0, min(edOf(edN()).length - 1, dIdx + (a === 'dnext' ? 1 : -1))); return paint();
-      case 'match_sum': { const n = edN(); if (n?.cr) { [dr.n0, dr.n1, dr.n2] = n.cr.slice(0, 3).map(toK); dirty = true; err = ''; paint(); } return; }
+      case 'match_sum': qs('.cap-card')?._match?.(); return;
       case 'roll_root': rScp = null; return paint(f);
       case 'rtog': rExp[g] = !rExp[g]; return paint(key);
       case 'subroll': push(key); rScp = g || null; scr = K_RL; return paint(f);
@@ -1799,9 +1953,9 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       if (val === sQ) return;
       sQ = val;
       const [els, tot, cntT, capR] = sdRows(sd), ce = qs('.setup-count');
-      qs('.setup-rows')?.replaceChildren(...els);
+      rc(qs('.setup-rows'), ...els);
       if (ce) ce.textContent = cntT;
-      qs('.setup-more')?.replaceChildren(...(capR ? [moreB(true, 'sallnodes', tot)] : []));
+      rc(qs('.setup-more'), ...(capR ? [moreB(true, 'sallnodes', tot)] : []));
       return;
     }
     if (nm && /^(?:dq|drep):/.test(nm)) {
@@ -1813,9 +1967,9 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       st.q = val; exp[expK] = 0;
       const items = dk === K_OD ? m.ds : m.won;
       const [rows, cnt, more] = dealParts(dk, items, d => dealRow(dk, d), dk === K_OD ? 12 : 15, expK, 'No deals in scope.');
-      qs('.deal-list-host')?.replaceChildren(...rows);
+      rc(qs('.deal-list-host'), ...rows);
       const ce = qs('.deal-count'); if (ce) ce.textContent = cnt;
-      qs('.deal-more-host')?.replaceChildren(...(more ? [more] : []));
+      rc(qs('.deal-more-host'), ...(more ? [more] : []));
       return;
     }
     if (sd && nm) {
@@ -1826,16 +1980,8 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       if (p === 'swd' || p === 'stm') { const c = sdCur(+k); c[p === 'swd' ? 'wd' : 'tm'] = p === 'swd' ? +val : val; return void sd.sm.set(+k, c); }
     }
     if (nm === 'why') { const d = curD(); if (d) vds[d.id] = { ...(vds[d.id] || { v: '' }), why: val, dirty: true }; dirty = true; return clrErr(); }
-    if (nm === 'scrub_ml') {
-      dirty = true; dr.n1 = val;
-      const n1 = qs('[name="n1"]');
-      if (n1) { n1.value = val; n1.style.setProperty('--digits', '' + max(1, val.length)); }
-      syncCap(false);
-      return clrErr();
-    }
-    if (nm) {
+    if (nm && !/^n[012]$/.test(nm)) {
       dirty = true; dr[nm] = val;
-      if (/^n[012]$/.test(nm)) syncCap(true);
       clrErr();
     }
   };
@@ -1855,54 +2001,45 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     }
     tip.classList.add('on');
   }
-  function setCapHi(hit, on) {
-    const card = hit?.closest?.('.cap-card'), mp = card?._cap;
-    if (!mp) return;
-    const k = on ? hit.dataset.cap : '', d = (k && mp[k]) || mp._;
-    if (k && mp[k]) card.setAttribute('data-hi', k); else card.removeAttribute('data-hi');
-    const [lE, vE, sE] = card._els;
-    lE.textContent = d[0]; lE.className = cx('cap-lbl', d[3]);
-    vE.textContent = d[1]; vE.className = cx('value cap-hero', d[2]);
-    sE.textContent = d[4]; sE.className = cx('value cap-del', d[5]);
-    const ck = k === 'range' ? (card._c3 === 'team' ? 'team' : '') : (k === 'call' ? 'judg' : k);
-    card.querySelectorAll('.cap-cell').forEach(c => c.classList.toggle('is-on', !!k && c.dataset.cap === ck));
-  }
-  const actH = (e, on, chk) => {
-    for (const [s0, p0, fn] of [['.g-hit[data-tip]', '.gauge', setTip], ['[data-cap]', '.cap-card', setCapHi]]) {
-      const t = e.target?.closest?.(s0);
-      if (!t || !root.contains(t)) continue;
-      if (chk) { const r = e.relatedTarget?.closest?.(s0); if (r === t || (r && r.closest?.(p0) === t.closest?.(p0))) continue; }
-      fn(t, on);
-    }
+  const hitOf = e => e.target?.closest?.('.g-hit[data-tip]');
+  const onOver = e => { const h0 = hitOf(e); if (h0 && root.contains(h0)) setTip(h0, true); };
+  const onOut = e => {
+    const h0 = hitOf(e);
+    if (!h0 || !root.contains(h0)) return;
+    const rel = e.relatedTarget?.closest?.('.g-hit[data-tip]');
+    if (rel !== h0 && (!rel || rel.closest?.('.gauge') !== h0.closest?.('.gauge'))) setTip(h0, false);
   };
-  const onOver = e => actH(e, true), onOut = e => actH(e, false, 1), onBlur = e => actH(e, false);
-  const onFocus = e => { if (e.target?.inputMode === 'decimal') try { e.target.select(); } catch {} actH(e, true); };
-  const onOutMl = e => { if (mlMenu && !mlMenu.b.parentElement?.contains(e.target)) dismissMlMenu(); };
+  const onFocus = e => { const h0 = hitOf(e); if (h0 && root.contains(h0)) setTip(h0, true); };
+  const onBlur = e => { const h0 = hitOf(e); if (h0 && root.contains(h0)) setTip(h0, false); };
+  const onOutMl = e => {
+    if (mlMenu && !mlMenu.b.parentElement?.contains(e.target)) dismissMlMenu();
+    if (capClr && !qs('.cap-card')?.contains(e.target)) capClr();
+  };
   const onKey = e => {
     if (dead || root.closest?.('.fo-gd-split.is-open')) return;
     const k = e.key, tg = e.target;
     if (mlMenu) {
-      if (k === 'Escape') { e.preventDefault(); return dismissMlMenu(true); }
+      if (k === 'Escape') { pd(e); return dismissMlMenu(true); }
       if (/^(?:ArrowUp|ArrowDown|Home|End)$/.test(k)) {
-        e.preventDefault();
+        pd(e);
         const bs = [...mlMenu.list.children];
         bs[k === 'Home' ? 0 : (k === 'End' ? bs.length - 1 : 1 - max(0, bs.indexOf(document.activeElement)))]?.focus?.(PSC);
       }
       return;
     }
-    if ((k === 'Enter' || k === ' ') && tg?.matches?.('.g-hit[data-g], [role="button"][data-go]') && root.contains(tg)) { e.preventDefault(); return go(tg.dataset.go || tg.dataset.g, true); }
+    if ((k === 'Enter' || k === ' ') && tg?.matches?.('.g-hit[data-g], [role="button"][data-go]') && root.contains(tg)) { pd(e); return go(tg.dataset.go || tg.dataset.g, true); }
     if (k === 'Escape') {
-      if (activeClr) { e.preventDefault(); return activeClr(); }
-      if (!isHome()) { e.preventDefault(); return go(K_BK, true); }
+      if (activeClr) { pd(e); return activeClr(); }
+      if (!isHome()) { pd(e); return go(K_BK, true); }
       return;
     }
-    if (k === 'Enter' && tg?.tagName === 'INPUT' && root.contains(tg) && scr === K_ED) { e.preventDefault(); return go('save', true); }
+    if (k === 'Enter' && tg?.tagName === 'INPUT' && root.contains(tg) && scr === K_ED) { pd(e); return go('save', true); }
     if (!k.startsWith('Arrow')) return;
     const g = tg?.closest?.('[role="radiogroup"], .options, .list, .rows');
     if (!g || !root.contains(g)) return;
     const bs = [...g.querySelectorAll('button:not(:disabled)')], i = bs.indexOf(tg);
     if (i === -1) return;
-    e.preventDefault();
+    pd(e);
     const nx = bs[(i + (/Right|Down/.test(k) ? 1 : bs.length - 1)) % bs.length];
     if (nx.getAttribute('role') === K_RAD) go(nx.dataset.go, true);
     else nx.focus?.();
@@ -1916,9 +2053,10 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
 
   let lastW = 0, ro = null;
   if (typeof view?.ResizeObserver === 'function') {
-    ro = new view.ResizeObserver(() => { const w = gw(); if (w !== lastW) { lastW = w; if (isHome() || scr === K_RG) paint(); } });
+    ro = new view.ResizeObserver(() => { const w = gw(); if (w !== lastW) { lastW = w; if (isHome() || scr === K_RG) paint(); } capFit?.(); });
     ro.observe(root);
   }
+  document.fonts?.ready?.then?.(() => { if (!dead) capFit?.(); });
 
   const bCls = on => document.body?.classList?.toggle('is-forecast-surface', on);
   bCls(true);

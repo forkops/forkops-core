@@ -1,16 +1,17 @@
+import { isArr } from '../shared/dom.js';
 // Zero-dependency state & RPC controller for ForkOps Prompt-First In-App Edit Mode (AC-PLT-32).
 // Runs strictly in the outer MCP App shell (NEVER imported by package-v2-inner.js or viz/).
 import { unpackPackageV2Payload } from '../package-v2-payload.js';
 import { errDetail, extractToolError, extractToolJson } from '../shared/format.js';
 
 const MAX_UNDO = 25;
-const clone = (v) => (Array.isArray(v) ? v.map(clone) : (v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clone(x)])) : v));
+const clone = (v) => (isArr(v) ? v.map(clone) : (v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clone(x)])) : v));
 const parseSc = (res) => (res?.structuredContent && typeof res.structuredContent === 'object' ? res.structuredContent : (() => { try { return extractToolJson(res, ''); } catch { return {}; } })());
 const pkgSlug = (sc, fb = '') => (typeof sc?.package === 'string' && sc.package) || sc?.package?.name || sc?.editor_state?.package?.name || fb || '';
-const firstVisBlk = (v) => (Array.isArray(v?.blocks) ? (v.blocks.find(b => b && b.hidden !== true && b.id)?.id || v.blocks[0]?.id || '') : '');
+const firstVisBlk = (v) => (isArr(v?.blocks) ? (v.blocks.find(b => b && b.hidden !== true && b.id)?.id || v.blocks[0]?.id || '') : '');
 
 function findView(es, viewId) {
-  const vs = Array.isArray(es?.views) ? es.views : [];
+  const vs = isArr(es?.views) ? es.views : [];
   if (!vs.length) return null;
   return (viewId && vs.find(v => v?.id === viewId))
     || (es?.active_view && vs.find(v => v?.id === es.active_view))
@@ -36,7 +37,7 @@ function summarizeOp(op) {
   }
   if (op.op === 'set_config') {
     const c = op.config?.pacing?.curve;
-    if (c?.type === 'monthly_weights' && Array.isArray(c.weights)) return `Updated pacing curve to Monthly Weights [${c.weights.map(w => `${w}%`).join(', ')}]`;
+    if (c?.type === 'monthly_weights' && isArr(c.weights)) return `Updated pacing curve to Monthly Weights [${c.weights.map(w => `${w}%`).join(', ')}]`;
     if (c?.type === 'linear') return 'Updated pacing curve to Linear';
     return op.config === null ? 'Reset package assumptions' : 'Updated package assumptions';
   }
@@ -44,7 +45,7 @@ function summarizeOp(op) {
 }
 
 export function buildAutoUndoOps(es, ops) {
-  if (!es || !Array.isArray(ops) || !ops.length) return null;
+  if (!es || !isArr(ops) || !ops.length) return null;
   const inv = [];
   for (let i = ops.length - 1; i >= 0; i--) {
     const op = ops[i];
@@ -112,7 +113,7 @@ export function createEditController(opts = {}) {
     activeTab: initialState?.activeTab || 'block',
     recentEdit: initialState?.recentEdit ? clone(initialState.recentEdit) : null,
     lastAiResult: initialState?.lastAiResult ? clone(initialState.lastAiResult) : null,
-    undoStack: Array.isArray(initialState?.undoStack) ? clone(initialState.undoStack) : [],
+    undoStack: isArr(initialState?.undoStack) ? clone(initialState.undoStack) : [],
   };
 
   const getState = () => ({ ...st, undoStack: st.undoStack.slice() });
@@ -125,7 +126,7 @@ export function createEditController(opts = {}) {
   const getSelectedView = () => findView(st.editorState, st.selectedViewId || getActiveViewId());
   const getSelectedBlock = () => {
     const v = getSelectedView();
-    if (!Array.isArray(v?.blocks)) return null;
+    if (!isArr(v?.blocks)) return null;
     return (st.selectedBlockId && v.blocks.find(b => b?.id === st.selectedBlockId)) || v.blocks.find(b => b && b.hidden !== true) || v.blocks[0] || null;
   };
   const reconcile = (prefV = '', prefB = '') => {
@@ -180,7 +181,7 @@ export function createEditController(opts = {}) {
 
   async function applyOps(ops, { undoOps = null, undoLabel = '', note = '', publish = false, isUndo = false, selectBlockId = '' } = {}) {
     if (typeof callServerTool !== 'function') { st.error = 'Editing unavailable in this host.'; notify(); return null; }
-    if (!Array.isArray(ops) || !ops.length || st.saving) return null;
+    if (!isArr(ops) || !ops.length || st.saving) return null;
 
     const prevSnap = st.editorState ? clone(st.editorState) : null;
     const prevV = st.selectedViewId, prevB = st.selectedBlockId;
@@ -209,7 +210,7 @@ export function createEditController(opts = {}) {
       if (sc?.editor_state && typeof sc.editor_state === 'object') st.editorState = sc.editor_state;
 
       let finalUndo = autoUndo, addedId = '';
-      if (!isUndo && !finalUndo && Array.isArray(sc?.undo_ops) && sc.undo_ops.length) finalUndo = sc.undo_ops;
+      if (!isUndo && !finalUndo && isArr(sc?.undo_ops) && sc.undo_ops.length) finalUndo = sc.undo_ops;
       if (!isUndo && !finalUndo && ops.length === 1 && ops[0].op === 'add_recipe') {
         const nv = findView(st.editorState, targetView), prevSet = new Set(prevIds);
         const added = (nv?.blocks || []).find(b => b?.id && !prevSet.has(b.id));
