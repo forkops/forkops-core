@@ -26,6 +26,15 @@ def core_schema_path() -> Path:
     return sql_dir() / "0001_core_v1.sql"
 
 
+def oauth_proxy_schema_path() -> Path:
+    return sql_dir() / "0002_core_oauth_proxy.sql"
+
+
+def sql_migration_paths() -> tuple[Path, ...]:
+    """Return all ordered Core SQL migrations (`0001_*.sql`, `0002_*.sql`, ...)."""
+    return tuple(sorted(sql_dir().glob("[0-9][0-9][0-9][0-9]_*.sql")))
+
+
 def builtin_packages_dir() -> Path:
     return _resolve_asset_dir("packages", "_builtin_packages")
 

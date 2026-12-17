@@ -119,12 +119,25 @@ def test_all_abi_views_have_security_barrier_and_reader_cannot_touch_public(pg_c
         assert "security_barrier=true" in opts, f"View {row['relname']} missing security_barrier=true"
         assert "security_invoker=false" in opts, f"View {row['relname']} missing security_invoker=false"
 
-    # forkops_package_reader must be denied direct SELECT on public.* tables.
-    for table in ("workspaces", "deals", "goal_version_rows", "package_runs", "forecast_submissions"):
+    # forkops_package_reader must be denied direct SELECT on public.* and forkops_internal.* tables.
+    for schema_name, table in (
+        ("public", "workspaces"),
+        ("public", "deals"),
+        ("public", "goal_version_rows"),
+        ("public", "package_runs"),
+        ("public", "forecast_submissions"),
+        ("forkops_internal", "oauth_proxy_clients"),
+        ("forkops_internal", "oauth_proxy_tokens"),
+    ):
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             with pg_conn.transaction():
                 pg_conn.execute("SET LOCAL ROLE forkops_package_reader")
-                pg_conn.execute(sql.SQL("SELECT 1 FROM public.{} LIMIT 1").format(sql.Identifier(table)))
+                pg_conn.execute(
+                    sql.SQL("SELECT 1 FROM {}.{} LIMIT 1").format(
+                        sql.Identifier(schema_name),
+                        sql.Identifier(table),
+                    )
+                )
 
 
 def test_unset_or_malformed_team_id_fails_closed_across_all_views(pg_conn):

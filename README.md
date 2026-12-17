@@ -74,8 +74,9 @@ docker compose up -d
 Once running:
 
 - **Streamable HTTP MCP endpoint:** `http://127.0.0.1:8080/mcp` (requires `Authorization: Bearer $FORKOPS_MCP_BEARER_TOKEN`)
-- **Public agent discovery:** `/.well-known/mcp.json`, `/.well-known/forkops-packages.json`, and `/llms.txt`
+- **Public agent discovery:** `/.well-known/mcp.json`, `/.well-known/oauth-protected-resource/mcp`, `/.well-known/forkops-packages.json`, and `/llms.txt`
 - **Read-only sync worker:** polls HubSpot every `FORKOPS_SYNC_INTERVAL_SECONDS` (default `300`s) and snapshots point-in-time deal state into PostgreSQL
+- **AWS ECS/EKS + RDS PostgreSQL 16+ + Enterprise OIDC SSO / OAuth 2.1 DCR Proxy:** see the full [Self-Hosting Runbook](docs/self-hosting.md)
 
 To initialize an existing PostgreSQL 16+ database and run a read-only HubSpot sync directly without Docker (`forkops-worker` reads `DATABASE_URL` and `HUBSPOT_ACCESS_TOKEN` from your shell environment):
 

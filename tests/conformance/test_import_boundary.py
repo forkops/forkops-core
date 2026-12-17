@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 
 from forkops_core.observability.telemetry import DEFAULT_FEEDBACK_MODE, feedback_enabled, feedback_mode
-from forkops_core.paths import core_schema_path, ui_assets_dir
+from forkops_core.paths import sql_migration_paths, ui_assets_dir
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -85,11 +85,14 @@ def test_zero_cloud_or_llm_imports_in_core_and_packages():
 
 
 def test_sql_baseline_has_zero_supabase_sheets_or_legacy_quotas():
-    sql_text = core_schema_path().read_text(encoding="utf-8")
+    migrations = sql_migration_paths()
+    assert migrations, "Expected at least one Core SQL migration under sql/"
     violations: list[str] = []
-    for pattern, label in FORBIDDEN_SQL_PATTERNS:
-        if pattern.search(sql_text):
-            violations.append(f"sql/0001_core_v1.sql contains forbidden reference: {label}")
+    for path in migrations:
+        sql_text = path.read_text(encoding="utf-8")
+        for pattern, label in FORBIDDEN_SQL_PATTERNS:
+            if pattern.search(sql_text):
+                violations.append(f"sql/{path.name} contains forbidden reference: {label}")
     assert not violations, "\n".join(violations)
 
 

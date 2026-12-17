@@ -5,10 +5,18 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from collections.abc import Mapping
 
 import uvicorn
 
-from forkops_core.mcp.transport import create_http_app, run_stdio
+from forkops_core.auth import (
+    OAuthProxyApp,
+    OAuthProxyConfig,
+    OidcAuthScopeProvider,
+    resolve_auth_mode,
+)
+from forkops_core.auth.oauth_proxy import _parse_bool_env
+from forkops_core.mcp.transport import CoreHttpMiddleware, create_http_app, run_stdio
 from forkops_core.observability import configure_logging
 
 
@@ -28,6 +36,72 @@ def resolve_http_resource(
         primary_host = clean_public_host.split(",", 1)[0].strip()
         return f"https://{primary_host}/mcp", clean_public_host
     return f"http://{host}:{port}/mcp", None
+
+
+def build_http_app(
+    *,
+    demo: bool,
+    host: str,
+    port: int,
+    bearer_token: str | None = None,
+    public_host: str | None = None,
+    resource_url: str | None = None,
+    auth_mode: str | None = None,
+    oauth_proxy: bool | None = None,
+    env: Mapping[str, str] | None = None,
+) -> CoreHttpMiddleware:
+    """Build the configured HTTP ASGI app (`demo`, `local`, `oidc`, or `oidc` + OAuth 2.1 DCR proxy)."""
+    environ = os.environ if env is None else env
+    resource, resolved_public_host = resolve_http_resource(
+        host=host,
+        port=port,
+        public_host=public_host,
+        resource_url=resource_url,
+    )
+    if demo:
+        return create_http_app(
+            demo=True,
+            resource=resource,
+            public_host=resolved_public_host,
+        )
+
+    mode = resolve_auth_mode(environ, override=auth_mode)
+    proxy_enabled = (
+        oauth_proxy
+        if oauth_proxy is not None
+        else _parse_bool_env(environ.get("FORKOPS_MCP_OAUTH_PROXY"), default=False)
+    )
+
+    if mode == "oidc":
+        oidc_provider = OidcAuthScopeProvider.from_env(environ)
+        if proxy_enabled:
+            proxy_config = OAuthProxyConfig.from_env(resource_url=resource, env=environ)
+            proxy_app = OAuthProxyApp(oidc_provider=oidc_provider, config=proxy_config)
+            return create_http_app(
+                demo=False,
+                auth_provider=oidc_provider,
+                oauth_proxy=proxy_app,
+                resource=resource,
+                public_host=resolved_public_host,
+                issuer=proxy_app.issuer,
+            )
+        return create_http_app(
+            demo=False,
+            auth_provider=oidc_provider,
+            resource=resource,
+            public_host=resolved_public_host,
+            issuer=oidc_provider.issuer,
+        )
+
+    if proxy_enabled:
+        raise ValueError("FORKOPS_MCP_OAUTH_PROXY=true requires FORKOPS_AUTH_MODE=oidc")
+
+    return create_http_app(
+        demo=False,
+        bearer_token=bearer_token,
+        resource=resource,
+        public_host=resolved_public_host,
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -63,6 +137,17 @@ def main(argv: list[str] | None = None) -> int:
         default=os.environ.get("FORKOPS_MCP_BEARER_TOKEN"),
         help="Bearer token for local single-tenant HTTP mode (env: FORKOPS_MCP_BEARER_TOKEN).",
     )
+    parser.add_argument(
+        "--auth-mode",
+        default=None,
+        help="Authentication mode: 'local' (default) or 'oidc' (env: FORKOPS_AUTH_MODE).",
+    )
+    parser.add_argument(
+        "--oauth-proxy",
+        action="store_true",
+        default=None,
+        help="Enable built-in OAuth 2.1 DCR proxy in oidc mode (env: FORKOPS_MCP_OAUTH_PROXY=true).",
+    )
     args = parser.parse_args(argv)
 
     if args.transport == "stdio":
@@ -70,17 +155,15 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     configure_logging()
-    resource, public_host = resolve_http_resource(
+    app = build_http_app(
+        demo=bool(args.demo),
         host=args.host,
         port=args.port,
+        bearer_token=args.bearer_token,
         public_host=args.public_host,
         resource_url=args.resource_url,
-    )
-    app = create_http_app(
-        demo=bool(args.demo),
-        bearer_token=args.bearer_token,
-        resource=resource,
-        public_host=public_host,
+        auth_mode=args.auth_mode,
+        oauth_proxy=True if args.oauth_proxy else None,
     )
     uvicorn.run(app, host=args.host, port=args.port, access_log=False)
     return 0
