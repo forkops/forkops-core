@@ -87,7 +87,9 @@ export function validatePackageV2Payload(data) {
     if (isArr(v.blocks)) out.blocks = v.blocks;
     if (isArr(v.local_controls)) out.local_controls = v.local_controls;
     if (isPlainObject(v.datasets)) out.datasets = v.datasets;
+    else if (isArr(v.datasets)) out.datasets = strArr(v.datasets);
     if (isArr(v.query_refs)) out.query_refs = strArr(v.query_refs);
+    if (v.custom_view_js_disabled === true) out.custom_view_js_disabled = true;
     if (isArr(v.params)) out.params = strArr(v.params);
     if (isArr(v.geo_packs)) out.geo_packs = strArr(v.geo_packs);
     if (v.collapsible !== undefined) out.collapsible = Boolean(v.collapsible);
@@ -186,6 +188,7 @@ export function validatePackageV2Payload(data) {
     diagnostics: objOr(data.diagnostics, null), headline: strNe(data.headline),
     draft, extends: extendsVal, flat_base_tabs: flatBaseTabs,
     ...(data.stock_views_modified === true ? { stock_views_modified: true } : {}),
+    ...(data.custom_view_js_disabled === true ? { custom_view_js_disabled: true } : {}),
     base_views: isOwnerLive && isPlainObject(data.base_views) ? data.base_views : null,
     base_dashboard: hasBaseDashboard ? data.base_dashboard : null, selection,
     theme: normalizeThemePayload(data.theme),

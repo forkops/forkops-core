@@ -179,10 +179,10 @@ function coerceParamValue(schema, control) {
   return raw;
 }
 
-function scopeMapForBlock(pSrc, sSrc, pKeys, fKeys) {
+function scopeMapForBlock(pSrc, sSrc, pKeys, fKeys, allowEmpty = false) {
   pSrc = pSrc && typeof pSrc === 'object' ? pSrc : {};
   sSrc = sSrc && typeof sSrc === 'object' ? sSrc : pSrc;
-  if (!pKeys.length && !fKeys.length) return pSrc;
+  if (!pKeys.length && !fKeys.length) return allowEmpty ? {} : pSrc;
   const out = {};
   for (const k of pKeys) if (Object.hasOwn(pSrc, k)) out[k] = pSrc[k]; else if (Object.hasOwn(sSrc, k)) out[k] = sSrc[k];
   for (const k of fKeys) if (!Object.hasOwn(out, k)) { if (Object.hasOwn(sSrc, k)) out[k] = sSrc[k]; else if (Object.hasOwn(pSrc, k)) out[k] = pSrc[k]; }
@@ -203,21 +203,32 @@ function filterDatasetsForBlock(rawMap, block, viewCtx) {
   return out;
 }
 
-function innerDataEnvelope(payload, block = null, extraGeoPacks = null, viewCtx = null) {
+function innerDataEnvelope(payload, sp = null, extraGeoPacks = null, viewCtx = null) {
   const th = payload.theme, allDs = payload.datasets || payload.queries || {}, allQ = payload.queries || payload.datasets || {};
   let sDs = allDs, sQ = allQ;
-  if (block && typeof block === 'object') {
-    const dK = [...(typeof block.dataset === T_STR && block.dataset ? [block.dataset] : []), ...(isArr(block.datasets) ? block.datasets.filter(k => typeof k === T_STR && k) : [])];
-    const qK = isArr(block.query_refs) ? block.query_refs.filter(k => typeof k === T_STR && k) : [];
-    sDs = scopeMapForBlock(allDs, allQ, dK, qK);
-    sQ = scopeMapForBlock(allQ, allDs, qK, dK);
+  if (sp && typeof sp === 'object') {
+    const dK = [], qK = isArr(sp.query_refs) ? sp.query_refs.filter(k => typeof k === T_STR && k) : [];
+    const add = (a, k) => { if (typeof k === T_STR && k && !a.includes(k)) a.push(k); };
+    add(dK, sp.dataset);
+    if (isArr(sp.datasets)) sp.datasets.forEach(k => add(dK, k));
+    else if (sp.datasets && typeof sp.datasets === 'object') Object.keys(sp.datasets).forEach(k => { add(dK, k); if (typeof sp.id === T_STR && sp.id) add(dK, `${sp.id}.${k}`); });
+    if (typeof sp.html === T_STR && sp.html.includes('<fo-')) {
+      for (const [, attrs] of sp.html.matchAll(/<fo-(?:val|viz|table)\b([^>]*)>/gi)) {
+        for (const [, ak, v1, v2, v3] of attrs.matchAll(/\b(dataset|query)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`]+))/gi)) {
+          add(ak.toLowerCase() === 'dataset' ? dK : qK, (v1 ?? v2 ?? v3 ?? '').trim());
+        }
+      }
+    }
+    const emptyExplicit = !dK.length && !qK.length && ((isArr(sp.query_refs) && !sp.query_refs.length) || (isArr(sp.datasets) && !sp.datasets.length));
+    sDs = scopeMapForBlock(allDs, allQ, dK, qK, emptyExplicit);
+    sQ = scopeMapForBlock(allQ, allDs, qK, dK, emptyExplicit);
   }
   const cf = viewCtx?.crossFilter?.field ? { field: viewCtx.crossFilter.field, value: viewCtx.crossFilter.value, ...(viewCtx.crossFilter.blockId ? { blockId: viewCtx.crossFilter.blockId } : {}) } : null;
   return {
     type: 'forkops:data', version: 2, package: payload.package, as_of: payload.as_of, freshness: payload.freshness, is_demo: payload.is_demo,
     semantic_profile: payload.semantic_profile || payload.base_dashboard?.semantic_profile || null,
     params: payload.params, starter_metrics: payload.starter_metrics, starter_cards: payload.starter_cards,
-    datasets: filterDatasetsForBlock(sDs, block, viewCtx), queries: filterDatasetsForBlock(sQ, block, viewCtx), raw_datasets: sDs,
+    datasets: filterDatasetsForBlock(sDs, sp, viewCtx), queries: filterDatasetsForBlock(sQ, sp, viewCtx), raw_datasets: sDs,
     cross_filter: cf, control_state: viewCtx?.controlState && typeof viewCtx.controlState === 'object' ? { ...viewCtx.controlState } : {},
     local_controls: isArr(viewCtx?.localControls) ? viewCtx.localControls : [],
     outputs: payload.outputs || [], deals_by_id: payload.deals_by_id,
@@ -643,30 +654,35 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     return { count: tokens.length, tokens, hasCustomLayout: hasCustom || tokens.length > 0 };
   }
 
-  function syncModelContext(errMsg = '') {
+  const ctxClean = (v, n = 120) => String(v ?? '').replace(/[\r\n\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, n);
+  const ctxEnc = (v, n = 120) => JSON.stringify(typeof v === 'number' || typeof v === 'boolean' || v === null ? v : ctxClean(v, n));
+
+  function syncModelContext(hasViewError = false) {
     if (typeof actions.updateModelContext !== T_FN) return;
-    const pkg = payload.package, parts = [`ForkOps active package: ${pkg.title} (${pkg.citation})`, `role=${pkg.role}`, `active_view=${activeViewId || 'none'}`];
-    if (payload.active_scenario) parts.push(`scenario=${payload.active_scenario}`);
-    if (payload.draft?.is_draft) parts.push(`draft_of=${payload.draft.base_version || pkg.version}`);
-    if (payload.params && Object.keys(payload.params).length) parts.push(`params=${JSON.stringify(payload.params)}`);
-    if (payload.workflows?.length) parts.push(`workflows=${payload.workflows.map(w => w.id).join(',')}`);
+    const pkg = payload.package, parts = [
+      `ForkOps active package: ${ctxEnc(pkg.title, 128)} (${ctxEnc(pkg.citation, 160)})`,
+      `role=${ctxEnc(pkg.role, 32)}`, `active_view=${ctxEnc(activeViewId || 'none', 64)}`,
+    ];
+    if (payload.active_scenario) parts.push(`scenario=${ctxEnc(payload.active_scenario, 64)}`);
+    if (payload.draft?.is_draft) parts.push(`draft_of=${ctxEnc(payload.draft.base_version || pkg.version, 32)}`);
+    if (payload.params && Object.keys(payload.params).length) {
+      parts.push(`params=${JSON.stringify(Object.fromEntries(Object.entries(payload.params).map(([k, v]) => [ctxClean(k, 64), typeof v === T_STR ? ctxClean(v, 160) : v])))}`);
+    }
+    if (payload.workflows?.length) parts.push(`workflows=${JSON.stringify(payload.workflows.map(w => ctxClean(w.id, 64)))}`);
     const cf = perViewCrossFilter.get(activeViewId);
-    if (cf?.field) parts.push(`cross_filter=${cf.field}:${cf.value}`);
+    if (cf?.field) parts.push(`cross_filter=${JSON.stringify({ field: ctxClean(cf.field, 64), value: typeof cf.value === T_STR ? ctxClean(cf.value, 160) : cf.value })}`);
     const hid = hiddenLayoutSummary();
-    if (hid.tokens.length) parts.push(`hidden=${hid.tokens.slice(0, 8).join(',')}`);
+    if (hid.tokens.length) parts.push(`hidden=${JSON.stringify(hid.tokens.slice(0, 8).map(t => ctxClean(t, 64)))}`);
     if (isOwnerLive()) {
-      const hStatus = payload.health?.status;
-      const affected = allTabs().map(t => t.id).filter(id => viewHealth(id));
-      const activeIss = viewHealth(activeViewId)?.issues || packageLevelIssues();
+      const hStatus = payload.health?.status, affected = allTabs().map(t => t.id).filter(id => viewHealth(id)), activeIss = viewHealth(activeViewId)?.issues || packageLevelIssues();
       if ((hStatus && hStatus !== 'healthy') || affected.length || activeIss.length) {
-        parts.push(`health=${hStatus || (activeIss.some(i => i.severity === 'error') ? 'broken' : 'warning')}`);
-        if (affected.length) parts.push(`drifted_views=${affected.join(',')}`);
-        const issSummary = (activeIss.length ? activeIss : (payload.health?.issues || [])).slice(0, 3)
-          .map(i => `${i.code || 'drift'}:${i.target || i.view_id || ''}`).join(',');
-        if (issSummary) parts.push(`drift_issues=${issSummary.slice(0, 160)}`);
+        parts.push(`health=${ctxEnc(hStatus || (activeIss.some(i => i.severity === 'error') ? 'broken' : 'warning'), 32)}`);
+        if (affected.length) parts.push(`drifted_views=${JSON.stringify(affected.map(id => ctxClean(id, 64)))}`);
+        const iss = (activeIss.length ? activeIss : (payload.health?.issues || [])).slice(0, 3).map(i => ctxClean(`${i.code || 'drift'}:${i.target || i.view_id || ''}`, 64));
+        if (iss.length) parts.push(`drift_issues=${JSON.stringify(iss)}`);
       }
     }
-    if (errMsg) parts.push(`view_error=${String(errMsg).slice(0, 200)}`);
+    if (hasViewError) parts.push('view_error=true');
     try { void actions.updateModelContext(parts.join(' · ')); } catch {}
   }
 
@@ -1378,7 +1394,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
 
   function showRuntimeError(message) {
     lastRuntimeError = typeof message === T_STR ? message : '';
-    syncModelContext(lastRuntimeError);
+    syncModelContext(true);
     errorBanner.hidden = false;
     const toggle = button(rawDataVisible ? 'Hide governed data' : 'Show governed data', 'show-governed-toggle', { [AE]: String(rawDataVisible) });
     on(toggle, CLK, () => {
@@ -1504,7 +1520,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       && normMode(prevView) === normMode(nextView)
       && prevView.id === nextView.id && prevView.html === nextView.html && prevView.css === nextView.css && prevView.js === nextView.js
       && JSON.stringify(prevView.local_controls || []) === JSON.stringify(nextView.local_controls || []);
-    if (same && activeIframe && iframeReady) activeIframe.contentWindow?.postMessage(innerDataEnvelope(activeViewData(), null, loadedGeoPacks, activeFrameViewCtxFn ? activeFrameViewCtxFn() : null), '*');
+    if (same && activeIframe && iframeReady) activeIframe.contentWindow?.postMessage(innerDataEnvelope(activeViewData(), nextView, loadedGeoPacks, activeFrameViewCtxFn ? activeFrameViewCtxFn() : null), '*');
     else { clearRuntimeError(); mountStage(); }
   }
 
@@ -2178,7 +2194,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       ...(isOwnerLive() && hasMsg() ? {
         onFixWithClaude: (block, err) => {
           const msg = err?.message || 'Dataset or display error';
-          syncModelContext(msg);
+          syncModelContext(true);
           const dsNote = block?.dataset ? ` (dataset '${block.dataset}')` : '';
           void sendChatPrompt(`Fix block '${block?.id || 'unknown'}'${dsNote} on view '${activeViewId}' in ForkOps package '${payload.package.name}' using patch_package. Error: ${String(msg).slice(0, 220)}`);
         },
@@ -2225,7 +2241,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
 
     const pushEditorialData = () => {
       if (activeIframe?.contentWindow && iframeReady) {
-        activeIframe.contentWindow.postMessage(innerDataEnvelope(activeViewData(), null, loadedGeoPacks, getViewCtx()), '*');
+        activeIframe.contentWindow.postMessage(innerDataEnvelope(activeViewData(), viewDef, loadedGeoPacks, getViewCtx()), '*');
       }
     };
 
@@ -2336,26 +2352,32 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
   }
 
   function handleFrameMsg(iframe, msg, mountSpec, viewData, isMounted, setMounted, onReady, onErr, blockSpec = null, expectedFrameId = null, getViewCtx = null, onSetCrossFilter = null) {
-    if (msg.frameId !== undefined && expectedFrameId && msg.frameId !== expectedFrameId) return;
     const t = msg.type;
+    if (expectedFrameId) {
+      // F-36: Fail closed when frameId is missing or mismatched. Only the initial
+      // pre-mount forkops:ready handshake may omit frameId before forkops:mount binds it.
+      const allowInitialReady = t === 'forkops:ready' && !isMounted() && msg.frameId === undefined;
+      if (!allowInitialReady && msg.frameId !== expectedFrameId) return;
+    }
     if (t === 'forkops:ready') {
       onReady?.();
+      const spec = mountSpec();
       if (!isMounted()) {
         setMounted();
-        const spec = mountSpec();
         if (spec) {
           const isEditorial = spec.mode === 'editorial' || spec.kind === 'editorial_html';
+          const jsDisabled = payload.custom_view_js_disabled === true || spec.custom_view_js_disabled === true;
           iframe.contentWindow.postMessage({
             type: 'forkops:mount',
             ...(expectedFrameId ? { frameId: expectedFrameId } : {}),
             ...(blockSpec ? { inline: true } : {}),
             ...(isEditorial ? { editorial: true } : {}),
             html: spec.html || '',
-            js: isEditorial ? '' : (spec.js || ''),
+            js: (isEditorial || jsDisabled) ? '' : (spec.js || ''),
           }, '*');
         }
       }
-      iframe.contentWindow.postMessage(innerDataEnvelope(viewData, blockSpec, loadedGeoPacks, typeof getViewCtx === T_FN ? getViewCtx() : null), '*');
+      iframe.contentWindow.postMessage(innerDataEnvelope(viewData, blockSpec || spec, loadedGeoPacks, typeof getViewCtx === T_FN ? getViewCtx() : null), '*');
     } else if (t === 'forkops:resize' && typeof msg.height === 'number' && Number.isFinite(msg.height)) {
       iframe.style.height = Math.max(blockSpec ? MIN_INLINE_IFRAME_HEIGHT : MIN_IFRAME_HEIGHT, Math.min(MAX_IFRAME_HEIGHT, Math.ceil(msg.height))) + 'px';
     } else if (t === 'forkops:open_deals') openSourceDeals(msg.hubspot_ids, msg.title, viewData);
@@ -2405,7 +2427,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       () => entry.mounted, () => { entry.mounted = true; }, () => { entry.ready = true; },
       rawMsg => {
         const errMsg = rawMsg || 'Custom block error';
-        syncModelContext(errMsg);
+        syncModelContext(true);
         entry.errHost.hidden = false;
         entry.errHost.replaceChildren(buildAlertBox({
           cls: 'fv-error runtime-error-banner', msg: errMsg, actsCls: 'fv-error-actions',

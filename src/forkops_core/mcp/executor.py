@@ -10,9 +10,11 @@ from __future__ import annotations
 import base64
 import gzip
 import json
+import os
 import re
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
+from contextvars import ContextVar
 from copy import deepcopy
 from datetime import date, datetime
 from decimal import Decimal
@@ -24,6 +26,7 @@ from forkops_core.db.reader import QueryError, Reader
 from forkops_core.db.sql_query import execute_datasets
 from forkops_core.mcp import app_shell, geo_packs, sync_refresh
 from forkops_core.mcp.revenue_presentation import dashboard_builder
+from forkops_core.mcp.untrusted import UNTRUSTED_DATA_NOTICE, attach_untrusted_boundary
 from forkops_core.packages import base_datasets, config_hooks
 from forkops_core.packages.access import AccessDeniedError, PackageAccessStore, validate_row_scope
 from forkops_core.packages.compiler import classify_package_tier, compute_spec_sha256, dir_to_spec
@@ -50,6 +53,85 @@ from forkops_core.time import canonicalize_timezone, local_date, utcnow, validat
 HEADLESS_MAX_BYTES = 120_000
 NARRATIVE_MAX_BYTES = 16_000
 MAX_DEALS_INDEX = 2_000
+
+# Bound to "http" inside CoreHttpMiddleware so FORKOPS_ALLOW_CUSTOM_VIEW_JS defaults
+# to False in HTTP / OIDC deployments and True in local single-user stdio dev (F-04).
+transport_mode_var: ContextVar[str] = ContextVar("forkops_transport_mode", default="stdio")
+
+
+def allow_custom_view_js(
+    *,
+    transport: str | None = None,
+    auth_mode: str | None = None,
+    env: Mapping[str, str] | None = None,
+) -> bool:
+    """Return whether user-authored custom view JS is permitted on this server (F-04).
+
+    Precedence:
+    1. Explicit ``FORKOPS_ALLOW_CUSTOM_VIEW_JS`` env var (true/1/yes/on vs false/0/no/off;
+       unrecognized values fail closed to False).
+    2. Otherwise: False in HTTP or OIDC deployments; True in local single-user stdio dev.
+    """
+    environ = os.environ if env is None else env
+    raw_flag = environ.get("FORKOPS_ALLOW_CUSTOM_VIEW_JS")
+    if raw_flag is not None and raw_flag.strip() != "":
+        norm = raw_flag.strip().lower()
+        if norm in {"1", "true", "yes", "on"}:
+            return True
+        if norm in {"0", "false", "no", "off"}:
+            return False
+        return False
+
+    eff_auth = (auth_mode if auth_mode is not None else environ.get("FORKOPS_AUTH_MODE") or "").strip().lower()
+    if eff_auth == "oidc":
+        return False
+    eff_transport = (transport if transport is not None else transport_mode_var.get() or "stdio").strip().lower()
+    if eff_transport == "http":
+        return False
+    return True
+
+
+def _sanitize_views_for_js_policy(
+    views: Sequence[Mapping[str, Any]],
+    *,
+    custom_js_allowed: bool,
+) -> tuple[list[dict[str, Any]], bool]:
+    """Serialize views for the MCP App payload, stripping user-authored custom JS when disabled."""
+    rendered_views: list[dict[str, Any]] = []
+    any_js_stripped = False
+    for v in views:
+        mode = view_mode(v)
+        raw_js = "" if mode == "editorial" else str(v.get("js") or "")
+        effective_js = raw_js
+        view_js_disabled = False
+        if not custom_js_allowed and raw_js.strip():
+            effective_js = ""
+            view_js_disabled = True
+            any_js_stripped = True
+        view_copy: dict[str, Any] = {
+            **v,
+            "mode": mode,
+            "html": str(v.get("html") or ""),
+            "css": str(v.get("css") or ""),
+            "js": effective_js,
+        }
+        if isinstance(v.get("blocks"), list):
+            clean_blocks: list[Any] = []
+            for blk in v["blocks"]:
+                if isinstance(blk, Mapping) and blk.get("kind") == "custom_sandbox":
+                    blk_js = str(blk.get("js") or "")
+                    if not custom_js_allowed and blk_js.strip():
+                        clean_blocks.append({**blk, "js": "", "custom_view_js_disabled": True})
+                        any_js_stripped = True
+                    else:
+                        clean_blocks.append(dict(blk))
+                else:
+                    clean_blocks.append(blk)
+            view_copy["blocks"] = clean_blocks
+        if view_js_disabled:
+            view_copy["custom_view_js_disabled"] = True
+        rendered_views.append(view_copy)
+    return rendered_views, any_js_stripped
 
 
 @runtime_checkable
@@ -783,6 +865,7 @@ def _build_ui_narrative(
         "as_of": structured.get("as_of"),
         "is_demo": bool(structured.get("is_demo")),
         "freshness": structured.get("freshness"),
+        "_untrusted_data_notice": UNTRUSTED_DATA_NOTICE,
     }
     if structured.get("run_id") is not None:
         narrative["run_id"] = structured["run_id"]
@@ -1210,6 +1293,8 @@ def execute_package(
                 "diagnostics": diagnostics or None,
                 "execution_ms": exec_ms,
                 "include_ui": bool(include_ui),
+                "_untrusted_data_notice": UNTRUSTED_DATA_NOTICE,
+                "_untrusted_fields": ["outputs", "headline", "diagnostics"],
                 **({"refresh_outcome": refresh_outcome} if refresh_outcome is not None else {}),
                 **({"draft": rec["draft_info"]} if rec["is_draft"] else {}),
             }
@@ -1242,6 +1327,11 @@ def execute_package(
     else:
         dedup_starter_cards = starter_cards_data
     stock_views_modified = _are_stock_views_modified(rec, engine_target, views)
+    custom_js_allowed = allow_custom_view_js()
+    serialized_views, custom_js_stripped = _sanitize_views_for_js_policy(
+        views,
+        custom_js_allowed=custom_js_allowed,
+    )
 
     ui_payload = json_safe(
         {
@@ -1294,16 +1384,7 @@ def execute_package(
             "geo_packs": loaded_geo,
             "cache_hit": False,
             "execution_ms": exec_ms,
-            "views": [
-                {
-                    **v,
-                    "mode": view_mode(v),
-                    "html": str(v.get("html") or ""),
-                    "css": str(v.get("css") or ""),
-                    "js": "" if view_mode(v) == "editorial" else str(v.get("js") or ""),
-                }
-                for v in views
-            ],
+            "views": serialized_views,
             "outputs": outputs,
             "workflows": list(spec.get("workflows") or []),
             "scenarios": list(spec.get("scenarios") or []),
@@ -1313,6 +1394,7 @@ def execute_package(
             "draft": rec["draft_info"],
             "extends": rec["extends"],
             **({"stock_views_modified": True} if stock_views_modified else {}),
+            **({"custom_view_js_disabled": True} if (not custom_js_allowed or custom_js_stripped) else {}),
             "selection": sel_dict or None,
             "theme": resolve_theme(spec.get("theme")),
         }
@@ -1440,6 +1522,8 @@ def execute_workflow(
             "outputs": sc.get("outputs") or [],
             "freshness": sc.get("freshness"),
             "spec_digest": compute_spec_sha256(spec)[:16],
+            "_untrusted_data_notice": UNTRUSTED_DATA_NOTICE,
+            "_untrusted_fields": ["outputs", "headline", "workflow.prompt"],
         }
     )
 
@@ -1463,7 +1547,7 @@ def get_package_deals(
     safe_offset = max(0, int(offset))
     safe_limit = max(1, min(200, int(limit)))
     page = rows[safe_offset : safe_offset + safe_limit]
-    return {
+    out_deals: dict[str, Any] = {
         "package": rec["name"],
         "total": len(rows),
         "total_visible": total_visible,
@@ -1472,6 +1556,8 @@ def get_package_deals(
         "has_more": (safe_offset + safe_limit) < len(rows),
         "deals": page,
     }
+    attach_untrusted_boundary(out_deals, fields=["deals[].name", "deals[].stage", "deals[].owner"])
+    return out_deals
 
 
 def get_pipeline_movement_range(
@@ -1576,4 +1662,7 @@ def get_recorded_run(reader: Reader, run_id: str) -> dict[str, Any]:
                 "Cannot access a package run without an active matching non-empty package_members row_scope."
             )
 
-    return json_safe(dict(row))
+    out_row = json_safe(dict(row))
+    if isinstance(out_row, dict):
+        attach_untrusted_boundary(out_row, fields=["outputs", "headline"])
+    return out_row

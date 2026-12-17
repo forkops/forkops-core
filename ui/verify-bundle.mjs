@@ -94,9 +94,9 @@ for (const adminToken of ['manage_package_access', 'manage_forecast', 'set_packa
 const appBytes = Buffer.byteLength(appBundle);
 const vizBytes = Buffer.byteLength(vizBundle);
 const innerBytes = Buffer.byteLength(INNER_BOOTSTRAP);
-assert(appBytes <= 465_000, `forkops-app.js exceeds zero-dep payload budget (${appBytes} bytes > 465,000)`);
+assert(appBytes <= 468_000, `forkops-app.js exceeds zero-dep payload budget (${appBytes} bytes > 468,000)`);
 assert(vizBytes <= 108_000, `forkops-viz.js exceeds budget (${vizBytes} bytes > 108,000)`);
-assert(appBytes + vizBytes <= 565_000, `Unified ForkOps scripts exceed 565,000 byte budget (${appBytes + vizBytes} bytes)`);
+assert(appBytes + vizBytes <= 568_000, `Unified ForkOps scripts exceed 568,000 byte budget (${appBytes + vizBytes} bytes)`);
 assert(innerBytes <= 40_000, `Inner bootstrap exceeds 40,000 byte budget (viz double-bundling regression? ${innerBytes} bytes)`);
 
 const vizCss = readFileSync(new URL('./dist/forkops-viz.css', import.meta.url), 'utf8');
@@ -112,6 +112,34 @@ for (const cssFile of ['forkops-ds.css', 'forkops.css', 'forkops-inner.css']) {
 const wordmark = readFileSync(new URL('./dist/forkops-wordmark.txt', import.meta.url), 'utf8');
 assert(wordmark.startsWith('data:image/svg+xml,'), 'forkops-wordmark.txt must be an inline SVG data URI');
 
+// F-37: Verify build-time pinned SHA-256 constants in src/forkops_core/mcp/_bundle_hashes.py match disk byte-for-byte.
+const pyHashes = readFileSync(new URL('../src/forkops_core/mcp/_bundle_hashes.py', import.meta.url), 'utf8');
+const computedAppHash = createHash('sha256').update(appBundle, 'utf8').digest('base64');
+const expectPyConst = (name, expected) => {
+  const re = new RegExp(`^${name}\\s*=\\s*"([^"]+)"`, 'm');
+  const m = re.exec(pyHashes);
+  assert(m, `_bundle_hashes.py missing ${name}`);
+  assert.equal(m[1], expected, `_bundle_hashes.py ${name} does not match built bundle`);
+};
+expectPyConst('PINNED_INNER_BOOTSTRAP_SHA256', INNER_BOOTSTRAP_HASH);
+expectPyConst('PINNED_VIZ_SCRIPT_SHA256', VIZ_BUNDLE_HASH);
+expectPyConst('PINNED_APP_SCRIPT_SHA256', computedAppHash);
+for (const filename of [
+  'forkops-app.js',
+  'forkops-ds.css',
+  'forkops-inner.css',
+  'forkops-viz.css',
+  'forkops-viz.js',
+  'forkops-wordmark.txt',
+  'forkops.css',
+]) {
+  const digestHex = createHash('sha256').update(readFileSync(new URL(`./dist/${filename}`, import.meta.url))).digest('hex');
+  const entryRe = new RegExp(`"${filename.replace('.', '\\.')}"\\s*:\\s*"([0-9a-f]{64})"`);
+  const m = entryRe.exec(pyHashes);
+  assert(m, `_bundle_hashes.py missing PINNED_DIST_SHA256_HEX entry for ${filename}`);
+  assert.equal(m[1], digestHex, `_bundle_hashes.py SHA-256 mismatch for ${filename}`);
+}
+
 console.log(
-  `Zero-dep unified SEP-1865 bundle verified: forkops-app=${appBytes} bytes + forkops-viz=${vizBytes} bytes (combined=${appBytes + vizBytes} bytes, inner=${innerBytes} bytes, viz-css=${Buffer.byteLength(vizCss)} bytes); zero ext-apps/sdk/zod/eval/fetch/retired hooks.`,
+  `Zero-dep unified SEP-1865 bundle verified: forkops-app=${appBytes} bytes + forkops-viz=${vizBytes} bytes (combined=${appBytes + vizBytes} bytes, inner=${innerBytes} bytes, viz-css=${Buffer.byteLength(vizCss)} bytes); pinned SHA-256 constants match; zero ext-apps/sdk/zod/eval/fetch/retired hooks.`,
 );

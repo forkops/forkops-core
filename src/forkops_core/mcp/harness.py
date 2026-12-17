@@ -7,6 +7,7 @@ or private owner drafts in `PackageStore`. Zero server-side LLM calls anywhere.
 
 from __future__ import annotations
 
+import difflib
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from typing import Any
@@ -16,7 +17,12 @@ import yaml
 from forkops_core import ABI_VERSION
 from forkops_core.db.reader import QueryError, Reader
 from forkops_core.db.sql_query import CANONICAL_VIEWS
-from forkops_core.mcp.executor import json_safe, load_official_spec, resolve_package_record
+from forkops_core.mcp.executor import (
+    allow_custom_view_js,
+    json_safe,
+    load_official_spec,
+    resolve_package_record,
+)
 from forkops_core.packages.access import AccessDeniedError, require_writable, validate_package_title
 from forkops_core.packages.compiler import classify_package_tier, compute_spec_sha256
 from forkops_core.packages.errors import PackageError, VersionConflict, package_name
@@ -433,6 +439,7 @@ def patch_package(
         if expected_spec_digest and compute_spec_sha256(working) != expected_spec_digest:
             raise VersionConflict("Package digest mismatch; call describe_package to refresh spec_digest.")
 
+    original_before_patch = deepcopy(working)
     summaries = [_apply_patch_op(working, op) for op in ops]
     report = compile_and_verify(working, reader=writer)
     if not report.ok or report.validated_spec is None:
@@ -440,6 +447,14 @@ def patch_package(
         raise PackageError(f"4-Gate verification failed: {reasons}")
 
     validated = report.validated_spec
+    if not allow_custom_view_js():
+        js_changes = inspect_high_impact_spec_changes(original_before_patch, validated)
+        if js_changes.get("has_custom_js_changes"):
+            raise PackageError(
+                "Custom view JavaScript is disabled on this server "
+                "(set FORKOPS_ALLOW_CUSTOM_VIEW_JS=true to enable). "
+                "Use declarative blocks or editorial views instead."
+            )
     digest = compute_spec_sha256(validated)
     edit_summary = "; ".join(summaries)
 
@@ -510,6 +525,114 @@ def patch_package(
     )
 
 
+def _extract_custom_js_map(spec: Mapping[str, Any] | None) -> dict[str, str]:
+    """Return mapping of view_id (or view_id#block_id) -> non-empty JS code."""
+    js_map: dict[str, str] = {}
+    for v in (spec or {}).get("views") or ():
+        if not isinstance(v, Mapping) or not v.get("id"):
+            continue
+        vid = str(v["id"])
+        raw_js = str(v.get("js") or "").strip()
+        if raw_js:
+            js_map[vid] = raw_js
+        for blk in v.get("blocks") or ():
+            if isinstance(blk, Mapping) and blk.get("kind") == "custom_sandbox":
+                bjs = str(blk.get("js") or "").strip()
+                if bjs:
+                    bid = str(blk.get("id") or "custom_sandbox")
+                    js_map[f"{vid}#{bid}"] = bjs
+    return js_map
+
+
+def _unified_text_diff(before: str, after: str, *, fromfile: str, tofile: str) -> str:
+    return "".join(
+        difflib.unified_diff(
+            before.splitlines(keepends=True),
+            after.splitlines(keepends=True),
+            fromfile=fromfile,
+            tofile=tofile,
+            n=2,
+        )
+    )
+
+
+def build_workflow_prompt_diffs(
+    before_spec: Mapping[str, Any] | None,
+    after_spec: Mapping[str, Any],
+) -> list[dict[str, Any]]:
+    """Build explicit per-workflow prompt diffs for review before publish (F-03)."""
+    before_wfs = {
+        str(w["id"]): w
+        for w in ((before_spec or {}).get("workflows") or ())
+        if isinstance(w, Mapping) and w.get("id")
+    }
+    after_wfs = {
+        str(w["id"]): w
+        for w in (after_spec.get("workflows") or ())
+        if isinstance(w, Mapping) and w.get("id")
+    }
+    diffs: list[dict[str, Any]] = []
+    for wid in sorted(set(before_wfs) | set(after_wfs)):
+        bw = before_wfs.get(wid)
+        aw = after_wfs.get(wid)
+        before_prompt = str((bw or {}).get("prompt_template") or (bw or {}).get("prompt") or "")
+        after_prompt = str((aw or {}).get("prompt_template") or (aw or {}).get("prompt") or "")
+        if bw is None:
+            change_type = "added"
+        elif aw is None:
+            change_type = "removed"
+        elif before_prompt != after_prompt or bw != aw:
+            change_type = "modified"
+        else:
+            continue
+        diffs.append(
+            {
+                "id": wid,
+                "change_type": change_type,
+                "before_prompt": before_prompt,
+                "after_prompt": after_prompt,
+                "unified_diff": _unified_text_diff(
+                    before_prompt,
+                    after_prompt,
+                    fromfile=f"before/workflows/{wid}.md",
+                    tofile=f"after/workflows/{wid}.md",
+                ),
+            }
+        )
+    return diffs
+
+
+def build_custom_view_js_diffs(
+    before_spec: Mapping[str, Any] | None,
+    after_spec: Mapping[str, Any],
+) -> list[dict[str, Any]]:
+    """Build explicit per-view / custom_sandbox block JS diffs (F-03/F-04)."""
+    before_js = _extract_custom_js_map(before_spec)
+    after_js = _extract_custom_js_map(after_spec)
+    diffs: list[dict[str, Any]] = []
+    for target in sorted(set(before_js) | set(after_js)):
+        b_code = before_js.get(target, "")
+        a_code = after_js.get(target, "")
+        if b_code == a_code:
+            continue
+        change_type = "added" if not b_code else ("removed" if not a_code else "modified")
+        diffs.append(
+            {
+                "target": target,
+                "change_type": change_type,
+                "before_js": b_code,
+                "after_js": a_code,
+                "unified_diff": _unified_text_diff(
+                    b_code,
+                    a_code,
+                    fromfile=f"before/views/{target}.js",
+                    tofile=f"after/views/{target}.js",
+                ),
+            }
+        )
+    return diffs
+
+
 def inspect_high_impact_spec_changes(
     before_spec: Mapping[str, Any] | None,
     after_spec: Mapping[str, Any],
@@ -528,19 +651,11 @@ def inspect_high_impact_spec_changes(
         if before_wfs.get(wid) != wf:
             changed_workflows.append(wid)
 
-    before_views = {
-        str(v.get("id") or ""): str(v.get("js") or "")
-        for v in ((before_spec or {}).get("views") or ())
-        if isinstance(v, Mapping) and v.get("id")
-    }
-    changed_custom_js_views: list[str] = []
-    for v in after_spec.get("views") or ():
-        if not isinstance(v, Mapping) or not v.get("id"):
-            continue
-        vid = str(v["id"])
-        js_code = str(v.get("js") or "").strip()
-        if js_code and js_code != before_views.get(vid, "").strip():
-            changed_custom_js_views.append(vid)
+    before_js = _extract_custom_js_map(before_spec)
+    after_js = _extract_custom_js_map(after_spec)
+    changed_custom_js_views: list[str] = [
+        target for target, js_code in sorted(after_js.items()) if js_code and js_code != before_js.get(target, "")
+    ]
 
     return {
         "has_workflow_prompt_changes": bool(changed_workflows),
@@ -633,6 +748,10 @@ def diff_package(
         if lv != rv:
             changes.append({"section": section, "before": lv, "after": rv})
 
+    workflow_prompt_diffs = build_workflow_prompt_diffs(left, right)
+    custom_view_js_diffs = build_custom_view_js_diffs(left, right)
+    high_impact_changes = inspect_high_impact_spec_changes(left, right)
+
     return json_safe(
         {
             "package": slug,
@@ -641,6 +760,9 @@ def diff_package(
             "changed": bool(changes),
             "summary": f"{len(changes)} section(s) changed: {', '.join(c['section'] for c in changes)}" if changes else "No differences.",
             "changes": changes,
+            "workflow_prompt_diffs": workflow_prompt_diffs,
+            "custom_view_js_diffs": custom_view_js_diffs,
+            "high_impact_changes": high_impact_changes,
         }
     )
 

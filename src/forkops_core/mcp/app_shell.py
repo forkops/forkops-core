@@ -13,44 +13,89 @@ from __future__ import annotations
 import base64
 import re
 from hashlib import sha256
+from pathlib import Path
 from typing import Any
 
 from mcp.server.apps import APP_MIME_TYPE, Apps, ResourceCsp, ResourcePermissions
 from mcp.server.mcpserver.exceptions import ResourceNotFoundError
 
+from forkops_core.mcp._bundle_hashes import (
+    PINNED_APP_SCRIPT_SHA256,
+    PINNED_DIST_SHA256_HEX,
+    PINNED_INNER_BOOTSTRAP_SHA256,
+    PINNED_VIZ_SCRIPT_SHA256,
+)
 from forkops_core.paths import fonts_dir, ui_assets_dir
 
 ASSETS = ui_assets_dir()
 FONTS = fonts_dir()
 
-VIZ_SCRIPT = (ASSETS / "forkops-viz.js").read_text(encoding="utf-8")
-SCRIPT = (ASSETS / "forkops-app.js").read_text(encoding="utf-8")
-DS_STYLE = (ASSETS / "forkops-ds.css").read_text(encoding="utf-8")
-VIZ_STYLE = (ASSETS / "forkops-viz.css").read_text(encoding="utf-8")
-STYLE = (ASSETS / "forkops.css").read_text(encoding="utf-8")
-INNER_STYLE = (ASSETS / "forkops-inner.css").read_text(encoding="utf-8")
-WORDMARK_URI = (ASSETS / "forkops-wordmark.txt").read_text(encoding="utf-8")
+_BOOTSTRAP_HASH_RE = re.compile(
+    r"^/\* forkops-inner-sha256:([A-Za-z0-9+/=]{43,44}) \*/"
+    r"/\* forkops-viz-sha256:([A-Za-z0-9+/=]{43,44}) \*/"
+)
+
+
+def verify_bundle_integrity(assets_dir: Path | None = None) -> dict[str, str]:
+    """Fail-closed startup verification of all shipped UI bundle assets against build-time pinned SHA-256 hashes (F-37)."""
+    target_dir = ASSETS if assets_dir is None else assets_dir
+    loaded_texts: dict[str, str] = {}
+    for filename, expected_hex in PINNED_DIST_SHA256_HEX.items():
+        asset_path = target_dir / filename
+        if not asset_path.is_file():
+            raise RuntimeError(f"Missing required UI asset '{filename}' in {target_dir}")
+        raw_bytes = asset_path.read_bytes()
+        actual_hex = sha256(raw_bytes).hexdigest()
+        if actual_hex != expected_hex:
+            raise RuntimeError(
+                f"UI bundle integrity check failed for '{filename}': "
+                f"expected sha256={expected_hex}, got {actual_hex}"
+            )
+        loaded_texts[filename] = raw_bytes.decode("utf-8")
+
+    script_text = loaded_texts["forkops-app.js"]
+    viz_text = loaded_texts["forkops-viz.js"]
+    bootstrap_match = _BOOTSTRAP_HASH_RE.match(script_text)
+    if not bootstrap_match:
+        raise RuntimeError(
+            "forkops-app.js is missing its pinned forkops-inner-sha256 / forkops-viz-sha256 banner"
+        )
+    bootstrap_hash = bootstrap_match.group(1)
+    viz_banner_hash = bootstrap_match.group(2)
+    viz_hash = base64.b64encode(sha256(viz_text.encode("utf-8")).digest()).decode("ascii")
+    script_hash = base64.b64encode(sha256(script_text.encode("utf-8")).digest()).decode("ascii")
+
+    if bootstrap_hash != PINNED_INNER_BOOTSTRAP_SHA256:
+        raise RuntimeError("forkops-app.js inner bootstrap SHA-256 does not match build-time pinned constant")
+    if viz_hash != viz_banner_hash or viz_hash != PINNED_VIZ_SCRIPT_SHA256:
+        raise RuntimeError("forkops-viz.js SHA-256 does not match pinned banner or build-time constant")
+    if script_hash != PINNED_APP_SCRIPT_SHA256:
+        raise RuntimeError("forkops-app.js SHA-256 does not match build-time pinned constant")
+
+    return {
+        **loaded_texts,
+        "_bootstrap_hash": bootstrap_hash,
+        "_viz_hash": viz_hash,
+        "_script_hash": script_hash,
+    }
+
+
+_VERIFIED_ASSETS = verify_bundle_integrity(ASSETS)
+VIZ_SCRIPT = _VERIFIED_ASSETS["forkops-viz.js"]
+SCRIPT = _VERIFIED_ASSETS["forkops-app.js"]
+DS_STYLE = _VERIFIED_ASSETS["forkops-ds.css"]
+VIZ_STYLE = _VERIFIED_ASSETS["forkops-viz.css"]
+STYLE = _VERIFIED_ASSETS["forkops.css"]
+INNER_STYLE = _VERIFIED_ASSETS["forkops-inner.css"]
+WORDMARK_URI = _VERIFIED_ASSETS["forkops-wordmark.txt"]
 
 FONT_SANS = base64.b64encode((FONTS / "InstrumentSans-Variable.woff2").read_bytes()).decode("ascii")
 FONT_MONO = base64.b64encode((FONTS / "JetBrainsMono-App.woff2").read_bytes()).decode("ascii")
 FONT = FONT_SANS
 
-_BOOTSTRAP_HASH_RE = re.compile(
-    r"^/\* forkops-inner-sha256:([A-Za-z0-9+/=]{43,44}) \*/"
-    r"/\* forkops-viz-sha256:([A-Za-z0-9+/=]{43,44}) \*/"
-)
-_bootstrap_match = _BOOTSTRAP_HASH_RE.match(SCRIPT)
-if not _bootstrap_match:
-    raise RuntimeError(
-        "forkops-app.js is missing its pinned forkops-inner-sha256 / forkops-viz-sha256 banner"
-    )
-
-BOOTSTRAP_HASH = _bootstrap_match.group(1)
-_VIZ_BANNER_HASH = _bootstrap_match.group(2)
-VIZ_HASH = base64.b64encode(sha256(VIZ_SCRIPT.encode("utf-8")).digest()).decode("ascii")
-if VIZ_HASH != _VIZ_BANNER_HASH:
-    raise RuntimeError("forkops-viz.js SHA-256 does not match pinned banner in forkops-app.js")
-SCRIPT_HASH = base64.b64encode(sha256(SCRIPT.encode("utf-8")).digest()).decode("ascii")
+BOOTSTRAP_HASH = _VERIFIED_ASSETS["_bootstrap_hash"]
+VIZ_HASH = _VERIFIED_ASSETS["_viz_hash"]
+SCRIPT_HASH = _VERIFIED_ASSETS["_script_hash"]
 
 ASSET_HASH = sha256(
     (
