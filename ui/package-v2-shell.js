@@ -20,7 +20,7 @@ import {
 import { mountPackageSwitcher } from './package-switcher.js';
 import { LAYOUT_LABELS, PROMO_KINDS, baseSectionFlips, createLayoutContextMenu, createUndoToast, tweakPrompt } from './shared/context-menu.js';
 import { openPackageDealsDrawer } from './shared/deals-drawer.js';
-import { AE, AH, AL, AP, bindOverflowTooltips, btn as makeBtn, el as makeEl, isArr, on, positionPopover, sa, safeFocus } from './shared/dom.js';
+import { AE, AH, AL, AP, bindOverflowTooltips, btn as makeBtn, el as makeEl, isArr, on, positionPopover, sa, safeFocus, ap, clT, pd, rc, stp } from './shared/dom.js';
 import {
   buildLogoControls,
   buildPresetAndColorControls,
@@ -58,9 +58,9 @@ export { THEME_PRESETS, safeHubSpotUrl, safeInviteUrl, safeLogoDataUri };
 export function mountGoalsHost(document, root, sideNodes, cfg) {
   const side = makeEl(document, 'div', '', 'fo-gd-side'), mount = makeEl(document, 'div', '', 'fo-gd');
   mount.hidden = true;
-  if (sideNodes?.length) side.append(...sideNodes);
+  if (sideNodes?.length) ap(side, ...sideNodes);
   root.classList.add('fo-gd-split');
-  root.append(side, mount);
+  ap(root, side, mount);
   let rf = null, ro = null;
   const setExp = (v) => { for (const b of root.querySelectorAll('.goals-toolbar-button')) sa(b, AE, String(v)); };
   const call = async (name, args) => {
@@ -228,7 +228,7 @@ function innerDataEnvelope(payload, block = null, extraGeoPacks = null, viewCtx 
 
 export function renderPackageV2(document, root, initialPayload, actions = {}) {
   cleanups.get(root)?.();
-  root.replaceChildren();
+  rc(root);
   ensureVizStyles(document);
 
   let payload = initialPayload;
@@ -340,8 +340,8 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
   const editCanvasCol = div('edit-canvas-col');
   const editInspectorHost = el('aside', '', 'edit-inspector', { role: 'complementary', [AL]: 'Package editor' });
   editInspectorHost.hidden = true;
-  editCanvasCol.append(tabsHost, filterHost, driftBanner, errorBanner, rawDataHost, promptCopyHost, recentEditBar, stageHost, dealsDrawer);
-  editWorkspaceHost.append(editCanvasCol, editInspectorHost);
+  ap(editCanvasCol, tabsHost, filterHost, driftBanner, errorBanner, rawDataHost, promptCopyHost, recentEditBar, stageHost, dealsDrawer);
+  ap(editWorkspaceHost, editCanvasCol, editInspectorHost);
   const shellTip = pEl('', 'tooltip ui-tooltip', { role: 'tooltip', [AH]: 'true' });
   const shellNodes = [headerHost, editTopbarHost, draftBanner, workflowsBar, scenariosBar, refreshErrorEl, refreshNoticeEl, editWorkspaceHost];
   const goalsHost = hasTool() && payload.package.preview !== true ? mountGoalsHost(document, root, shellNodes, {
@@ -360,8 +360,8 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       } else await runHeaderRefresh(false, { silentAutoReload: true });
     },
   }) : null;
-  if (!goalsHost) root.append(...shellNodes);
-  root.append(shellTip, announce);
+  if (!goalsHost) ap(root, ...shellNodes);
+  ap(root, shellTip, announce);
   const openGoals = goalsHost ? (o) => goalsHost.open(o) : undefined;
 
   const hideShellTip = () => { shellTip.classList.remove('is-visible'); sa(shellTip, AH, 'true'); };
@@ -397,7 +397,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
   let recentDeleteViewId = '';
 
   function renderRecentEditBar() {
-    recentEditBar.replaceChildren();
+    rc(recentEditBar);
     const rec = payload?.recent_edit;
     const edSt = editCtrl?.getState?.();
     if (!canEditPackage(payload) || !editCtrl || edSt?.active || !rec || typeof rec !== 'object' || !rec.id || rec.id === dismissedRecentEditId) {
@@ -410,7 +410,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
 
     const head = div('recent-edit-head');
     const info = div('recent-edit-info');
-    info.append(
+    ap(info, 
       sp('', 'recent-edit-dot', { [AH]: 'true' }),
       el('strong', rec.summary || 'Updated view', 'recent-edit-summary'),
       sp(rec.source === 'claude' ? 'Updated by Claude' : 'Just updated', 'recent-edit-meta'),
@@ -420,21 +420,21 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       const ub = button('Undo', 'recent-edit-link', { 'data-recent-action': 'undo' });
       ub.disabled = busy;
       on(ub, CLK, () => { void editCtrl.undo(); });
-      headActs.append(ub);
+      ap(headActs, ub);
     }
     const allB = button('All controls', 'recent-edit-link', { 'data-recent-action': 'all-controls' });
     allB.disabled = busy;
     on(allB, CLK, () => { void editCtrl.enter({ uiMode: 'all', blockId: rec.block_id || '' }); });
     const disB = button('×', 'recent-edit-dismiss', { 'data-recent-action': 'dismiss', [AL]: 'Dismiss edit tweaks' });
     on(disB, CLK, () => { dismissedRecentEditId = rec.id; renderRecentEditBar(); });
-    headActs.append(allB, disB);
-    head.append(info, headActs);
-    recentEditBar.append(head);
+    ap(headActs, allB, disB);
+    ap(head, info, headActs);
+    ap(recentEditBar, head);
 
-    if (edSt?.error) recentEditBar.append(pEl(edSt.error, 'edit-error recent-edit-err', { role: 'alert' }));
+    if (edSt?.error) ap(recentEditBar, pEl(edSt.error, 'edit-error recent-edit-err', { role: 'alert' }));
     if (edSt?.lastAiResult?.mode === 'handoff') {
       const hNote = pEl(`↗ ${edSt.lastAiResult.sent ? 'Sent to Claude: ' : ''}${edSt.lastAiResult.reason || 'Handing off to Claude.'}`, 'recent-edit-handoff', { role: 'status' });
-      recentEditBar.append(hNote);
+      ap(recentEditBar, hNote);
     }
 
     const rForm = el('form', '', 'recent-edit-form');
@@ -446,7 +446,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     const rSub = button(edSt?.prompting ? 'Updating…' : 'Apply ↵', 'recent-edit-submit', { type: 'submit', 'data-recent-refine-submit': 'true' });
     rSub.disabled = busy;
     const submitRefine = (e) => {
-      e.preventDefault();
+      pd(e);
       const val = rInp.value.trim();
       if (!val || busy) return;
       rInp.value = '';
@@ -458,8 +458,8 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     };
     on(rSub, CLK, submitRefine);
     on(rForm, 'submit', submitRefine);
-    rForm.append(rInp, rSub);
-    recentEditBar.append(rForm);
+    ap(rForm, rInp, rSub);
+    ap(recentEditBar, rForm);
 
     const ctx = rec.context || {};
     const viewsList = isArr(ctx.views) && ctx.views.length
@@ -516,7 +516,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
   }
 
   function renderDriftBanner() {
-    driftBanner.replaceChildren(); driftBanner.classList.remove('is-broken');
+    rc(driftBanner); driftBanner.classList.remove('is-broken');
     if (!isOwnerLive()) return void (driftBanner.hidden = true);
     const activeVh = viewHealth(activeViewId), issues = activeVh?.issues?.length ? activeVh.issues : packageLevelIssues();
     if (!issues.length) return void (driftBanner.hidden = true);
@@ -524,22 +524,22 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     driftBanner.hidden = false;
     if (isBroken) driftBanner.classList.add('is-broken');
     const top = div('drift-banner-top'), info = div('drift-banner-info');
-    info.append(sp(isBroken ? 'Schema drift' : 'Drift warning', 'drift-badge is-' + (isBroken ? 'broken' : 'warning'), { 'data-drift-badge': isBroken ? 'broken' : 'warning' }), el('strong', issues[0].message || 'Schema or stage drift detected.', 'drift-banner-summary'));
+    ap(info, sp(isBroken ? 'Schema drift' : 'Drift warning', 'drift-badge is-' + (isBroken ? 'broken' : 'warning'), { 'data-drift-badge': isBroken ? 'broken' : 'warning' }), el('strong', issues[0].message || 'Schema or stage drift detected.', 'drift-banner-summary'));
     const issueText = issues.slice(0, 6).map(i => `[${i.code || 'drift'}]${i.target ? ` (${i.target})` : ''}: ${i.message || ''}${i.hint ? ` Hint: ${i.hint}` : ''}`).join('; ');
     const fixBtn = makeFixBtn(`Fix schema/stage drift in view '${activeViewId || 'package'}' of ForkOps package '${payload.package.name}' using inspect_workspace and patch_package. Issues: ${issueText}`, 'fix-with-claude-btn');
-    top.append(info);
-    if (fixBtn) { const acts = div('drift-banner-actions'); acts.append(fixBtn); top.append(acts); }
-    driftBanner.append(top);
+    ap(top, info);
+    if (fixBtn) { const acts = div('drift-banner-actions'); ap(acts, fixBtn); ap(top, acts); }
+    ap(driftBanner, top);
     const ul = el('ul', '', 'drift-issue-list');
     for (const iss of issues.slice(0, 6)) {
       const li = el('li', '', 'drift-issue-item');
-      if (iss.code) li.append(sp(iss.code, 'drift-issue-code'));
-      if (iss.target) li.append(sp(iss.target, 'drift-issue-target'));
+      if (iss.code) ap(li, sp(iss.code, 'drift-issue-code'));
+      if (iss.target) ap(li, sp(iss.target, 'drift-issue-target'));
       const desc = [iss.message, iss.hint].filter(Boolean).join(' — ');
-      if (desc) li.append(sp(desc, 'drift-issue-text'));
-      ul.append(li);
+      if (desc) ap(li, sp(desc, 'drift-issue-text'));
+      ap(ul, li);
     }
-    driftBanner.append(ul);
+    ap(driftBanner, ul);
   }
 
   function mergeHealthFromResponse(nextSrc) {
@@ -729,17 +729,17 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
   );
 
   function renderDraftBanner() {
-    draftBanner.replaceChildren();
+    rc(draftBanner);
     const d = payload.draft;
     if (!d || d.is_draft !== true || payload.package.role !== 'owner') return void (draftBanner.hidden = true);
     draftBanner.hidden = false;
     const info = el('div', '', 'draft-banner-info');
-    info.append(
+    ap(info, 
       el('strong', d.base_version ? `Draft · based on ${d.base_version}` : 'Draft'),
       el('span', d.diff?.summary || d.note || 'Unpublished owner edits (Viewers still see active version).', 'draft-banner-summary'),
     );
     const acts = el('div', '', 'draft-banner-actions');
-    const mk = (lbl, cls, fn, attrs) => { const b = button(lbl, cls, attrs); b.disabled = draftBusy; on(b, CLK, fn); acts.append(b); };
+    const mk = (lbl, cls, fn, attrs) => { const b = button(lbl, cls, attrs); b.disabled = draftBusy; on(b, CLK, fn); ap(acts, b); };
     if (typeof actions.callServerTool === T_FN) {
       mk(draftBusy ? 'Publishing…' : 'Publish', 'draft-publish-btn', () => { void runDraftAction('publish_package'); });
       mk('Diff', 'draft-diff-btn', () => { diffOpen = !diffOpen; renderDraftBanner(); }, { [AE]: String(diffOpen) });
@@ -754,27 +754,27 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
           refineBtn,
         );
       });
-      acts.append(refineBtn);
+      ap(acts, refineBtn);
     }
-    draftBanner.append(info, acts);
+    ap(draftBanner, info, acts);
     if (diffOpen) {
       const panel = el('div', '', 'draft-diff-panel'), changes = isArr(d.diff?.changes) ? d.diff.changes : [];
-      if (!changes.length) panel.append(el('span', d.diff?.summary || 'Draft changes are staged against the active version.'));
+      if (!changes.length) ap(panel, el('span', d.diff?.summary || 'Draft changes are staged against the active version.'));
       else {
         const ul = el('ul');
-        for (const ch of changes) ul.append(el('li', `${ch.action || 'update'} ${ch.kind || ''} ${ch.target || ''}${ch.detail ? ': ' + ch.detail : ''}`.trim()));
-        panel.append(ul);
+        for (const ch of changes) ap(ul, el('li', `${ch.action || 'update'} ${ch.kind || ''} ${ch.target || ''}${ch.detail ? ': ' + ch.detail : ''}`.trim()));
+        ap(panel, ul);
       }
-      draftBanner.append(panel);
+      ap(draftBanner, panel);
     }
   }
 
   function renderWorkflowsBar() {
-    workflowsBar.replaceChildren();
+    rc(workflowsBar);
     const wfs = isArr(payload.workflows) ? payload.workflows : [];
     if (!wfs.length || typeof actions.sendMessage !== T_FN) return void (workflowsBar.hidden = true);
     workflowsBar.hidden = false;
-    workflowsBar.append(el('span', 'Workflows', 'workflows-label'));
+    ap(workflowsBar, el('span', 'Workflows', 'workflows-label'));
     const list = el('div', '', 'workflows-list');
     for (const wf of wfs) {
       const b = button(wf.title, 'workflow-btn', { title: wf.description || `Run workflow ${wf.title}`, 'data-workflow-id': wf.id });
@@ -782,9 +782,9 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
         const pNote = payload.params && Object.keys(payload.params).length ? ` with params ${JSON.stringify(payload.params)}` : '';
         void sendChatPrompt(`Run the ForkOps workflow '${wf.id}' on package '${payload.package.name}'${pNote} using run_workflow and deliver the governed result.`, b);
       });
-      list.append(b);
+      ap(list, b);
     }
-    workflowsBar.append(list);
+    ap(workflowsBar, list);
   }
 
   function runScenarioSwitch(scenarioId) {
@@ -802,11 +802,11 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
   }
 
   function renderScenariosBar() {
-    scenariosBar.replaceChildren();
+    rc(scenariosBar);
     const scens = isArr(payload.scenarios) ? payload.scenarios : [];
     if (!scens.length) return void (scenariosBar.hidden = true);
     scenariosBar.hidden = false;
-    scenariosBar.append(el('span', 'Scenarios', 'scenarios-label'));
+    ap(scenariosBar, el('span', 'Scenarios', 'scenarios-label'));
     const list = el('div', '', 'scenarios-list'), activeId = payload.active_scenario || scens[0].id;
     const canSwitch = !payload.package.preview && typeof actions.callServerTool === T_FN;
     for (const sc of scens) {
@@ -814,9 +814,9 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       const b = button(sc.title, 'scenario-pill', { [AP]: String(isCur), 'data-scenario-id': sc.id, title: sc.description || sc.title });
       b.disabled = scenarioBusy || !canSwitch;
       on(b, CLK, () => { if (!isCur && !scenarioBusy) void runScenarioSwitch(sc.id); });
-      list.append(b);
+      ap(list, b);
     }
-    scenariosBar.append(list);
+    ap(scenariosBar, list);
   }
 
   function hasBaseDashboard(p = payload) {
@@ -885,7 +885,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
 
   function closeDealsDrawer() {
     dealsDrawer.hidden = true;
-    dealsDrawer.replaceChildren();
+    rc(dealsDrawer);
   }
 
   function closeViewsMenu(restoreFocus = false) {
@@ -990,27 +990,27 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
   function renderHeader() {
     headerSwitcherCleanup?.(); headerSwitcherCleanup = null;
     headerMore = null;
-    headerHost.replaceChildren();
+    rc(headerHost);
     const pkg = payload.package, theme = payload.theme, logoUri = safeLogoDataUri(theme?.logo_data_uri), brandName = str(theme?.brand_name, null);
     const isDemoPublic = payload.demo_public === true;
-    headerHost.classList.toggle('is-demo-public', isDemoPublic);
+    clT(headerHost, 'is-demo-public', isDemoPublic);
     const brandRow = div('fo-masthead'), brandLeft = div('fo-masthead__left brand-row');
     if (!isDemoPublic || logoUri || brandName) {
       renderCustomOrForkOpsBrand(document, brandLeft, { logoUri, brandName, wordmarkUri: readWordmarkUri(document), logoAlt: brandName || pkg.title });
-      brandLeft.append(sp('/', 'fo-masthead__sep', { [AH]: 'true' }));
+      ap(brandLeft, sp('/', 'fo-masthead__sep', { [AH]: 'true' }));
     }
     if (!pkg.preview && typeof actions.listPackages === T_FN && typeof actions.selectPackage === T_FN) {
-      brandLeft.append(mountPackageSwitcher(document, {
+      ap(brandLeft, mountPackageSwitcher(document, {
         currentSlug: pkg.name, listPackages: actions.listPackages, onSelect: actions.selectPackage,
         onOpenLibrary: actions.openLibrary, buttonLabel: pkg.title,
         onError: (msg) => { headerRefreshError = msg; renderHeader(); },
         registerCleanup: (fn) => { headerSwitcherCleanup = fn; },
       }).element);
-    } else brandLeft.append(el('h1', pkg.title, 'fo-masthead__title'));
-    brandLeft.append(sp(pkg.preview ? 'Preview' : pkg.version, pkg.preview ? 'version-pill is-preview' : 'version-pill'));
-    if (payload.is_demo && !isDemoPublic) brandLeft.append(sp('Demo', 'badge', { title: 'Sample demo data from HubSpot' }));
-    if (payload.freshness?.stale === true) brandLeft.append(sp('Stale', 'badge is-stale freshness-note', { title: 'Source data is stale' }));
-    brandRow.append(brandLeft);
+    } else ap(brandLeft, el('h1', pkg.title, 'fo-masthead__title'));
+    ap(brandLeft, sp(pkg.preview ? 'Preview' : pkg.version, pkg.preview ? 'version-pill is-preview' : 'version-pill'));
+    if (payload.is_demo && !isDemoPublic) ap(brandLeft, sp('Demo', 'badge', { title: 'Sample demo data from HubSpot' }));
+    if (payload.freshness?.stale === true) ap(brandLeft, sp('Stale', 'badge is-stale freshness-note', { title: 'Source data is stale' }));
+    ap(brandRow, brandLeft);
 
     const headerActions = div('fo-masthead__right header-actions');
 
@@ -1020,7 +1020,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
         active: Boolean(editCtrl?.getState?.().active),
         onClick: () => { void editCtrl?.toggle(); },
       });
-      headerActions.append(editBtnCtrl.button);
+      ap(headerActions, editBtnCtrl.button);
     }
 
     if (openGoals) {
@@ -1028,14 +1028,14 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       const isAdd = isOwnerLive() && !payload.demo_public && (ep.is_sample || gb === 'sample' || gb === 'missing' || bd?.header?.sample_goals || bd?.hero?.sample || bd?.hero?.action === 'goals');
       const gBtn = button(isAdd ? 'Add goals' : 'Goals', 'ghost-action goals-toolbar-button', { 'aria-haspopup': 'dialog', [AE]: String(goalsHost.isOpen()) });
       on(gBtn, CLK, () => { void openGoals({ focus: 'team', returnFocusEl: gBtn }); });
-      headerActions.append(gBtn);
+      ap(headerActions, gBtn);
     }
 
     manageBtnEl = null;
     if (canManagePackage(pkg)) {
       manageBtnEl = button('Manage', 'ghost-action manage-button', { 'aria-haspopup': 'dialog', [AE]: String(manageOpen) });
       on(manageBtnEl, CLK, () => { openManageDrawer(); actions.onManage?.(payload); });
-      headerActions.append(manageBtnEl);
+      ap(headerActions, manageBtnEl);
     }
 
     refreshBtnEl = null;
@@ -1043,7 +1043,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     if (!pkg.preview && !payload.demo_public && hasTool()) {
       refreshBtnEl = createRefreshButton(document, headerRefreshing ? 'Refreshing…' : 'Refresh', headerRefreshing, updatedLbl ? 'Refresh · ' + updatedLbl : 'Sync latest HubSpot changes', () => { void runHeaderRefresh(); });
       syncRefreshBtnVisual();
-      headerActions.append(refreshBtnEl);
+      ap(headerActions, refreshBtnEl);
     }
 
     fullscreenBtnCtrl = null;
@@ -1059,12 +1059,12 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
         parts: [pkg.citation, pkg.parent ? 'from ' + pkg.parent : '', payload.pipeline_label, payload.as_of ? 'As of ' + payload.as_of : '', 'HubSpot · read-only'],
       },
     });
-    if (more.hasContent) { headerActions.append(more.wrap); headerMore = more; }
+    if (more.hasContent) { ap(headerActions, more.wrap); headerMore = more; }
 
-    if (headerActions.childElementCount) brandRow.append(headerActions);
-    headerHost.append(brandRow);
+    if (headerActions.childElementCount) ap(brandRow, headerActions);
+    ap(headerHost, brandRow);
     const subtitle = str(theme?.subtitle, null);
-    if (subtitle) headerHost.append(pEl(subtitle, 'pkg-subtitle'));
+    if (subtitle) ap(headerHost, pEl(subtitle, 'pkg-subtitle'));
     refreshErrorEl.textContent = headerRefreshError; refreshErrorEl.hidden = !headerRefreshError;
     renderRefreshNotice(document, refreshNoticeEl, refreshNoticeState);
   }
@@ -1099,13 +1099,13 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
   };
   const buildAlertBox = ({ cls = 'runtime-error-banner', msg, msgCls, actsCls = 'runtime-error-actions', btns = [], detailsMsg = '' }) => {
     const box = div(cls, { role: 'alert' }), acts = div(actsCls);
-    box.append(pEl(msg, msgCls));
-    for (const b of btns) if (b) acts.append(b);
-    if (acts.childElementCount) box.append(acts);
+    ap(box, pEl(msg, msgCls));
+    for (const b of btns) if (b) ap(acts, b);
+    if (acts.childElementCount) ap(box, acts);
     if (detailsMsg) {
       const det = el('details', '', 'runtime-error-details');
-      det.append(el('summary', 'Error detail'), el('code', String(detailsMsg).slice(0, 300)));
-      box.append(det);
+      ap(det, el('summary', 'Error detail'), el('code', String(detailsMsg).slice(0, 300)));
+      ap(box, det);
     }
     return box;
   };
@@ -1114,7 +1114,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     const tok = ++viewLoadToken, key = viewCacheKey(tabId);
     inlineIframes.clear(); activeIframe = null; activeFrameId = null; activeBlocksCtrl = null; activeBlocksSetCf = null; activeEditorialSetCf = null; activeFrameViewCtxFn = null;
     stageHost.classList.remove('is-native');
-    stageHost.replaceChildren(pEl(`Loading ${title}…`, 'muted', { role: 'status' }));
+    rc(stageHost, pEl(`Loading ${title}…`, 'muted', { role: 'status' }));
     try {
       const viewArgs = { view_id: tabId, params: payload.params || {}, ...selectionArgs(), ...(refresh ? { refresh: true } : {}) };
       const nextViewPayload = await callUnpackedTool('run_package_view', versionedArgs(viewArgs), `Could not load view ${title}.`);
@@ -1135,7 +1135,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       const msg = errDetail(err, `Could not load view ${title}.`);
       const retryBtn = button('Retry', 'show-governed-toggle');
       on(retryBtn, CLK, () => { void loadActiveLazyView(tabId, title); });
-      stageHost.replaceChildren(buildAlertBox({
+      rc(stageHost, buildAlertBox({
         msg: `Could not load view '${title}': ${msg}`, msgCls: 'runtime-error-message',
         btns: [retryBtn, makeFixBtn(`Fix the view '${tabId}' in ForkOps package '${payload.package.name}' using patch_package. Error: ${msg}`)],
       }));
@@ -1166,7 +1166,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
   }
 
   function renderTabs() {
-    tabsHost.replaceChildren();
+    rc(tabsHost);
     viewsMenuOpen = false; viewsMenuWrapEl = viewsMenuBtnEl = viewsMenuEl = null;
     const tabs = allTabs();
     if (tabs.length <= 1) return void (tabsHost.hidden = true);
@@ -1180,17 +1180,17 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
         'data-view-title': t.title,
         ...(t.baseMetric ? { 'data-base-metric': t.baseMetric } : {}),
       });
-      tab.append(sp(t.title));
+      ap(tab, sp(t.title));
       const badge = makeDriftBadge(viewHealth(t.id));
       if (badge) {
         tab.classList.add('has-drift');
         tab.title = badge.title;
-        tab.append(badge);
+        ap(tab, badge);
       }
       on(tab, CLK, () => { void selectTab(t); });
-      rail.append(tab);
+      ap(rail, tab);
     }
-    tabsHost.append(rail);
+    ap(tabsHost, rail);
 
     if (tabs.length > 6) {
       const wrap = div('views-menu-wrap'), menuBtn = button('Views ▾', 'views-menu-btn', { 'aria-haspopup': 'menu', [AE]: 'false' });
@@ -1201,15 +1201,15 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
         const item = button('', 'views-menu-item' + (isCur ? ' is-active' : ''), {
           role: 'menuitem', 'data-view-id': t.id, ...(isCur ? { 'aria-current': 'true' } : {}),
         });
-        item.append(sp(t.title));
+        ap(item, sp(t.title));
         const mBadge = makeDriftBadge(viewHealth(t.id));
-        if (mBadge) item.append(mBadge);
-        if (isCur) item.append(sp('✓', 'sr-only'));
+        if (mBadge) ap(item, mBadge);
+        if (isCur) ap(item, sp('✓', 'sr-only'));
         on(item, CLK, () => { closeViewsMenu(); void selectTab(t); });
-        menu.append(item);
+        ap(menu, item);
       }
       on(menuBtn, CLK, e => {
-        e.stopPropagation();
+        stp(e);
         menu.hidden = !(viewsMenuOpen = !viewsMenuOpen);
         sa(menuBtn, AE, String(viewsMenuOpen));
         if (viewsMenuOpen) positionPopover(menuBtn, menu, { preferAlign: 'right' });
@@ -1217,7 +1217,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       });
       on(menuBtn, 'keydown', e => {
         if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-        e.preventDefault();
+        pd(e);
         if (!viewsMenuOpen) {
           viewsMenuOpen = true; menu.hidden = false;
           sa(menuBtn, AE, 'true');
@@ -1230,20 +1230,20 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
         if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return;
         const items = [...menu.querySelectorAll('.views-menu-item')];
         if (!items.length) return;
-        e.preventDefault();
+        pd(e);
         const cur = items.indexOf(items.includes(document.activeElement) ? document.activeElement : e.target);
         const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1
           : e.key === 'ArrowDown' ? (cur + 1) % items.length : (cur <= 0 ? items.length - 1 : cur - 1);
         items[next]?.focus?.();
       });
-      wrap.append(menuBtn, menu); tabsHost.append(wrap);
+      ap(wrap, menuBtn, menu); ap(tabsHost, wrap);
       viewsMenuWrapEl = wrap; viewsMenuBtnEl = menuBtn; viewsMenuEl = menu;
     }
     const activeCustom = !isNativeActive() ? currentView() : null;
     if (activeCustom && (activeCustom.mode === 'blocks' || activeCustom.mode === 'editorial') && payload.package.role === 'owner' && !payload.package.preview && hasMsg()) {
       const editBtn = button('Edit with Claude', 'edit-with-claude-btn');
       on(editBtn, CLK, () => { void sendChatPrompt(`Edit view '${activeCustom.id}' in ForkOps package '${payload.package.name}' using patch_package.`, editBtn); });
-      tabsHost.append(editBtn);
+      ap(tabsHost, editBtn);
     }
   }
 
@@ -1274,7 +1274,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
   }
 
   function renderFilters() {
-    filterHost.replaceChildren();
+    rc(filterHost);
     const visibleParams = (payload.params_schema || []).filter(p => isParamVisibleInView(p, activeViewId));
     if (!visibleParams.length) return void (filterHost.hidden = true);
     filterHost.hidden = false;
@@ -1282,26 +1282,26 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     const fields = div('filter-fields'), viewGroup = div('filter-view-group'), controls = [];
     const previewNote = 'Save this package to run live filter refreshes';
     for (const param of visibleParams) {
-      const field = el('label', '', 'filter-field'); field.append(sp(param.label, 'filter-label'));
+      const field = el('label', '', 'filter-field'); ap(field, sp(param.label, 'filter-label'));
       const cur = Object.hasOwn(payload.params, param.name) ? payload.params[param.name] : param.value;
       let input;
       if (param.options?.length) {
         input = el('select', '', 'filter-input');
-        const addOpt = (lbl, val, sel) => { const o = el('option', lbl); o.value = val; if (sel) o.selected = true; input.append(o); };
+        const addOpt = (lbl, val, sel) => { const o = el('option', lbl); o.value = val; if (sel) o.selected = true; ap(input, o); };
         if (param.default === null && !param.options.some(o => o.value === '')) addOpt('Any', '', cur == null || cur === '');
         for (const opt of param.options) addOpt(opt.label, opt.value, cur != null && String(cur) === opt.value);
       } else if (param.type === 'boolean') input = mkInp('filter-checkbox', { type: 'checkbox', checked: Boolean(cur) });
       else input = mkInp('filter-input', { type: param.type === 'date' ? 'date' : param.type === 'number' ? 'number' : 'text', value: cur == null ? '' : String(cur), ...(param.type === 'number' ? { step: 'any' } : {}) });
       input.name = param.name; sa(input, AL, param.label);
       if (isPreview) { input.disabled = true; input.title = previewNote; } else if (filterLoading) input.disabled = true;
-      field.append(input); (param.scope === 'view' ? viewGroup : fields).append(field); controls.push({ param, input });
+      ap(field, input); (param.scope === 'view' ? viewGroup : fields).append(field); controls.push({ param, input });
     }
-    if (viewGroup.childElementCount) fields.append(viewGroup);
+    if (viewGroup.childElementCount) ap(fields, viewGroup);
 
     const actionsWrap = div('filter-actions'), applyBtn = button(filterLoading ? 'Refreshing…' : 'Apply', 'filter-apply'), resetBtn = button('Reset', 'filter-reset');
     applyBtn.disabled = resetBtn.disabled = isPreview || filterLoading;
-    if (isPreview) { applyBtn.title = resetBtn.title = previewNote; actionsWrap.append(applyBtn, resetBtn, sp('Preview only', 'filter-preview-note')); }
-    else actionsWrap.append(applyBtn, resetBtn);
+    if (isPreview) { applyBtn.title = resetBtn.title = previewNote; ap(actionsWrap, applyBtn, resetBtn, sp('Preview only', 'filter-preview-note')); }
+    else ap(actionsWrap, applyBtn, resetBtn);
 
     async function runFilterRefresh(nextParams) {
       if (isPreview) return;
@@ -1329,50 +1329,50 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     }
     for (const { param, input } of controls) if (!isPreview) {
       if (param.options?.length || param.type === 'boolean') on(input, 'change', submitFilters);
-      else on(input, 'keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submitFilters(); } });
+      else on(input, 'keydown', e => { if (e.key === 'Enter') { pd(e); submitFilters(); } });
     }
     on(applyBtn, CLK, submitFilters);
-    on(form, 'submit', e => { e.preventDefault(); submitFilters(); });
+    on(form, 'submit', e => { pd(e); submitFilters(); });
     on(resetBtn, CLK, () => { if (!isPreview && !filterLoading) { const d = {}; for (const p of payload.params_schema) d[p.name] = p.default; void runFilterRefresh(d); } });
-    form.append(fields, actionsWrap); filterHost.append(form);
-    if (filterError) filterHost.append(pEl(filterError, 'filter-error', { role: 'alert' }));
+    ap(form, fields, actionsWrap); ap(filterHost, form);
+    if (filterError) ap(filterHost, pEl(filterError, 'filter-error', { role: 'alert' }));
   }
 
   function renderRawGovernedData(srcPayload = activeViewData()) {
-    rawDataHost.replaceChildren(el('h2', 'Governed data tables', 'raw-data-heading'));
+    rc(rawDataHost, el('h2', 'Governed data tables', 'raw-data-heading'));
     const mEnt = Object.entries(srcPayload.starter_metrics || payload.starter_metrics || {});
     const qEnt = Object.entries({ ...payload.queries, ...srcPayload.queries, ...payload.datasets, ...srcPayload.datasets });
-    const addSec = (t, items) => { if (items.length) { const s = div('raw-section'); s.append(el('h3', t), ...items); rawDataHost.append(s); } };
+    const addSec = (t, items) => { if (items.length) { const s = div('raw-section'); ap(s, el('h3', t), ...items); ap(rawDataHost, s); } };
     addSec('Starter metrics', mEnt.map(([id, val]) => {
-      const b = div('raw-block'); b.append(el('h4', val?.title || id));
-      if (typeof val?.headline === T_STR) b.append(pEl(val.headline, 'raw-headline'));
-      if (val?.rows?.length) b.append(buildPlainTable(Object.keys(val.rows[0]).filter(k => k !== 'deal_ids' && k !== 'lineage'), val.rows));
+      const b = div('raw-block'); ap(b, el('h4', val?.title || id));
+      if (typeof val?.headline === T_STR) ap(b, pEl(val.headline, 'raw-headline'));
+      if (val?.rows?.length) ap(b, buildPlainTable(Object.keys(val.rows[0]).filter(k => k !== 'deal_ids' && k !== 'lineage'), val.rows));
       else if (val && typeof val === 'object') {
         const sr = Object.entries(val).filter(([k, v]) => k !== 'lineage' && k !== 'lineage_by_rep' && (typeof v !== 'object' || v === null)).map(([field, value]) => ({ field, value }));
-        if (sr.length) b.append(buildPlainTable(['field', 'value'], sr));
+        if (sr.length) ap(b, buildPlainTable(['field', 'value'], sr));
       }
       return b;
     }));
     addSec('Governed queries', qEnt.map(([name, q]) => {
       const b = div('raw-block'), rows = isArr(q?.rows) ? q.rows : [], n = typeof q?.row_count === 'number' ? q.row_count : rows.length;
-      b.append(el('h4', `${name} (${n} ${n === 1 ? 'row' : 'rows'}${q?.truncated ? ', truncated' : ''})`));
+      ap(b, el('h4', `${name} (${n} ${n === 1 ? 'row' : 'rows'}${q?.truncated ? ', truncated' : ''})`));
       const cols = q?.columns?.length ? q.columns : (rows[0] && typeof rows[0] === 'object' ? Object.keys(rows[0]) : []);
-      b.append(cols.length && rows.length ? buildPlainTable(cols, rows) : pEl('No rows returned.', 'muted'));
+      ap(b, cols.length && rows.length ? buildPlainTable(cols, rows) : pEl('No rows returned.', 'muted'));
       return b;
     }));
-    if (!mEnt.length && !qEnt.length) rawDataHost.append(pEl('No governed metric or query rows were attached to this run.', 'muted'));
+    if (!mEnt.length && !qEnt.length) ap(rawDataHost, pEl('No governed metric or query rows were attached to this run.', 'muted'));
   }
 
   function buildPlainTable(columns, rows) {
     const scroll = div('table-scroll'), table = el('table'), thead = el('thead'), headRow = el('tr'), tbody = el('tbody');
-    for (const col of columns) headRow.append(el('th', String(col), '', { scope: 'col' }));
-    thead.append(headRow);
+    for (const col of columns) ap(headRow, el('th', String(col), '', { scope: 'col' }));
+    ap(thead, headRow);
     for (const row of rows) {
       const tr = el('tr');
-      for (const col of columns) tr.append(el('td', formatCellValue(row && typeof row === 'object' ? row[col] : null)));
-      tbody.append(tr);
+      for (const col of columns) ap(tr, el('td', formatCellValue(row && typeof row === 'object' ? row[col] : null)));
+      ap(tbody, tr);
     }
-    table.append(thead, tbody); scroll.append(table);
+    ap(table, thead, tbody); ap(scroll, table);
     return scroll;
   }
 
@@ -1395,12 +1395,12 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       btns: [toggle, makeFixBtn(`Fix the custom view '${activeViewId || 'unknown'}' in ForkOps package '${payload.package.name}' using patch_package.${lastRuntimeError ? ` Error: ${lastRuntimeError.slice(0, 240)}` : ''}`)],
       detailsMsg: message,
     });
-    errorBanner.replaceChildren(...box.childNodes);
+    rc(errorBanner, ...box.childNodes);
   }
 
   function clearRuntimeError() {
-    lastRuntimeError = ''; errorBanner.hidden = true; errorBanner.replaceChildren();
-    rawDataVisible = false; rawDataHost.hidden = true; rawDataHost.replaceChildren();
+    lastRuntimeError = ''; errorBanner.hidden = true; rc(errorBanner);
+    rawDataVisible = false; rawDataHost.hidden = true; rc(rawDataHost);
   }
 
   function openSourceDeals(hubspotIds, title, viewData = activeViewData()) {
@@ -1632,21 +1632,21 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     const mkTextField = (lbl, name, maxLength, placeholder, value, onCh) => {
       const f = el('label', '', 'appear-text-field'), i = mkInp('filter-input', { type: 'text', name, maxLength, placeholder, value, disabled: manageBusy }, { [AL]: lbl });
       on(i, 'input', () => onCh(i.value));
-      on(i, 'keydown', e => { if (e.key === 'Enter') { e.preventDefault(); void runSaveAppearance(); } });
-      f.append(sp(lbl + ' (optional)', 'filter-label'), i);
+      on(i, 'keydown', e => { if (e.key === 'Enter') { pd(e); void runSaveAppearance(); } });
+      ap(f, sp(lbl + ' (optional)', 'filter-label'), i);
       return f;
     };
     const saveBtn = button(manageBusy ? 'Saving…' : 'Save appearance', 'filter-apply manage-save-appearance');
     saveBtn.disabled = manageBusy;
     on(saveBtn, CLK, () => { void runSaveAppearance(); });
-    on(form, 'submit', e => { e.preventDefault(); void runSaveAppearance(); });
-    form.append(
+    on(form, 'submit', e => { pd(e); void runSaveAppearance(); });
+    ap(form, 
       paletteWrap, colorWrap, pEl('Logo (PNG, JPEG, or WebP, max 48 KB)', 'appear-label'), logoCtrl.row,
       mkTextField('Brand label', 'brand_name', 64, 'e.g. Acme Revenue', appearBrandName, v => { appearBrandName = v; }),
       mkTextField('Subtitle', 'subtitle', 120, 'e.g. Q4 Board Briefing', appearSubtitle, v => { appearSubtitle = v; }),
       saveBtn,
     );
-    manageBodyEl.append(form);
+    ap(manageBodyEl, form);
   }
 
   const syncLayoutDraftFromPayload = () => { layoutDraft = new Map(); };
@@ -1760,45 +1760,45 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     for (const it of items) (groups.get(it.grp) || groups.set(it.grp, []).get(it.grp)).push(it);
     const curVal = it => (layoutDraft.has(it.key) ? layoutDraft.get(it.key) : it.vis);
     for (const [titleText, list] of groups) {
-      const grp = div('layout-group'); grp.append(el('h3', titleText, 'layout-group-title'));
+      const grp = div('layout-group'); ap(grp, el('h3', titleText, 'layout-group-title'));
       for (const it of list) {
         const row = el('label', '', 'layout-toggle-row' + (it.indent ? ' is-indented' : ''));
         const cb = mkInp('filter-checkbox', { type: 'checkbox', checked: curVal(it), disabled: manageBusy || layoutBusy });
         sa(cb, 'data-layout-key', it.key);
         on(cb, 'change', () => { layoutDraft.set(it.key, Boolean(cb.checked)); renderManageBody(); });
-        row.append(cb, sp(it.label, 'layout-toggle-label'));
-        if (it.tag) row.append(sp(it.tag, 'layout-toggle-tag'));
-        grp.append(row);
+        ap(row, cb, sp(it.label, 'layout-toggle-label'));
+        if (it.tag) ap(row, sp(it.tag, 'layout-toggle-tag'));
+        ap(grp, row);
       }
-      form.append(grp);
+      ap(form, grp);
     }
     const pending = items.filter(it => curVal(it) !== it.vis).map(it => it.ch(curVal(it)));
     const validVis = items.filter(it => it.isView).some(curVal);
-    if (!validVis) form.append(pEl('At least one view or section must stay visible.', 'manage-error', { role: 'alert' }));
+    if (!validVis) ap(form, pEl('At least one view or section must stay visible.', 'manage-error', { role: 'alert' }));
     const acts = div('layout-actions');
     const saveBtn = button(manageBusy ? 'Saving…' : 'Save layout', 'filter-apply manage-save-layout');
     saveBtn.disabled = manageBusy || layoutBusy || !pending.length || !validVis;
     const submitSave = () => { if (!saveBtn.disabled) void runLayoutUpdate({ changes: pending, fromManage: true }); };
-    on(saveBtn, CLK, submitSave); on(form, 'submit', e => { e.preventDefault(); submitSave(); });
-    acts.append(saveBtn);
+    on(saveBtn, CLK, submitSave); on(form, 'submit', e => { pd(e); submitSave(); });
+    ap(acts, saveBtn);
     if (hiddenLayoutSummary().hasCustomLayout) {
       const resetBtn = button('Restore defaults', 'filter-reset manage-reset-layout');
       resetBtn.disabled = manageBusy || layoutBusy;
       on(resetBtn, CLK, () => { if (!resetBtn.disabled) void runLayoutUpdate({ reset: true, fromManage: true }); });
-      acts.append(resetBtn);
+      ap(acts, resetBtn);
     }
-    form.append(acts, pEl('Tip: Right-click any metric, section, block, or tab to hide or tweak it directly.', 'muted layout-tip'));
-    manageBodyEl.append(form);
+    ap(form, acts, pEl('Tip: Right-click any metric, section, block, or tab to hide or tweak it directly.', 'muted layout-tip'));
+    ap(manageBodyEl, form);
   }
 
   function renderManageBody() {
     if (!manageOpen || !manageBodyEl) return;
-    manageBodyEl.replaceChildren();
+    rc(manageBodyEl);
     syncManageLayoutTabLabel();
     for (const tb of manageTabBtns || []) sa(tb, 'aria-selected', String(tb.getAttribute('data-manage-tab') === manageTab));
-    if (manageError) manageBodyEl.append(pEl(manageError, 'manage-error', { role: 'alert' }));
-    if (manageNotice) manageBodyEl.append(pEl(manageNotice, 'manage-notice', { role: 'status' }));
-    if (manageLoading && manageTab !== 'appearance' && manageTab !== 'layout') return void manageBodyEl.append(pEl('Loading…', 'muted'));
+    if (manageError) ap(manageBodyEl, pEl(manageError, 'manage-error', { role: 'alert' }));
+    if (manageNotice) ap(manageBodyEl, pEl(manageNotice, 'manage-notice', { role: 'status' }));
+    if (manageLoading && manageTab !== 'appearance' && manageTab !== 'layout') return void ap(manageBodyEl, pEl('Loading…', 'muted'));
     if (manageTab === 'appearance') return void renderAppearanceTab();
     if (manageTab === 'layout') return void renderLayoutTab();
 
@@ -1816,7 +1816,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       const roleSel = el('select', '', 'filter-input', { [AL]: 'Role' });
       roleSel.name = 'role'; roleSel.disabled = manageBusy;
       for (const [val, label] of [['viewer', 'Viewer'], ['owner', 'Owner']]) {
-        const opt = el('option', label); opt.value = val; opt.selected = manageDraftRole === val; roleSel.append(opt);
+        const opt = el('option', label); opt.value = val; opt.selected = manageDraftRole === val; ap(roleSel, opt);
       }
       on(roleSel, 'change', () => { manageDraftRole = roleSel.value === 'owner' ? 'owner' : 'viewer'; });
 
@@ -1827,28 +1827,28 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { manageError = 'Enter a valid email address.'; return renderManageBody(); }
         void runManageAccess('add', { email, role });
       };
-      on(emailIn, 'keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submitAdd(); } });
+      on(emailIn, 'keydown', e => { if (e.key === 'Enter') { pd(e); submitAdd(); } });
       const addBtn = mBtn(manageBusy ? 'Working…' : 'Add', 'filter-apply manage-add-btn', {}, false, '', submitAdd);
-      on(form, 'submit', e => { e.preventDefault(); submitAdd(); });
-      form.append(emailIn, roleSel, addBtn);
-      manageBodyEl.append(form);
+      on(form, 'submit', e => { pd(e); submitAdd(); });
+      ap(form, emailIn, roleSel, addBtn);
+      ap(manageBodyEl, form);
 
       if (manageInvite) {
         const inv = manageInvite, strip = div('manage-invite-strip', { role: 'status' }), head = div();
-        head.append(el('strong', inv.emailSent ? 'Invite sent' : 'Invite link ready'));
-        if (inv.email) head.append(sp(inv.email, 'muted'));
+        ap(head, el('strong', inv.emailSent ? 'Invite sent' : 'Invite link ready'));
+        if (inv.email) ap(head, sp(inv.email, 'muted'));
         const copyBtn = button(inv.copied ? 'Copied' : 'Copy invite link', 'manage-copy-btn');
         on(copyBtn, CLK, () => copyToClipboardOrFallback(
           view, inv.url,
           () => { if (manageOpen && manageInvite === inv) { inv.copied = true; inv.fallback = false; announce.textContent = 'Invite link copied.'; renderManageBody(); } },
           () => { if (manageOpen && manageInvite === inv) { inv.copied = false; inv.fallback = true; renderManageBody(); const box = manageBodyEl?.querySelector('.manage-copy-input'); safeFocus(box, { preventScroll: true }); box?.select?.(); } },
         ));
-        strip.append(head, copyBtn);
-        if (inv.fallback) strip.append(pEl('Copy link below:', 'muted'), mkInp('manage-copy-input', { type: 'text', readOnly: true, value: inv.url }, { [AL]: 'Invite link' }));
-        manageBodyEl.append(strip);
+        ap(strip, head, copyBtn);
+        if (inv.fallback) ap(strip, pEl('Copy link below:', 'muted'), mkInp('manage-copy-input', { type: 'text', readOnly: true, value: inv.url }, { [AL]: 'Invite link' }));
+        ap(manageBodyEl, strip);
       }
 
-      if (!manageMembers.length) return void manageBodyEl.append(pEl('No members yet.', 'muted'));
+      if (!manageMembers.length) return void ap(manageBodyEl, pEl('No members yet.', 'muted'));
       const activeOwners = manageMembers.filter(m => m?.role === 'owner' && m.status === 'active').length, list = el('ul', '', 'manage-members-list');
       for (const m of manageMembers) {
         if (!m || typeof m !== 'object') continue;
@@ -1856,34 +1856,34 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
         const locked = isCreator || (isOwner && !isPending && activeOwners <= 1);
         const tip = isCreator ? 'Workspace creator' : 'Last active owner', nextRole = isOwner ? 'viewer' : 'owner';
         const row = el('li', '', 'manage-row'), meta = div(), badges = div(), acts = div();
-        badges.append(sp(isOwner ? 'Owner' : 'Viewer', isOwner ? 'badge is-owner' : 'badge'));
-        if (isPending) badges.append(sp('Pending', 'badge is-pending'));
-        if (isCreator) badges.append(sp('Creator', 'badge'));
-        meta.append(sp(email, 'manage-email'), badges);
-        acts.append(
+        ap(badges, sp(isOwner ? 'Owner' : 'Viewer', isOwner ? 'badge is-owner' : 'badge'));
+        if (isPending) ap(badges, sp('Pending', 'badge is-pending'));
+        if (isCreator) ap(badges, sp('Creator', 'badge'));
+        ap(meta, sp(email, 'manage-email'), badges);
+        ap(acts, 
           mBtn(isOwner ? 'Make viewer' : 'Make owner', 'manage-role-toggle', { 'data-email': email, 'data-next-role': nextRole, [AL]: 'Change ' + email + ' to ' + nextRole }, locked, tip, () => { if (!manageBusy && !locked && email) void runManageAccess('update_role', { email, role: nextRole }); }),
           mBtn('Remove', 'is-danger manage-remove-btn', { 'data-email': email, [AL]: 'Remove ' + email }, locked, tip, () => { if (!manageBusy && !locked && email) void runManageAccess('remove', { email }); }),
         );
-        row.append(meta, acts); list.append(row);
+        ap(row, meta, acts); ap(list, row);
       }
-      return void manageBodyEl.append(list);
+      return void ap(manageBodyEl, list);
     }
 
-    if (!manageVersions.length) return void manageBodyEl.append(pEl('No saved versions.', 'muted'));
+    if (!manageVersions.length) return void ap(manageBodyEl, pEl('No saved versions.', 'muted'));
     const vList = el('ul', '', 'manage-versions-list');
     for (const v of manageVersions) {
       if (!v || typeof v !== 'object') continue;
       const ver = str(v.version), isActive = v.is_active === true || (v.is_active === undefined && ver === manageActiveVersion);
       const row = el('li', '', 'manage-row'), meta = div(), head = div(), acts = div();
-      head.append(el('strong', ver));
+      ap(head, el('strong', ver));
       const stamp = formatManageTimestamp(v.created_at);
-      if (stamp) head.append(sp(stamp, 'muted'));
-      meta.append(head);
-      if (typeof v.note === T_STR && v.note.trim()) meta.append(pEl(v.note.trim()));
-      acts.append(isActive ? sp('Active', 'version-pill is-preview manage-active-pill') : mBtn('Set active', 'manage-set-active', { 'data-version': ver }, false, '', () => { if (!manageBusy && ver) void runSetVersion(ver); }));
-      row.append(meta, acts); vList.append(row);
+      if (stamp) ap(head, sp(stamp, 'muted'));
+      ap(meta, head);
+      if (typeof v.note === T_STR && v.note.trim()) ap(meta, pEl(v.note.trim()));
+      ap(acts, isActive ? sp('Active', 'version-pill is-preview manage-active-pill') : mBtn('Set active', 'manage-set-active', { 'data-version': ver }, false, '', () => { if (!manageBusy && ver) void runSetVersion(ver); }));
+      ap(row, meta, acts); ap(vList, row);
     }
-    manageBodyEl.append(vList);
+    ap(manageBodyEl, vList);
   }
 
   function openManageDrawer(initialTab = 'people') {
@@ -1912,10 +1912,10 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     on(renameIn, 'input', () => { manageDraftTitle = renameIn.value; });
     const renameBtn = button('Rename', 'manage-rename-btn');
     const submitRename = () => { void runRename(renameIn.value); };
-    on(renameIn, 'keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submitRename(); } });
+    on(renameIn, 'keydown', e => { if (e.key === 'Enter') { pd(e); submitRename(); } });
     on(renameBtn, CLK, submitRename);
-    on(renameForm, 'submit', e => { e.preventDefault(); submitRename(); });
-    renameForm.append(renameIn, renameBtn);
+    on(renameForm, 'submit', e => { pd(e); submitRename(); });
+    ap(renameForm, renameIn, renameBtn);
 
     const tabs = el('nav', '', '', { role: 'tablist', [AL]: 'Manage sections' });
     const hidCount = hiddenLayoutSummary().count;
@@ -1933,15 +1933,15 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
           renderManageBody();
         }
       });
-      tabs.append(tb);
+      ap(tabs, tb);
       return tb;
     });
 
     const body = el('section');
-    drawer.append(renameForm, tabs, body);
+    ap(drawer, renameForm, tabs, body);
     manageBackdrop = backdrop; manageTitleEl = heading; manageSubEl = sub;
     manageRenameInEl = renameIn; manageTabBtns = tabBtns; manageBodyEl = body;
-    manageOpen = true; root.append(backdrop);
+    manageOpen = true; ap(root, backdrop);
     manageBtnEl?.setAttribute(AE, 'true');
     renderManageBody();
     safeFocus(heading, { preventScroll: true });
@@ -1969,7 +1969,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
 
   const mountNativeDash = (containerEl, extraData, extraActions) => {
     const h = div('native-dashboard-host');
-    containerEl.replaceChildren(h);
+    rc(containerEl, h);
     renderDashboardCore(document, h, {
       schema_version: 1, contract: { schema_version: 1, metrics: {} },
       template: { language: 'forkops-slots@v1', layout: 'pulse-grid', slots: [] },
@@ -1979,7 +1979,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
 
   function mountNativeStoryBlock(containerEl, block, viewData, viewDef = null) {
     const baseDash = viewData.base_dashboard || payload.base_dashboard;
-    if (!baseDash?.hero) return void containerEl.append(el('div', 'Story summary unavailable.', 'fv-empty'));
+    if (!baseDash?.hero) return void ap(containerEl, el('div', 'Story summary unavailable.', 'fv-empty'));
     const ct = trimStr(block?.title, 128), cs = trimStr(block?.subtitle, 500);
     const hasCov = isArr(viewDef?.blocks) && viewDef.blocks.some(b => b && !b.hidden && b.kind === 'native_card' && (str(b.card) || b.metric || '').replace(/^revenue_pulse:/, '') === 'coverage');
     mountNativeDash(containerEl, {
@@ -2005,7 +2005,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     let kpis = isArr(baseDash?.executive_kpis) ? baseDash.executive_kpis : [];
     if (isArr(block?.kpis)) { const byId = new Map(kpis.map(k => [k.id, k])); kpis = block.kpis.map(id => byId.get(id)).filter(Boolean); }
     else if (block?.hidden_kpis?.length) { const hide = new Set(block.hidden_kpis); kpis = kpis.filter(k => !hide.has(k.id)); }
-    if (!kpis.length) return void containerEl.append(el('div', 'Key metrics unavailable.', 'fv-empty'));
+    if (!kpis.length) return void ap(containerEl, el('div', 'Key metrics unavailable.', 'fv-empty'));
     const mountedMetrics = new Set();
     for (const b of isArr(viewDef?.blocks) ? viewDef.blocks : []) {
       if (!b || b.hidden === true || b.kind !== 'native_card') continue;
@@ -2029,8 +2029,8 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     const ct = trimStr(block?.title, 128), cs = trimStr(block?.subtitle, 500);
     if (ct || cs) {
       const hdr = div('fo-native-head');
-      if (ct) { const lbl = sp('', 'fo-label'); lbl.append(el('b', ct)); hdr.append(lbl); }
-      if (cs) hdr.append(pEl(cs, 'fo-support'));
+      if (ct) { const lbl = sp('', 'fo-label'); ap(lbl, el('b', ct)); ap(hdr, lbl); }
+      if (cs) ap(hdr, pEl(cs, 'fo-support'));
       containerEl.querySelector('.native-dashboard-host')?.prepend(hdr);
     }
   }
@@ -2039,7 +2039,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     const rawId = str(block?.card) || (block?.metric || '');
     const m = rawId.startsWith('revenue_pulse:') ? rawId.slice(14) : rawId;
     const cardObj = viewData.base_dashboard?.cards?.[m] || viewData.starter_cards?.[m] || payload.base_dashboard?.cards?.[m] || payload.starter_cards?.[m];
-    if (!m || !cardObj) return void containerEl.append(el('div', `Native card (${m || 'starter'}) unavailable.`, 'fv-empty'));
+    if (!m || !cardObj) return void ap(containerEl, el('div', `Native card (${m || 'starter'}) unavailable.`, 'fv-empty'));
     const disp = block.display || 'both', lay = ['auto', 'stacked', 'side_by_side'].includes(block.layout) ? block.layout : undefined, ct = trimStr(block?.title, 128), cs = trimStr(block?.subtitle, 500);
     mountNativeDash(containerEl, {
       contract: { schema_version: 1, metrics: { [m]: { definition_version: `revenue_pulse@v1:${m}` } } },
@@ -2098,7 +2098,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     const iframe = makeSandboxFrame(block, block.title || block.id || 'Custom block', true);
     const errHost = div('fv-block-error-host');
     errHost.hidden = true;
-    bodyEl.replaceChildren(iframe, errHost);
+    rc(bodyEl, iframe, errHost);
     inlineIframes.set(iframe, {
       block,
       viewData,
@@ -2122,26 +2122,26 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
   }
 
   function mountBlocksStage(viewDef) {
-    stageHost.classList.remove('is-native'); stageHost.replaceChildren(); inlineIframes.clear();
+    stageHost.classList.remove('is-native'); rc(stageHost); inlineIframes.clear();
     activeIframe = null; activeFrameId = null; iframeMounted = iframeReady = false;
     activeBlocksCtrl = null; activeBlocksSetCf = null;
     const viewData = activeViewData();
     if (tabsHost.hidden && payload.package.role === 'owner' && !payload.package.preview && !canEditPackage(payload) && hasMsg()) {
       const bar = div('view-toolbar-row'), editBtn = button('Edit with Claude', 'edit-with-claude-btn');
       on(editBtn, CLK, () => { void sendChatPrompt(`Edit view '${viewDef.id}' in ForkOps package '${payload.package.name}' using patch_package.`, editBtn); });
-      bar.append(editBtn); stageHost.append(bar);
+      ap(bar, editBtn); ap(stageHost, bar);
     }
     const gridHost = div('blocks-grid-host', { 'data-view-id': viewDef.id });
-    stageHost.append(gridHost);
+    ap(stageHost, gridHost);
     if (isArr(viewDef.blocks) && viewDef.blocks.length && !viewDef.blocks.some(b => b && b.hidden !== true)) {
       const empty = div('fv-empty');
-      empty.append(sp('All blocks on this view are hidden. '));
+      ap(empty, sp('All blocks on this view are hidden. '));
       if (canManagePackage(payload.package)) {
         const mb = button('Manage layout', 'fv-btn');
         on(mb, CLK, () => openManageDrawer('layout'));
-        empty.append(mb);
+        ap(empty, mb);
       }
-      gridHost.append(empty);
+      ap(gridHost, empty);
       return;
     }
 
@@ -2209,7 +2209,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     if (tabsHost.hidden && payload.package.role === 'owner' && !payload.package.preview && !canEditPackage(payload) && hasMsg()) {
       const bar = div('view-toolbar-row'), editBtn = button('Edit with Claude', 'edit-with-claude-btn');
       on(editBtn, CLK, () => { void sendChatPrompt(`Edit view '${viewDef.id}' in ForkOps package '${payload.package.name}' using patch_package.`, editBtn); });
-      bar.append(editBtn); stageHost.append(bar);
+      ap(bar, editBtn); ap(stageHost, bar);
     }
     const controls = isArr(viewDef.local_controls) ? viewDef.local_controls : [];
     let controlState = initControlState(controls, perViewLocalControls.get(viewDef.id));
@@ -2230,7 +2230,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     };
 
     const syncControls = () => {
-      controlsHost.replaceChildren();
+      rc(controlsHost);
       const curState = perViewLocalControls.get(viewDef.id) || controlState;
       const curCf = perViewCrossFilter.get(viewDef.id) ?? null;
       const ctrlNode = renderLocalControls(document, controlsHost, controls, curState, (ctrlId, val) => {
@@ -2262,7 +2262,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     syncControls();
     activeIframe = makeSandboxFrame(viewDef, viewDef.title, false);
     sa(activeIframe, 'data-view-mode', 'editorial');
-    stageHost.append(controlsHost, activeIframe);
+    ap(stageHost, controlsHost, activeIframe);
   }
 
   function mountStage() {
@@ -2270,7 +2270,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       activeForecastCtrl.destroy();
       activeForecastCtrl = null;
     }
-    stageHost.replaceChildren(); inlineIframes.clear();
+    rc(stageHost); inlineIframes.clear();
     activeBlocksCtrl = activeBlocksSetCf = activeEditorialSetCf = activeFrameViewCtxFn = null;
     if (isForecastSurfaceActive(payload)) {
       activeIframe = activeFrameId = null; iframeMounted = iframeReady = false;
@@ -2294,7 +2294,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       activeIframe = activeFrameId = null; iframeMounted = iframeReady = false;
       stageHost.classList.add('is-native');
       const hasParentTabs = allTabs().length > 1, nativeHost = div(hasParentTabs ? 'native-dashboard-host has-parent-tabs' : 'native-dashboard-host');
-      stageHost.append(nativeHost);
+      ap(stageHost, nativeHost);
       const flatTab = baseFlatTabs().find(t => t.id === activeViewId), baseDash = payload.base_dashboard;
       const scopedTemplate = flatTab && baseDash.template ? {
         ...baseDash.template, slots: (baseDash.template.slots || []).filter(s => s?.metric === flatTab.baseMetric),
@@ -2324,7 +2324,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     stageHost.classList.remove('is-native'); iframeMounted = iframeReady = false;
     activeFrameId = viewDef.id || 'sandbox';
     activeIframe = makeSandboxFrame(viewDef, viewDef.title, false);
-    stageHost.append(activeIframe);
+    ap(stageHost, activeIframe);
     editInspector?.syncCanvas();
   }
 
@@ -2465,23 +2465,23 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     if (e.key === 'Escape') {
       hideShellTip();
       if (e.defaultPrevented) return;
-      if (layoutCtxMenu.isOpen()) { e.preventDefault(); layoutCtxMenu.close(true); }
-      else if (headerMore && !headerMore.menu.hidden) { e.preventDefault(); headerMore.close(true); }
-      else if (viewsMenuOpen) { e.preventDefault(); closeViewsMenu(true); }
-      else if (manageOpen) { e.preventDefault(); closeManageDrawer(); }
+      if (layoutCtxMenu.isOpen()) { pd(e); layoutCtxMenu.close(true); }
+      else if (headerMore && !headerMore.menu.hidden) { pd(e); headerMore.close(true); }
+      else if (viewsMenuOpen) { pd(e); closeViewsMenu(true); }
+      else if (manageOpen) { pd(e); closeManageDrawer(); }
       else if (goalsHost?.isOpen()) { return; }
-      else if (!dealsDrawer.hidden) { e.preventDefault(); closeDealsDrawer(); }
-      else if (editInspector?.handleEscape?.()) { e.preventDefault(); }
-      else if (activeEditorialSetCf && perViewCrossFilter.get(activeViewId)) { e.preventDefault(); activeEditorialSetCf(null); }
-      else if (displayModeCtrl?.isFullscreen()) { e.preventDefault(); void displayModeCtrl.exit(); }
+      else if (!dealsDrawer.hidden) { pd(e); closeDealsDrawer(); }
+      else if (editInspector?.handleEscape?.()) { pd(e); }
+      else if (activeEditorialSetCf && perViewCrossFilter.get(activeViewId)) { pd(e); activeEditorialSetCf(null); }
+      else if (displayModeCtrl?.isFullscreen()) { pd(e); void displayModeCtrl.exit(); }
       return;
     }
     if (e.key === 'Tab' && manageOpen && manageBackdrop) {
       const f = [...manageBackdrop.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled)')];
       if (!f.length) return;
       const first = f[0], last = f[f.length - 1];
-      if (e.shiftKey && (document.activeElement === first || !manageBackdrop.contains(document.activeElement))) { e.preventDefault(); last.focus?.(); }
-      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus?.(); }
+      if (e.shiftKey && (document.activeElement === first || !manageBackdrop.contains(document.activeElement))) { pd(e); last.focus?.(); }
+      else if (!e.shiftKey && document.activeElement === last) { pd(e); first.focus?.(); }
     }
   };
 

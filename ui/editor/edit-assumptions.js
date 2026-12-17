@@ -1,5 +1,5 @@
 // Zero-dependency Assumptions & Quarterly Pacing Curve Editor for In-App Edit Mode (AC-PLT-32).
-import { btn, el, on } from '../shared/dom.js';
+import { btn, el, on, ap, isArr, pd, rc, sa } from '../shared/dom.js';
 
 export const PACING_PRESETS = [
   { id: '33-33-34', label: '33 / 33 / 34', weights: [33, 33, 34] },
@@ -9,7 +9,7 @@ export const PACING_PRESETS = [
 ];
 
 export function validateMonthlyWeights(raw) {
-  if (!Array.isArray(raw) || raw.length !== 3) return { ok: false, sum: 0, roundedSum: 0, weights: [33, 33, 34], error: 'Enter 3 monthly weights totaling 100%.' };
+  if (!isArr(raw) || raw.length !== 3) return { ok: false, sum: 0, roundedSum: 0, weights: [33, 33, 34], error: 'Enter 3 monthly weights totaling 100%.' };
   const nums = raw.map(w => { const s = typeof w === 'string' ? w.trim() : w; return s === '' || s == null ? NaN : Number(s); });
   if (nums.some(n => !Number.isFinite(n) || n < 0)) return { ok: false, sum: NaN, roundedSum: NaN, weights: nums, error: 'Each month must be a non-negative percentage.' };
   const sum = nums[0] + nums[1] + nums[2], roundedSum = Math.round(sum * 100) / 100;
@@ -20,7 +20,7 @@ export function validateMonthlyWeights(raw) {
 const getPath = (o, p) => p.reduce((c, k) => (c && typeof c === 'object' ? c[k] : undefined), o);
 const setPath = (o, p, v) => { let c = o; for (let i = 0; i < p.length - 1; i++) c = (c[p[i]] && typeof c[p[i]] === 'object') ? c[p[i]] : (c[p[i]] = {}); c[p[p.length - 1]] = v; };
 const labelOf = k => String(k || '').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
-const eq = (a, b) => a === b || (Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i]));
+const eq = (a, b) => a === b || (isArr(a) && isArr(b) && a.length === b.length && a.every((v, i) => v === b[i]));
 
 const SKIP = new Set('pacing.curve scope.deal_filter_query scope.revenue_field coverage.stage_weights coverage.stage_weights_query where_we_win.deal_size_bands where_we_win.company_size_bands'.split(' '));
 const PRIMARY = new Set(['thresholds', 'coverage', 'scope', 'pacing']);
@@ -44,14 +44,14 @@ function collectFields(schema, cfg, pfx = [], out = []) {
     if (!prop || typeof prop !== 'object') continue;
     const path = [...pfx, k], key = path.join('.');
     if (SKIP.has(key)) continue;
-    const t = Array.isArray(prop.enum) ? 'enum' : ((Array.isArray(prop.type) ? prop.type.find(x => x !== 'null') : prop.type) || 'string');
+    const t = isArr(prop.enum) ? 'enum' : ((isArr(prop.type) ? prop.type.find(x => x !== 'null') : prop.type) || 'string');
     const normT = t === 'array' && prop.items?.type === 'string' ? 'string_list' : t;
     if (normT === 'object' && prop.properties) { collectFields(prop, cfg, path, out); continue; }
     if (!['number', 'integer', 'boolean', 'enum', 'string_list'].includes(normT)) continue;
     const cur = getPath(cfg, path);
     out.push({
       key, section: path[0], path, label: LABELS[key] || labelOf(k), type: normT,
-      nullable: Array.isArray(prop.type) && prop.type.includes('null'),
+      nullable: isArr(prop.type) && prop.type.includes('null'),
       enum: prop.enum, min: prop.minimum, max: prop.maximum, defaultVal: prop.default,
       value: cur !== undefined ? cur : prop.default,
     });
@@ -76,29 +76,29 @@ export function buildConfigPatchFromForm({ curveType, weights, curveDirty, dynam
 }
 
 export function renderAssumptionsTab(doc, container, { config = {}, configOverrides = {}, configSchema = {}, busy = false, onApply, onReset } = {}) {
-  container.replaceChildren();
+  rc(container);
   const initCurve = config?.pacing?.curve || { type: 'linear' };
   let curveType = initCurve.type === 'monthly_weights' ? 'monthly_weights' : 'linear';
-  let rawWeights = (Array.isArray(initCurve.weights) && initCurve.weights.length === 3 ? initCurve.weights : [33, 33, 34]).map(String);
+  let rawWeights = (isArr(initCurve.weights) && initCurve.weights.length === 3 ? initCurve.weights : [33, 33, 34]).map(String);
   let curveDirty = false;
 
   const fields = collectFields(configSchema, config);
-  const vals = Object.fromEntries(fields.map(f => [f.key, Array.isArray(f.value) ? [...f.value] : f.value]));
+  const vals = Object.fromEntries(fields.map(f => [f.key, isArr(f.value) ? [...f.value] : f.value]));
 
   const form = el(doc, 'form', '', 'edit-assumptions-form'); form.noValidate = true;
   const cSec = el(doc, 'section', '', 'edit-section');
-  cSec.append(el(doc, 'h4', 'Quarterly Pacing Curve', 'edit-section-title'), el(doc, 'p', 'Shape expected quarterly plan across Months 1–3.', 'edit-hint'));
+  ap(cSec, el(doc, 'h4', 'Quarterly Pacing Curve', 'edit-section-title'), el(doc, 'p', 'Shape expected quarterly plan across Months 1–3.', 'edit-hint'));
 
   const seg = el(doc, 'div', '', 'edit-seg', { role: 'group', 'aria-label': 'Pacing curve mode' });
   const linBtn = btn(doc, 'Linear', 'edit-seg-btn', { 'data-curve-type': 'linear', 'aria-pressed': String(curveType === 'linear') });
   const wBtn = btn(doc, 'Monthly Weights', 'edit-seg-btn', { 'data-curve-type': 'monthly_weights', 'aria-pressed': String(curveType === 'monthly_weights') });
   linBtn.disabled = wBtn.disabled = busy;
-  seg.append(linBtn, wBtn); cSec.append(seg);
+  ap(seg, linBtn, wBtn); ap(cSec, seg);
 
   const wBox = el(doc, 'div', '', 'edit-weights-box');
   const pRow = el(doc, 'div', '', 'edit-presets', { role: 'group', 'aria-label': 'Pacing curve presets' });
   const pBtns = PACING_PRESETS.map(p => {
-    const b = btn(doc, p.label, 'edit-preset-btn', { 'data-pacing-preset': p.id }); b.disabled = busy; pRow.append(b);
+    const b = btn(doc, p.label, 'edit-preset-btn', { 'data-pacing-preset': p.id }); b.disabled = busy; ap(pRow, b);
     return { p, b };
   });
 
@@ -109,33 +109,33 @@ export function renderAssumptionsTab(doc, container, { config = {}, configOverri
       type: 'number', name: `weight_m${i + 1}`, 'data-weight-index': String(i), 'aria-label': `${lbl} weight (%)`, min: '0', max: '100', step: 'any',
     });
     inp.value = rawWeights[i]; inp.disabled = busy;
-    iw.append(inp, el(doc, 'span', '%', 'edit-pct-suffix', { 'aria-hidden': 'true' }));
-    wrap.append(el(doc, 'span', lbl, 'edit-field-label'), iw); wGrid.append(wrap);
+    ap(iw, inp, el(doc, 'span', '%', 'edit-pct-suffix', { 'aria-hidden': 'true' }));
+    ap(wrap, el(doc, 'span', lbl, 'edit-field-label'), iw); ap(wGrid, wrap);
     return inp;
   });
   const sumBadge = el(doc, 'div', '', 'edit-sum-badge', { 'data-weights-sum': 'true', role: 'status', 'aria-live': 'polite' });
-  wBox.append(pRow, wGrid, sumBadge); cSec.append(wBox); form.append(cSec);
+  ap(wBox, pRow, wGrid, sumBadge); ap(cSec, wBox); ap(form, cSec);
 
   const acts = el(doc, 'div', '', 'edit-form-actions');
   const applyBtn = btn(doc, busy ? 'Applying…' : 'Apply Assumptions', 'edit-primary-btn', { 'data-edit-action': 'apply-assumptions' });
   const resetBtn = btn(doc, 'Reset', 'edit-secondary-btn', { 'data-edit-action': 'reset-assumptions' });
   const hasOv = Boolean(configOverrides && Object.keys(configOverrides).length);
   resetBtn.disabled = busy || !hasOv;
-  acts.append(applyBtn, resetBtn);
+  ap(acts, applyBtn, resetBtn);
 
   function syncCurve() {
-    linBtn.setAttribute('aria-pressed', String(curveType === 'linear'));
-    wBtn.setAttribute('aria-pressed', String(curveType === 'monthly_weights'));
+    sa(linBtn, 'aria-pressed', String(curveType === 'linear'));
+    sa(wBtn, 'aria-pressed', String(curveType === 'monthly_weights'));
     wBox.hidden = curveType !== 'monthly_weights';
     if (curveType !== 'monthly_weights') { applyBtn.disabled = busy; return; }
     const v = validateMonthlyWeights(rawWeights);
     sumBadge.classList.toggle('is-valid', v.ok); sumBadge.classList.toggle('is-invalid', !v.ok);
-    sumBadge.setAttribute('data-valid', String(v.ok));
+    sa(sumBadge, 'data-valid', String(v.ok));
     sumBadge.textContent = v.ok ? `Total: ${v.roundedSum}%` : (Number.isFinite(v.roundedSum) ? `Total: ${v.roundedSum}% — must equal 100%` : 'Invalid weights — must equal 100%');
     applyBtn.disabled = busy || !v.ok;
     for (const { p, b } of pBtns) {
       const act = v.ok && p.weights.every((x, i) => Math.abs(v.weights[i] - x) < 0.01);
-      b.classList.toggle('is-active', act); b.setAttribute('aria-pressed', String(act));
+      b.classList.toggle('is-active', act); sa(b, 'aria-pressed', String(act));
     }
   }
 
@@ -153,14 +153,14 @@ export function renderAssumptionsTab(doc, container, { config = {}, configOverri
       const row = el(doc, 'label', '', 'edit-check-row'), cb = el(doc, 'input', '', 'edit-checkbox', { type: 'checkbox', 'data-config-field': f.key });
       cb.checked = Boolean(vals[f.key]); cb.disabled = busy;
       on(cb, 'change', () => { vals[f.key] = Boolean(cb.checked); });
-      row.append(cb, el(doc, 'span', f.label, 'edit-check-label'));
+      ap(row, cb, el(doc, 'span', f.label, 'edit-check-label'));
       return row;
     }
-    const wrap = el(doc, 'label', '', 'edit-field'); wrap.append(el(doc, 'span', f.label, 'edit-field-label'));
+    const wrap = el(doc, 'label', '', 'edit-field'); ap(wrap, el(doc, 'span', f.label, 'edit-field-label'));
     if (f.type === 'enum') {
       const sel = el(doc, 'select', '', 'edit-select', { 'data-config-field': f.key, 'aria-label': f.label }); sel.disabled = busy;
-      for (const o of f.enum || []) { const op = el(doc, 'option', labelOf(o)); op.value = String(o); if (String(vals[f.key]) === String(o)) op.selected = true; sel.append(op); }
-      on(sel, 'change', () => { vals[f.key] = sel.value; }); wrap.append(sel);
+      for (const o of f.enum || []) { const op = el(doc, 'option', labelOf(o)); op.value = String(o); if (String(vals[f.key]) === String(o)) op.selected = true; ap(sel, op); }
+      on(sel, 'change', () => { vals[f.key] = sel.value; }); ap(wrap, sel);
     } else if (f.type === 'number' || f.type === 'integer') {
       const inp = el(doc, 'input', '', 'edit-input', {
         type: 'number', 'data-config-field': f.key, 'aria-label': f.label, step: f.type === 'integer' ? '1' : 'any',
@@ -173,12 +173,12 @@ export function renderAssumptionsTab(doc, container, { config = {}, configOverri
         const n = f.type === 'integer' ? parseInt(s, 10) : Number(s);
         if (Number.isFinite(n)) vals[f.key] = n;
       });
-      wrap.append(inp);
+      ap(wrap, inp);
     } else {
       const inp = el(doc, 'input', '', 'edit-input', { type: 'text', 'data-config-field': f.key, 'aria-label': f.label, placeholder: 'Comma-separated' });
-      inp.value = Array.isArray(vals[f.key]) ? vals[f.key].join(', ') : ''; inp.disabled = busy;
+      inp.value = isArr(vals[f.key]) ? vals[f.key].join(', ') : ''; inp.disabled = busy;
       on(inp, 'input', () => { vals[f.key] = inp.value.split(',').map(s => s.trim()).filter(Boolean); });
-      wrap.append(inp);
+      ap(wrap, inp);
     }
     return wrap;
   };
@@ -191,15 +191,15 @@ export function renderAssumptionsTab(doc, container, { config = {}, configOverri
   }
   for (const [title, list] of groups) {
     const sec = el(doc, 'section', '', 'edit-section');
-    sec.append(el(doc, 'h4', title, 'edit-section-title'), ...list.map(mkCtrl));
-    form.append(sec);
+    ap(sec, el(doc, 'h4', title, 'edit-section-title'), ...list.map(mkCtrl));
+    ap(form, sec);
   }
   const adv = fields.filter(x => !PRIMARY.has(x.section));
   if (adv.length) {
     const det = el(doc, 'details', '', 'edit-advanced'), ab = el(doc, 'div', '', 'edit-advanced-body');
-    ab.append(...adv.map(mkCtrl));
-    det.append(el(doc, 'summary', 'Advanced assumptions', 'edit-advanced-summary'), ab);
-    form.append(det);
+    ap(ab, ...adv.map(mkCtrl));
+    ap(det, el(doc, 'summary', 'Advanced assumptions', 'edit-advanced-summary'), ab);
+    ap(form, det);
   }
 
   const submit = () => {
@@ -207,9 +207,9 @@ export function renderAssumptionsTab(doc, container, { config = {}, configOverri
     onApply?.(buildConfigPatchFromForm({ curveType, weights: rawWeights, curveDirty, dynamicFields: fields, dynamicValues: vals }));
   };
   on(applyBtn, 'click', submit);
-  on(form, 'submit', e => { e.preventDefault(); submit(); });
+  on(form, 'submit', e => { pd(e); submit(); });
   on(resetBtn, 'click', () => { if (!busy && hasOv) onReset?.(); });
-  form.append(acts);
+  ap(form, acts);
   syncCurve();
-  container.append(form);
+  ap(container, form);
 }

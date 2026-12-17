@@ -1,6 +1,6 @@
 // Shared slide-over drawer, logo encoding, Appearance controls, and invite copy box.
 import { HEX_RE, THEME_PRESETS } from '../design-system/theme.js';
-import { btn, el, on } from './dom.js';
+import { btn, el, on, ap, rc, sa } from './dom.js';
 import { safeInviteUrl, safeLogoDataUri } from './format.js';
 
 const MAX_LOGO_UPLOAD_BYTES = 49_152;
@@ -60,7 +60,7 @@ export function buildPresetAndColorControls(doc, {
   const pickers = {};
 
   const paletteWrap = el(doc, 'div', '', cls.field || 'drawer-field');
-  paletteWrap.append(el(doc, 'span', 'Color palette', cls.label || 'drawer-label'));
+  ap(paletteWrap, el(doc, 'span', 'Color palette', cls.label || 'drawer-label'));
   const grid = el(doc, 'div', '', cls.grid || 'preset-grid', {
     role: cls.radioRole ? 'radiogroup' : 'group', 'aria-label': 'Color presets',
   });
@@ -72,8 +72,8 @@ export function buildPresetAndColorControls(doc, {
     inp.value = HEX_RE.test(colors[tok]) ? colors[tok] : '#18231d'; inp.disabled = busy;
     on(inp, 'input', () => { if (HEX_RE.test(inp.value)) onColor(tok, inp.value.toLowerCase()); });
     pickers[tok] = inp;
-    field.append(...(cls.colorAfter ? [inp, lblSpan] : [lblSpan, inp]));
-    colorWrap.append(field);
+    ap(field, ...(cls.colorAfter ? [inp, lblSpan] : [lblSpan, inp]));
+    ap(colorWrap, field);
   }
 
   const attr = cls.radioRole ? 'aria-checked' : 'aria-pressed';
@@ -83,12 +83,12 @@ export function buildPresetAndColorControls(doc, {
     const sb = btn(doc, '', cls.swatch || 'preset-swatch', { 'data-preset': key, [attr]: String(key === preset), ...(cls.radioRole ? { role: 'radio' } : {}) });
     sb.disabled = busy;
     const dots = el(doc, 'span', '', cls.dots || 'preset-dots');
-    for (const tok of ['ink', 'accent', 'surface']) { const d = el(doc, 'span', '', cls.dot || 'preset-dot'); d.style.background = pal[tok]; dots.append(d); }
-    sb.append(dots, el(doc, 'span', pal.label));
+    for (const tok of ['ink', 'accent', 'surface']) { const d = el(doc, 'span', '', cls.dot || 'preset-dot'); d.style.background = pal[tok]; ap(dots, d); }
+    ap(sb, dots, el(doc, 'span', pal.label));
     on(sb, 'click', () => { for (const t of ['accent', 'ink', 'surface']) pickers[t].value = pal[t]; syncSwatches(key); onPreset(key, pal); });
-    swatchButtons.push({ key, btn: sb }); grid.append(sb);
+    swatchButtons.push({ key, btn: sb }); ap(grid, sb);
   }
-  paletteWrap.append(grid);
+  ap(paletteWrap, grid);
   return { paletteWrap, colorWrap, pickers, syncSwatches };
 }
 
@@ -121,12 +121,12 @@ export function mountSlideDrawer(doc, root, {
   const drawer = el(doc, 'aside', '', drawerClass, { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId });
   const head = el(doc, headTag, '', headTag === 'div' ? 'drawer-head' : ''), titleWrap = el(doc, 'div');
   const heading = el(doc, titleTag, titleText, '', { id: titleId, tabindex: '-1' });
-  titleWrap.append(heading);
+  ap(titleWrap, heading);
   const sub = subText ? el(doc, subTag, subText, subClass) : null;
-  if (sub) titleWrap.append(sub);
+  if (sub) ap(titleWrap, sub);
   const dismiss = el(doc, 'div', '', 'evidence-dismiss');
-  dismiss.append(btn(doc, 'Close', closeClass, { 'aria-keyshortcuts': 'Escape' }), el(doc, 'kbd', 'Esc'));
-  head.append(titleWrap, dismiss); drawer.append(head); backdrop.append(drawer);
+  ap(dismiss, btn(doc, 'Close', closeClass, { 'aria-keyshortcuts': 'Escape' }), el(doc, 'kbd', 'Esc'));
+  ap(head, titleWrap, dismiss); ap(drawer, head); ap(backdrop, drawer);
   on(dismiss.firstChild, 'click', () => onClose());
   on(backdrop, 'click', e => { if (e.target === backdrop) onClose(); });
   return { backdrop, drawer, heading, sub };
@@ -137,16 +137,16 @@ export function buildLogoControls(doc, view, {
   emptyText = '', ariaLabel = 'Upload logo', onUri, onError, onRemove,
 }) {
   const fileIn = buildLogoUploadInput(doc, view, { busy, onUri, onError });
-  fileIn.setAttribute('aria-label', ariaLabel);
+  sa(fileIn, 'aria-label', ariaLabel);
   const removeBtn = btn(doc, 'Remove logo', removeClass); removeBtn.disabled = busy;
   on(removeBtn, 'click', () => { fileIn.value = ''; onRemove(); });
-  const row = el(doc, 'div', '', rowClass); row.append(fileIn);
+  const row = el(doc, 'div', '', rowClass); ap(row, fileIn);
   const preview = previewClass ? el(doc, 'div', '', previewClass) : null;
   const syncPreview = (uri) => {
     const valid = Boolean(uri && safeLogoDataUri(uri));
-    if (preview) preview.replaceChildren(valid ? el(doc, 'img', '', '', { src: uri, alt: 'Logo preview' }) : el(doc, 'span', emptyText || 'No custom logo', 'muted'));
+    if (preview) rc(preview, valid ? el(doc, 'img', '', '', { src: uri, alt: 'Logo preview' }) : el(doc, 'span', emptyText || 'No custom logo', 'muted'));
     removeBtn.hidden = !valid;
   };
-  syncPreview(logoUri); row.append(removeBtn);
+  syncPreview(logoUri); ap(row, removeBtn);
   return { preview, row, fileIn, removeBtn, syncPreview };
 }

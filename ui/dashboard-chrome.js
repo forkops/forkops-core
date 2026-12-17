@@ -1,7 +1,7 @@
 // Customize Look and Share Report slide-over drawers for Revenue Pulse.
 import { COLOR_TOKENS, DEFAULT_THEME_PRESET, THEME_PRESETS } from './design-system/theme.js';
 import { buildLogoControls, buildPresetAndColorControls, copyToClipboardOrFallback, mountSlideDrawer } from './shared/drawers.js';
-import { on } from './shared/dom.js';
+import { on, ap, pd, rc } from './shared/dom.js';
 import { safeInviteUrl } from './shared/format.js';
 
 function mountDrawer(ctx, { id, drawerClass = 'side-drawer', titleText, subtitleText, trigger, onClose, buildBody }) {
@@ -21,17 +21,17 @@ function mountDrawer(ctx, { id, drawerClass = 'side-drawer', titleText, subtitle
   res.drawer.append(body);
   setDrawerClose(doClose);
   buildBody(body, doClose);
-  root.append(backdrop);
+  ap(root, backdrop);
   res.heading.focus?.({ preventScroll: true });
 }
 
 function textField(el, lbl, type, val, ph, max, hint, attrs) {
   const f = el('label', undefined, 'drawer-field');
-  f.append(el('span', lbl, 'drawer-label'));
+  ap(f, el('span', lbl, 'drawer-label'));
   const inp = el('input', undefined, 'drawer-input', { ...(max ? { maxlength: String(max) } : {}), ...attrs });
   Object.assign(inp, { type, value: val || '', placeholder: ph || '', autocomplete: 'off' });
-  f.append(inp);
-  if (hint) f.append(el('span', hint, 'drawer-field-hint'));
+  ap(f, inp);
+  if (hint) ap(f, el('span', hint, 'drawer-field-hint'));
   return { f, inp };
 }
 
@@ -78,7 +78,7 @@ export function openCustomizeDrawer(ctx) {
       });
 
       const logoSec = el('div', undefined, 'drawer-field');
-      logoSec.append(el('span', 'Logo (PNG, JPEG, WebP or SVG)', 'drawer-label'));
+      ap(logoSec, el('span', 'Logo (PNG, JPEG, WebP or SVG)', 'drawer-label'));
       const logoCtrl = buildLogoControls(document, view, {
         logoUri: draft.logo_data_uri,
         ariaLabel: 'Upload logo image',
@@ -86,7 +86,7 @@ export function openCustomizeDrawer(ctx) {
         onError: (err) => showBanner(errBox, err?.message || 'Could not read image file.'),
         onRemove: () => { draft.logo_data_uri = ''; draft.logoCleared = true; logoCtrl.syncPreview(''); preview(); },
       });
-      logoSec.append(logoCtrl.preview, logoCtrl.row);
+      ap(logoSec, logoCtrl.preview, logoCtrl.row);
 
       const isOfficialNow = Boolean(actions.isOfficialPackage?.());
       const { f: titleField, inp: titleInput } = textField(
@@ -146,8 +146,8 @@ export function openCustomizeDrawer(ctx) {
           saveBtn.disabled = false; saveBtn.textContent = 'Save look';
         }
       });
-      btns.append(saveBtn, resetLookBtn, cancelBtn);
-      body.append(notice, errBox, paletteWrap, colorWrap, logoSec, titleField, subField, btns, el('p', 'Or just tell Claude what colors, logo, or new views you want.', 'drawer-hint'));
+      ap(btns, saveBtn, resetLookBtn, cancelBtn);
+      ap(body, notice, errBox, paletteWrap, colorWrap, logoSec, titleField, subField, btns, el('p', 'Or just tell Claude what colors, logo, or new views you want.', 'drawer-hint'));
     },
   });
 }
@@ -171,12 +171,12 @@ export function openShareDrawer(ctx) {
         const tf = textField(el, 'Package name (optional)', 'text', '', 'e.g. Q4 Board Pulse (optional)', 64,
           'Leave blank to save as Custom Revenue Pulse — you can rename anytime.', { 'aria-label': 'Package name (optional)' });
         shareTitleInput = tf.inp;
-        form.append(tf.f);
+        ap(form, tf.f);
       }
       const { f: emailField, inp: emailInput } = textField(el, 'Teammate email', 'email', '', 'teammate@company.com', 0, '', { 'aria-label': 'Teammate email' });
 
       const roleField = el('div', undefined, 'drawer-field');
-      roleField.append(el('span', 'Access role', 'drawer-label'));
+      ap(roleField, el('span', 'Access role', 'drawer-label'));
       const roleToggle = el('div', undefined, 'role-toggle', { role: 'group', 'aria-label': 'Share role' });
       const roleBtns = [['viewer', 'Viewer'], ['owner', 'Owner']].map(([val, lbl]) => {
         const rb = button(lbl, 'role-option', { 'aria-pressed': String(val === role), 'data-role': val });
@@ -184,10 +184,10 @@ export function openShareDrawer(ctx) {
           role = val;
           for (const item of roleBtns) item.btn.setAttribute('aria-pressed', String(item.val === role));
         });
-        roleToggle.append(rb);
+        ap(roleToggle, rb);
         return { val, btn: rb };
       });
-      roleField.append(roleToggle);
+      ap(roleField, roleToggle);
 
       const submitBtn = button('Send invite', 'drawer-primary');
       const resultBox = el('div', undefined, 'share-result'); resultBox.hidden = true;
@@ -215,9 +215,9 @@ export function openShareDrawer(ctx) {
             || (sent ? 'Invite email sent to ' + email + '.' : 'Invite ready for ' + email + '.');
           showBanner(notice, msg);
           emailInput.value = '';
-          resultBox.replaceChildren();
+          rc(resultBox);
           if (inviteUrl) {
-            resultBox.append(el('strong', sent ? 'Email sent · Invite link' : 'Invite link ready'));
+            ap(resultBox, el('strong', sent ? 'Email sent · Invite link' : 'Invite link ready'));
             const linkRow = el('div', undefined, 'invite-link-row');
             const urlInput = el('input', undefined, 'drawer-input invite-url-input', { 'aria-label': 'Invite link' });
             Object.assign(urlInput, { type: 'text', readOnly: true, value: inviteUrl });
@@ -227,8 +227,8 @@ export function openShareDrawer(ctx) {
               () => { copyBtn.textContent = 'Copied'; announce.textContent = 'Invite link copied.'; },
               () => { urlInput.focus?.(); urlInput.select?.(); copyBtn.textContent = 'Selected'; },
             ));
-            linkRow.append(urlInput, copyBtn);
-            resultBox.append(linkRow);
+            ap(linkRow, urlInput, copyBtn);
+            ap(resultBox, linkRow);
             resultBox.hidden = false;
           } else resultBox.hidden = true;
           announce.textContent = msg;
@@ -239,11 +239,11 @@ export function openShareDrawer(ctx) {
         }
       };
       on(submitBtn, 'click', () => { void submitShare(); });
-      on(emailInput, 'keydown', e => { if (e.key === 'Enter') { e.preventDefault(); void submitShare(); } });
-      if (shareTitleInput) on(shareTitleInput, 'keydown', e => { if (e.key === 'Enter') { e.preventDefault(); void submitShare(); } });
-      on(form, 'submit', e => { e.preventDefault(); void submitShare(); });
-      form.append(emailField, roleField, submitBtn);
-      body.append(notice, errBox, form, resultBox);
+      on(emailInput, 'keydown', e => { if (e.key === 'Enter') { pd(e); void submitShare(); } });
+      if (shareTitleInput) on(shareTitleInput, 'keydown', e => { if (e.key === 'Enter') { pd(e); void submitShare(); } });
+      on(form, 'submit', e => { pd(e); void submitShare(); });
+      ap(form, emailField, roleField, submitBtn);
+      ap(body, notice, errBox, form, resultBox);
     },
   });
 }
