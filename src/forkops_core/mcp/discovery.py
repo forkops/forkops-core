@@ -114,6 +114,35 @@ def _base_url(resource: str | None) -> str:
     return "http://127.0.0.1:8080"
 
 
+def _resource_path(resource: str | None) -> str:
+    if resource:
+        path = urlsplit(resource).path.rstrip("/")
+        if path:
+            return path
+    return "/mcp"
+
+
+def build_protected_resource_metadata(
+    *,
+    resource: str | None = None,
+    issuer: str | None = None,
+    scopes_supported: tuple[str, ...] = ("mcp:tools", "packages:run", "packages:draft", "packages:publish"),
+) -> dict[str, Any]:
+    """Build RFC 9728 OAuth 2.0 Protected Resource Metadata for the MCP endpoint."""
+    base = _base_url(resource)
+    endpoint = resource or f"{base}/mcp"
+    payload: dict[str, Any] = {
+        "resource": endpoint,
+        "resource_name": "ForkOps Core",
+        "resource_documentation": f"{base}/llms.txt",
+        "bearer_methods_supported": ["header"],
+        "scopes_supported": list(scopes_supported),
+    }
+    if issuer:
+        payload["authorization_servers"] = [issuer]
+    return payload
+
+
 def build_mcp_server_card(
     *,
     resource: str | None = None,
@@ -123,6 +152,7 @@ def build_mcp_server_card(
 ) -> dict[str, Any]:
     base = _base_url(resource)
     endpoint = resource or f"{base}/mcp"
+    prm_path = f"/.well-known/oauth-protected-resource{_resource_path(endpoint)}"
     packages = official_packages_payload()
     auth_block: dict[str, Any]
     if demo:
@@ -130,12 +160,16 @@ def build_mcp_server_card(
     elif issuer:
         auth_block = {
             "type": "oauth2",
-            "protected_resource_metadata": f"{base}/.well-known/oauth-protected-resource/mcp",
+            "protected_resource_metadata": f"{base}{prm_path}",
             "authorization_servers": [issuer],
             "scopes_supported": list(scopes_supported),
         }
     else:
-        auth_block = {"type": "bearer", "scopes_supported": list(scopes_supported)}
+        auth_block = {
+            "type": "bearer",
+            "protected_resource_metadata": f"{base}{prm_path}",
+            "scopes_supported": list(scopes_supported),
+        }
 
     return {
         "schema_version": "2026-01",
@@ -220,13 +254,24 @@ def discovery_response(
     demo: bool = False,
 ) -> Response | None:
     """Return a Starlette Response for public discovery paths, or `None` if unmatched."""
-    if path not in {"/.well-known/mcp.json", "/.well-known/forkops-packages.json", "/llms.txt"}:
+    prm_paths = {
+        "/.well-known/oauth-protected-resource",
+        "/.well-known/oauth-protected-resource/mcp",
+        f"/.well-known/oauth-protected-resource{_resource_path(resource)}",
+    }
+    is_prm = not demo and path in prm_paths
+    if not is_prm and path not in {"/.well-known/mcp.json", "/.well-known/forkops-packages.json", "/llms.txt"}:
         return None
     if method == "OPTIONS":
         return Response(status_code=204, headers=PUBLIC_HEADERS)
     if method not in {"GET", "HEAD"}:
         return Response(status_code=405, headers={"Allow": "GET, HEAD, OPTIONS"})
 
+    if is_prm:
+        return JSONResponse(
+            build_protected_resource_metadata(resource=resource, issuer=issuer),
+            headers=PUBLIC_HEADERS,
+        )
     if path == "/.well-known/mcp.json":
         return JSONResponse(
             build_mcp_server_card(resource=resource, issuer=issuer, demo=demo),

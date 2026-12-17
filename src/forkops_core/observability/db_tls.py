@@ -46,20 +46,25 @@ def resolve_postgres_tls(
     if _is_local_host(host):
         return conninfo, tls_kwargs
 
+    root_cert = str(params.get("sslrootcert") or environ.get("FORKOPS_PG_SSLROOTCERT") or "").strip()
+    if root_cert:
+        if root_cert.lower() == "system":
+            tls_kwargs["sslrootcert"] = "system"
+        else:
+            cert_path = Path(root_cert)
+            if not cert_path.is_file():
+                raise FileNotFoundError(f"Configured FORKOPS_PG_SSLROOTCERT does not exist: {cert_path}")
+            tls_kwargs["sslrootcert"] = str(cert_path)
+
     explicit_mode = str(params.get("sslmode") or environ.get("FORKOPS_PG_SSLMODE") or "").strip().lower()
     if explicit_mode:
         if explicit_mode not in _VALID_SSLMODES:
             raise ValueError(f"Invalid Postgres sslmode: {explicit_mode!r}")
         tls_kwargs["sslmode"] = explicit_mode
+    elif root_cert:
+        tls_kwargs["sslmode"] = "verify-full"
     else:
         tls_kwargs["sslmode"] = "require"
-
-    root_cert = str(params.get("sslrootcert") or environ.get("FORKOPS_PG_SSLROOTCERT") or "").strip()
-    if root_cert:
-        cert_path = Path(root_cert)
-        if not cert_path.is_file():
-            raise FileNotFoundError(f"Configured FORKOPS_PG_SSLROOTCERT does not exist: {cert_path}")
-        tls_kwargs["sslrootcert"] = str(cert_path)
 
     for key in ("sslmode", "sslrootcert"):
         params.pop(key, None)
