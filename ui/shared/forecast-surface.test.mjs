@@ -2126,16 +2126,23 @@ test('v1.1.4: Option 2 inline tree expand in Team roll-up + Two-Lane Bench Card 
   host.querySelector('[data-go="back"]').click();
   assert.equal(host.querySelectorAll('.rows .roll.row.is-child').length, 6, 'Back returns with Ellis still expanded');
 
-  // 2) Two-lane visualization on Ellis Park: separate Forecast and Model P50 lanes with zero marker collision or tucking
+  // 2) One Scale three-lane visualization on Ellis Park: Won ($0 empty lane), Forecast (58.6%), Model P50 (59.1%)
   host.querySelector('[data-go="detail:vp_comm"]').click();
   const card = host.querySelector('.cap-card.has-dim');
   assert.ok(card, 'Spotlight-dim cap-card must mount');
-  assert.ok(card.querySelector('.bench .call-mark .dot'), 'Forecast ink circular marker must render on top lane');
+  assert.ok(card.querySelector('.bench .earned .won-solid'), 'Closed won lane must render');
+  assert.ok(card.querySelector('.bench .plot').classList.contains('empty'), 'Zero Won sets .plot.empty so zero green bar renders');
+  assert.equal(card.querySelector('.won-pc').textContent, '0%');
+  assert.equal(card.querySelector('.call-pc').textContent, '58.6%', 'Tenths precision distinguishes Forecast vs Model when rounded % ties');
+  assert.equal(card.querySelector('.model-pc').textContent, '59.1%');
+  assert.equal(card.querySelector('.reading .still').textContent, '$123K');
+  assert.equal(card.querySelector('.reading .still-copy').textContent, 'to reach forecast');
+  assert.ok(card.querySelector('.bench .call-mark .dot'), 'Forecast ink circular marker must render on middle lane');
   assert.ok(card.querySelector('.bench .model-mark .diamond'), 'Model P50 indigo diamond must render on bottom lane');
   assert.equal(card.querySelector('.comparison .value').textContent, '\u2212$1.2K');
   assert.equal(card.querySelector('.cap-svg'), null, 'Stretched SVG capsule must be retired');
 
-  // Hover/focus Model diamond -> swaps Hero to Model P50 ($124.2K) & lights up Model Soft Backplate mini-tile + comparison bracket
+  // Hover/focus Model diamond -> swaps Hero to Model P50 ($124.2K) & lights up Model Soft Backplate mini-tile + comparison + model %
   const mdHit = card.querySelector('.model-mark[data-cap="model"]');
   mdHit.dispatchEvent(new window.Event('pointerover', { bubbles: true }));
   assert.equal(card.getAttribute('data-hi'), 'model');
@@ -2143,6 +2150,7 @@ test('v1.1.4: Option 2 inline tree expand in Team roll-up + Two-Lane Bench Card 
   assert.equal(card.querySelector('.cap-hero').textContent, '$124.2K');
   assert.ok(card.querySelector('.cap-cell[data-cap="model"].is-on'));
   assert.ok(card.querySelector('.comparison.lit'));
+  assert.ok(card.querySelector('.model-pc.lit'));
 
   // Hover Team sum ledger cell -> swaps Hero to Team sum ($129K) & spotlights forecast range
   const tmCell = card.querySelector('.cap-cell[data-cap="team"]');
@@ -2161,67 +2169,110 @@ test('v1.1.4: Option 2 inline tree expand in Team roll-up + Two-Lane Bench Card 
   assert.equal(card.querySelector('.cap-hero').textContent, '$123K');
   assert.equal(card.querySelectorAll('.cap-cell.is-on').length, 0);
 
-  // 3) Verify Leila, Dana, and Maya (exact quota tie) stress-test fixtures
+  // 3) Verify Leila, Dana, and Maya (exact quota tie) stress-test fixtures on One Scale (0..120% quota)
   host.querySelector('[data-go="back"]').click();
   host.querySelector('[data-go="detail:vp_west"]').click(); // Leila
   assert.equal(host.querySelector('.cap-hero').textContent, '$2.41M');
   assert.equal(host.querySelector('.cap-del').textContent, '\u2212$150K vs quota');
   assert.equal(host.querySelector('.comparison .value').textContent, '+$110K');
+  assert.equal(host.querySelector('.won-pc').textContent, '35%');
+  assert.equal(host.querySelector('.call-pc').textContent, '94%');
+  assert.equal(host.querySelector('.model-pc').textContent, '90%');
+  assert.equal(host.querySelector('.reading .still').textContent, '$1.52M');
+  assert.equal(host.querySelector('.reading .still-copy').textContent, 'to reach forecast');
   assert.equal(host.querySelector('.cap-cell[data-cap="model"] .cap-v').textContent, '$2.30M');
   assert.equal(host.querySelector('.cap-cell[data-cap="team"] .cap-v').textContent, '$2.46M');
   assert.equal(host.querySelector('.cap-cell[data-cap="judg"] .cap-v').textContent, '\u2212$49K');
   assert.equal(host.querySelector('.quota-label .value').textContent, '$2.56M');
-  // Closed Won ($889.7K) stays out of linear positioning domain [2.12M, 2.68M]
-  const lPlot = host.querySelector('.bench .plot');
-  assert.equal(lPlot.style.getPropertyValue('--lo'), '0%');
-  assert.equal(lPlot.style.getPropertyValue('--hi'), '100%');
+  // One Scale common linear domain [0, 1.2 * $2.56M = $3.072M]
+  const lPlot = host.querySelector('.bench .plot'), lMax = 2560000 * 1.2;
+  assert.equal(lPlot.style.getPropertyValue('--earned'), `${(889700 * 100) / lMax}%`);
+  assert.equal(lPlot.style.getPropertyValue('--lo'), `${(2120000 * 100) / lMax}%`);
+  assert.equal(lPlot.style.getPropertyValue('--call'), `${(2410000 * 100) / lMax}%`);
+  assert.equal(lPlot.style.getPropertyValue('--hi'), `${(2680000 * 100) / lMax}%`);
+  assert.equal(lPlot.style.getPropertyValue('--q'), `${(2560000 * 100) / lMax}%`);
 
-  // Edit Leila -> Forecast (50/50) label, exact Match team ($2.459M), live validation & scrub
+  // Spotlight choreography on Closed won and Remaining-to-forecast connector
+  host.querySelector('.earned').dispatchEvent(new window.Event('pointerover', { bubbles: true }));
+  assert.equal(host.querySelector('.cap-lbl .metric').textContent, 'Closed Won');
+  assert.equal(host.querySelector('.cap-hero').textContent, '$889.7K');
+  assert.equal(host.querySelector('.cap-del').textContent, '35% of $2.56M quota');
+  assert.ok(host.querySelector('.earned.lit') && host.querySelector('.won-pc.lit') && host.querySelector('.cap-cell[data-cap="won"].is-on'));
+  host.querySelector('.reading').dispatchEvent(new window.Event('pointerover', { bubbles: true }));
+  assert.equal(host.querySelector('.cap-lbl .metric').textContent, 'Still to close');
+  assert.equal(host.querySelector('.cap-hero').textContent, '$1.5203M', 'Exact remaining-to-forecast shown in hero on hover');
+  assert.equal(host.querySelector('.cap-del').textContent, '$2.41M forecast');
+  assert.ok(host.querySelector('.earned.lit') && host.querySelector('.tail.lit') && host.querySelector('.reading.lit') && host.querySelector('.call-mark.lit'));
+  doc.dispatchEvent(kEv('Escape'));
+
+  // Edit Leila -> Fine-tune forecast prompt, dual synchronized sliders (.scrub + .fine-track), Forecast (50/50) label, Match team ($2.459M), live validation
   host.querySelector('[data-go="edit:vp_west"]').click();
+  assert(host.querySelector('.cap-edit-hd').textContent.includes('Fine-tune forecast'));
   assert(host.querySelector('.ul-field.is-hero .ul-lbl').textContent.includes('Forecast (50/50)'));
   assert.equal(host.querySelector('[data-go="match_sum"]').textContent, 'Match team ($2.459M)');
+  const edScrub = host.querySelector('.scrub[role="slider"]');
+  const fineTrack = host.querySelector('.fine-track[role="slider"]');
+  assert.ok(edScrub && fineTrack, 'Both overview scrub and fine-adjustment slider must mount in Edit Call');
+  const wonBefore = host.querySelector('.bench .plot').style.getPropertyValue('--earned');
   const n1 = host.querySelector('input[name="n1"]');
   n1.value = '3000'; // outside [2120, 2680]
   n1.dispatchEvent(new window.Event('input', { bubbles: true }));
   assert.equal(host.querySelector('.cap-err').hidden, false);
   assert.equal(host.querySelector('.cap-err').textContent, 'Keep Forecast between Worst Case and Best Case.');
   assert.equal(host.querySelector('[data-go="save"]').disabled, true);
-  assert.equal(host.querySelector('.scrub').getAttribute('aria-disabled'), 'true');
-  assert.equal(host.querySelector('.bench .plot').style.getPropertyValue('--call'), `${((2410000 - 2120000) * 100) / (2680000 - 2120000)}%`, 'Last valid chart position stays intact while invalid');
+  assert.equal(edScrub.getAttribute('aria-disabled'), 'true');
+  assert.equal(fineTrack.getAttribute('aria-disabled'), 'true');
+  assert.equal(host.querySelector('.bench .plot').style.getPropertyValue('--call'), `${(2410000 * 100) / lMax}%`, 'Last valid chart position stays intact while invalid');
   n1.value = '2410';
   n1.dispatchEvent(new window.Event('input', { bubbles: true }));
   assert.equal(host.querySelector('.cap-err').hidden, true);
   assert.equal(host.querySelector('[data-go="save"]').disabled, false);
-  // Keyboard scrub: Home -> Worst Case, End -> Best Case, Alt+ArrowLeft -> -$100
-  const edScrub = host.querySelector('.scrub[role="slider"]');
+  assert.equal(fineTrack.getAttribute('aria-disabled'), 'false');
+  // Synchronized keyboard adjustments across overview scrub & fine-adjustment slider while Closed Won length remains invariant
   edScrub.dispatchEvent(kEv('Home'));
   assert.equal(n1.value, '2120');
-  edScrub.dispatchEvent(kEv('End'));
+  assert.equal(host.querySelector('.cap-card').style.getPropertyValue('--fine-position'), '0%');
+  assert.equal(host.querySelector('.reading .still').textContent, '$1.23M');
+  assert.equal(host.querySelector('.bench .plot').style.getPropertyValue('--earned'), wonBefore, 'Closed Won visual length stays stable during overview drag');
+  fineTrack.dispatchEvent(kEv('End'));
   assert.equal(n1.value, '2680');
+  assert.equal(host.querySelector('.cap-card').style.getPropertyValue('--fine-position'), '100%');
   assert.equal(host.querySelector('.cap-del').textContent, '+$120K vs quota');
   assert(host.querySelector('.cap-del').classList.contains('good'));
-  edScrub.dispatchEvent(kEv('ArrowLeft', { altKey: true }));
+  assert.equal(host.querySelector('.call-pc').textContent, '105%');
+  assert.equal(host.querySelector('.bench .plot').style.getPropertyValue('--earned'), wonBefore, 'Closed Won visual length stays stable during fine slider drag');
+  fineTrack.dispatchEvent(kEv('ArrowLeft', { altKey: true }));
   assert.equal(n1.value, '2679.9');
+  assert.equal(edScrub.getAttribute('aria-valuenow'), '2679.9');
+  assert.equal(fineTrack.getAttribute('aria-valuenow'), '2679.9');
   host.querySelector('[data-go="match_sum"]').click();
   assert.equal(n1.value, '2459');
   assert.equal(host.querySelector('#fo-fc-judg').textContent, 'Matching');
   host.querySelector('[data-go="cancel"]').click();
 
-  // Dana Voss -> own call ("Edit call" CTA without arrow), $5.00M quota, +$90K vs model
+  // Dana Voss -> own call ("Edit call" CTA without arrow), $5.00M quota, $2.86M remaining, +$90K vs model
   host.querySelector('[data-go="back"]').click();
   host.querySelector('[data-go="detail:cro"]').click();
   assert.equal(host.querySelector('.title .act.primary').textContent, 'Edit call');
   assert.equal(host.querySelector('.cap-hero').textContent, '$4.72M');
   assert.equal(host.querySelector('.quota-label .value').textContent, '$5.00M');
   assert.equal(host.querySelector('.comparison .value').textContent, '+$90K');
+  assert.equal(host.querySelector('.won-pc').textContent, '37%');
+  assert.equal(host.querySelector('.call-pc').textContent, '94%');
+  assert.equal(host.querySelector('.model-pc').textContent, '93%');
+  assert.equal(host.querySelector('.reading .still').textContent, '$2.86M');
 
-  // Maya Chen -> exact quota tie ("At quota" in emerald, --call === --q, +$20K vs model, Quota & vs. model ledger)
+  // Maya Chen -> exact quota tie ("At quota" in emerald, --call === --q, 100%, $705K remaining, +$20K vs model)
   host.querySelector('[data-go="back"]').click();
   host.querySelector('[data-go="rtog:vp_west"]').click();
   host.querySelector('[data-go="detail:w_1"]').click();
   assert.equal(host.querySelector('.cap-hero').textContent, '$1.20M');
   assert.equal(host.querySelector('.cap-del').textContent, 'At quota');
   assert(host.querySelector('.cap-del').classList.contains('good'));
+  assert.equal(host.querySelector('.won-pc').textContent, '41%');
+  assert.equal(host.querySelector('.call-pc').textContent, '100%');
+  assert.equal(host.querySelector('.model-pc').textContent, '98%');
+  assert.equal(host.querySelector('.reading .still').textContent, '$705K');
   assert.equal(host.querySelector('.comparison .value').textContent, '+$20K');
   assert.equal(host.querySelector('.cap-cell.third .cap-k').textContent.trim(), 'Quota');
   assert.equal(host.querySelector('.cap-cell.fourth .cap-k').textContent.trim(), 'vs. model');
@@ -2230,18 +2281,68 @@ test('v1.1.4: Option 2 inline tree expand in Team roll-up + Two-Lane Bench Card 
   ctrl.destroy();
 });
 
-test('Two-lane bench card handles unavailable quota, missing model P50, and collapsed zero-width domain honestly', () => {
+test('One Scale bench card handles Taylor Bell (93% won), Robin Diaz (over-quota scaling), Won > Forecast excess, unavailable quota/model, and zero-domain honestly', () => {
   const mkEdgePayload = (nodeOverrides) => ({
     package: { name: 'human_forecast', version: 'v1', role: 'owner' },
     views: [{ id: 'rollup_overview', mode: 'native' }],
     outputs: [
       { id: 'rollup_summary', rows: [{ fiscal_period: 'FY27 Q4', cycle_label: 'Week 7', cycle_week_index: 7, submitted_nodes: 1, total_nodes: 1, overdue_nodes: 0, stale_nodes: 0, actor_scope_tier: 'org', actor_node_key: 'rep_1' }] },
-      { id: 'hierarchy_rollup', rows: [{ node_key: 'rep_1', parent_node_key: null, layer_depth: 0, dfs_order: 0, node_type: 'rep', display_name: 'Alex Rivera', layer_label: 'AE', owner_email: 'alex@acme.io', closed_won_qtd: 50000, commit_amount: 100000, most_likely_amount: 100000, best_case_amount: 100000, model_p50: 0, quota: 0, submission_status: 'submitted_on_time', has_submission: true, ...nodeOverrides }] },
+      { id: 'hierarchy_rollup', rows: [{ node_key: 'rep_1', parent_node_key: null, layer_depth: 0, dfs_order: 0, node_type: 'rep', display_name: 'Alex Rivera', layer_label: 'AE', owner_email: 'alex@acme.io', closed_won_qtd: 0, commit_amount: 0, most_likely_amount: 0, best_case_amount: 0, model_p50: 0, quota: 0, submission_status: 'submitted_on_time', has_submission: true, ...nodeOverrides }] },
     ],
     diagnostics: { can_write: true },
   });
 
-  // Collapsed zero-width domain + no quota + no model
+  // 1) Taylor Bell: 93% already won, $55K remaining to forecast, 100.4% model precision
+  const dT = makeDom();
+  const cT = renderForecastSurface(dT.doc, dT.host, mkEdgePayload({
+    display_name: 'Taylor Bell · Growth', closed_won_qtd: 930000, commit_amount: 940000, most_likely_amount: 985000, best_case_amount: 1080000, model_p50: 1004000, quota: 1000000,
+  }));
+  dT.host.querySelector('[data-go="roll"]').click();
+  dT.host.querySelector('[data-go="detail:rep_1"]').click();
+  assert.equal(dT.host.querySelector('.won-pc').textContent, '93%');
+  assert.equal(dT.host.querySelector('.call-pc').textContent, '99%');
+  assert.equal(dT.host.querySelector('.model-pc').textContent, '100.4%');
+  assert.equal(dT.host.querySelector('.reading .still').textContent, '$55K');
+  assert.equal(dT.host.querySelector('.reading .still-copy').textContent, 'to reach forecast');
+  assert.equal(dT.host.querySelector('.comparison .value').textContent, '\u2212$19K');
+  assert.equal(dT.host.querySelector('.tail').hidden, false);
+  cT.destroy();
+
+  // 2) Robin Diaz: Closed Won ($2.04M) exceeds $2.00M quota, Best Case $2.62M expands domain to 140% of quota ($2.80M) without clipping
+  const dR = makeDom();
+  const cR = renderForecastSurface(dR.doc, dR.host, mkEdgePayload({
+    display_name: 'Robin Diaz · Strategic', closed_won_qtd: 2040000, commit_amount: 2090000, most_likely_amount: 2300000, best_case_amount: 2620000, model_p50: 2220000, quota: 2000000,
+  }));
+  dR.host.querySelector('[data-go="roll"]').click();
+  dR.host.querySelector('[data-go="detail:rep_1"]').click();
+  assert.equal(dR.host.querySelector('.won-pc').textContent, '102%');
+  assert.equal(dR.host.querySelector('.call-pc').textContent, '115%');
+  assert.equal(dR.host.querySelector('.model-pc').textContent, '111%');
+  assert.equal(dR.host.querySelector('.reading .still').textContent, '$260K');
+  assert.equal(dR.host.querySelector('.comparison .value').textContent, '+$80K');
+  const rPlot = dR.host.querySelector('.bench .plot'), rMax = 2800000;
+  assert.equal(rPlot.style.getPropertyValue('--q'), `${(2000000 * 100) / rMax}%`);
+  assert.equal(rPlot.style.getPropertyValue('--earned'), `${(2040000 * 100) / rMax}%`);
+  assert.equal(rPlot.style.getPropertyValue('--hi'), `${(2620000 * 100) / rMax}%`);
+  assert(parseFloat(rPlot.style.getPropertyValue('--hi')) < 100, 'Over-quota Best Case fits inside expanded 140% domain without clipping');
+  cR.destroy();
+
+  // 3) Closed Won exceeds Forecast -> honest "above forecast" copy & hidden connector
+  const dE = makeDom();
+  const cE = renderForecastSurface(dE.doc, dE.host, mkEdgePayload({
+    closed_won_qtd: 1150000, commit_amount: 1000000, most_likely_amount: 1100000, best_case_amount: 1200000, model_p50: 1120000, quota: 1000000,
+  }));
+  dE.host.querySelector('[data-go="roll"]').click();
+  dE.host.querySelector('[data-go="detail:rep_1"]').click();
+  assert.equal(dE.host.querySelector('.tail').hidden, true, 'Connector hides when Closed Won exceeds Forecast');
+  assert.equal(dE.host.querySelector('.reading .still').textContent, '$50K');
+  assert.equal(dE.host.querySelector('.reading .still-copy').textContent, 'above forecast');
+  dE.host.querySelector('.reading').dispatchEvent(new dE.window.Event('pointerover', { bubbles: true }));
+  assert.equal(dE.host.querySelector('.cap-lbl .metric').textContent, 'Won above forecast');
+  assert.equal(dE.host.querySelector('.cap-hero').textContent, '$50K');
+  cE.destroy();
+
+  // 4) Collapsed zero-domain + no quota + no model
   const d1 = makeDom();
   const c1 = renderForecastSurface(d1.doc, d1.host, mkEdgePayload({}));
   d1.host.querySelector('[data-go="roll"]').click();
@@ -2250,20 +2351,28 @@ test('Two-lane bench card handles unavailable quota, missing model P50, and coll
   assert.equal(p1.style.getPropertyValue('--lo'), '50%');
   assert.equal(p1.style.getPropertyValue('--call'), '50%');
   assert.equal(p1.style.getPropertyValue('--hi'), '50%');
+  assert.equal(p1.style.getPropertyValue('--earned'), '0%');
+  assert.ok(p1.classList.contains('empty'));
   assert.equal(d1.host.querySelector('.target').hidden, true);
+  assert.equal(d1.host.querySelector('.register').hidden, true);
+  assert.equal(d1.host.querySelector('.axis-mid').hidden, true);
+  assert.equal(d1.host.querySelector('.percents').hidden, true);
   assert.equal(d1.host.querySelector('.model-mark').hidden, true);
   assert.equal(d1.host.querySelector('.comparison .value').textContent, '—');
   assert.equal(d1.host.querySelector('.cap-cell[data-cap="model"] .cap-v').textContent, '—');
   c1.destroy();
 
-  // Quota missing but Model P50 present -> hero sub shows vs model cleanly
+  // 5) Quota missing but Model P50 present -> omits quota guide/percents and uses available dollar amounts
   const d2 = makeDom();
-  const c2 = renderForecastSurface(d2.doc, d2.host, mkEdgePayload({ commit_amount: 180000, most_likely_amount: 210000, best_case_amount: 260000, model_p50: 195000, quota: 0 }));
+  const c2 = renderForecastSurface(d2.doc, d2.host, mkEdgePayload({ closed_won_qtd: 65000, commit_amount: 180000, most_likely_amount: 210000, best_case_amount: 260000, model_p50: 195000, quota: 0 }));
   d2.host.querySelector('[data-go="roll"]').click();
   d2.host.querySelector('[data-go="detail:rep_1"]').click();
   assert.equal(d2.host.querySelector('.target').hidden, true);
+  assert.equal(d2.host.querySelector('.percents').hidden, true);
   assert.equal(d2.host.querySelector('.model-mark').hidden, false);
   assert.equal(d2.host.querySelector('.cap-del').textContent, '+$15K vs model');
   assert.equal(d2.host.querySelector('.comparison .value').textContent, '+$15K');
+  assert.equal(d2.host.querySelector('.bench .plot').style.getPropertyValue('--earned'), '25%');
+  assert.equal(d2.host.querySelector('.bench .plot').style.getPropertyValue('--hi'), '100%');
   c2.destroy();
 });
