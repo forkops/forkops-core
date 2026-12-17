@@ -4,6 +4,16 @@ All notable changes to **ForkOps Core** (`forkops-core`) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.6] - 2026-12-17
+
+### Improved
+
+- **Human Forecast Card "One scale" Three-Lane Visualization (`ui/shared/forecast-surface.js`, `ui/design-system/forecast-surface.css`)**
+  - Upgraded the shared `buildBenchCard()` surface across **Person Detail** and **Edit Call** in both **Human Forecast** and **Forecast Call** to a zero-based three-lane linear scale (`Closed won`, `Forecast`, `Model P50`) anchored at `$0` with dynamic `quota × max(12, ceil(10 × upper / quota)) / 10` ceiling expansion (preserving honest unavailable-quota, missing-model, `Won > Forecast`, and zero-domain states).
+  - Added the solid emerald `Closed won` bar from `$0`, an understated architectural remaining-to-forecast connector with responsive inline/beside/docked caption positioning (`$X to reach forecast` or excess above forecast), subtle quarter-scale register ticks, right-aligned quota attainment percentages with automatic tenths precision when rounding would obscure meaningful gaps, and inline signed `vs model` comparison.
+  - Extended Live Hero Swap & Spotlight Dim choreography to `Closed won` and `Remaining to forecast` while preserving exact `At quota` ties, custom `category_labels`, and narrow/dark responsiveness (`320px`–`1200px`).
+  - Added a dedicated full-width **Fine adjustment** slider (`Worst Case → Best Case`) in **Edit Call** synchronized bidirectionally with the overview Forecast scrubber and `$K` inputs so precision adjustments remain effortless while keeping the `Closed won` bar invariant, all strictly within the existing `465,000 B` `forkops-app.js` bundle budget.
+
 ## [1.1.5] - 2026-12-16
 
 ### Improved
