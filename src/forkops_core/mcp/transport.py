@@ -5,6 +5,9 @@ from __future__ import annotations
 import hashlib
 import hmac
 import re
+import threading
+import time
+from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -100,6 +103,87 @@ def _append_unique(items: list[str], *values: str) -> None:
             items.append(val)
 
 
+DEFAULT_AUTH_RATE_LIMIT_MAX_FAILURES = 20
+DEFAULT_AUTH_RATE_LIMIT_WINDOW_SECONDS = 60.0
+DEFAULT_AUTH_RATE_LIMIT_MAX_TRACKED_IPS = 4096
+
+
+class _AuthFailureRateLimiter:
+    """In-memory per-IP sliding-window throttle on repeated HTTP 401 failures (F-06)."""
+
+    def __init__(
+        self,
+        *,
+        max_failures: int = DEFAULT_AUTH_RATE_LIMIT_MAX_FAILURES,
+        window_seconds: float = DEFAULT_AUTH_RATE_LIMIT_WINDOW_SECONDS,
+        max_tracked_ips: int = DEFAULT_AUTH_RATE_LIMIT_MAX_TRACKED_IPS,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._max_failures = max(0, int(max_failures))
+        self._window_seconds = max(1.0, float(window_seconds))
+        self._max_tracked_ips = max(64, int(max_tracked_ips))
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._failures: dict[str, deque[float]] = {}
+
+    def _prune_ip_locked(self, ip: str, now: float) -> deque[float] | None:
+        dq = self._failures.get(ip)
+        if dq is None:
+            return None
+        cutoff = now - self._window_seconds
+        while dq and dq[0] <= cutoff:
+            dq.popleft()
+        if not dq:
+            self._failures.pop(ip, None)
+            return None
+        return dq
+
+    def retry_after_seconds(self, ip: str) -> int | None:
+        """Return Retry-After seconds if `ip` is currently rate-limited, else None."""
+        if self._max_failures <= 0:
+            return None
+        now = float(self._clock())
+        with self._lock:
+            dq = self._prune_ip_locked(ip, now)
+            if dq is None or len(dq) < self._max_failures:
+                return None
+            wait = max(1, int(self._window_seconds - (now - dq[0])) + 1)
+            return wait
+
+    def record_failure(self, ip: str) -> None:
+        if self._max_failures <= 0:
+            return
+        now = float(self._clock())
+        with self._lock:
+            dq = self._prune_ip_locked(ip, now)
+            if dq is None:
+                if len(self._failures) >= self._max_tracked_ips:
+                    # Evict oldest tracked bucket to cap memory strictly.
+                    oldest_ip = min(self._failures, key=lambda k: self._failures[k][-1] if self._failures[k] else 0.0)
+                    self._failures.pop(oldest_ip, None)
+                dq = deque()
+                self._failures[ip] = dq
+            dq.append(now)
+
+
+def _client_ip(scope: Mapping[str, Any]) -> str:
+    client = scope.get("client")
+    if isinstance(client, (tuple, list)) and client and client[0]:
+        return str(client[0]).strip()
+    return "unknown"
+
+
+def _rate_limited_response(retry_after: int) -> JSONResponse:
+    return JSONResponse(
+        {"error": "Too Many Requests"},
+        status_code=429,
+        headers={
+            "Retry-After": str(max(1, int(retry_after))),
+            "Cache-Control": "no-store",
+        },
+    )
+
+
 def _unauthorized_response(*, metadata_url: str | None = None, scope: str = "mcp:tools") -> JSONResponse:
     challenge = 'Bearer realm="ForkOps"'
     if metadata_url:
@@ -140,6 +224,8 @@ class CoreHttpMiddleware:
         issuer: str | None = None,
         metadata_url: str | None = None,
         oauth_proxy: Any | None = None,
+        auth_rate_limit_max_failures: int = DEFAULT_AUTH_RATE_LIMIT_MAX_FAILURES,
+        auth_rate_limit_window_seconds: float = DEFAULT_AUTH_RATE_LIMIT_WINDOW_SECONDS,
     ) -> None:
         self._app = mcp_app
         self._auth_provider = auth_provider
@@ -162,6 +248,10 @@ class CoreHttpMiddleware:
         self._issuer = issuer
         self._metadata_url = metadata_url
         self._oauth_proxy = oauth_proxy
+        self._auth_limiter = _AuthFailureRateLimiter(
+            max_failures=auth_rate_limit_max_failures,
+            window_seconds=auth_rate_limit_window_seconds,
+        )
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         if scope["type"] != "http":
@@ -195,9 +285,18 @@ class CoreHttpMiddleware:
             return
 
         # 2. Authenticate `/mcp` requests and bind ActorContext for the duration of the call.
+        client_ip = _client_ip(scope)
+        if not self._demo:
+            retry_after = self._auth_limiter.retry_after_seconds(client_ip)
+            if retry_after is not None:
+                await _rate_limited_response(retry_after)(scope, receive, send)
+                return
+
         headers = _headers_dict(scope)
         query_keys = set(parse_qs((scope.get("query_string") or b"").decode("latin1")).keys())
         if _FORBIDDEN_QUERY_TOKEN_KEYS.intersection(query_keys):
+            if not self._demo:
+                self._auth_limiter.record_failure(client_ip)
             await _unauthorized_response(metadata_url=self._metadata_url)(scope, receive, send)
             return
 
@@ -214,6 +313,7 @@ class CoreHttpMiddleware:
                     self._bearer_digest,
                 )
             ):
+                self._auth_limiter.record_failure(client_ip)
                 await _unauthorized_response(metadata_url=self._metadata_url)(scope, receive, send)
                 return
             actor = self._auth_provider.resolve_actor(headers=headers, transport="http")
@@ -223,6 +323,7 @@ class CoreHttpMiddleware:
             try:
                 actor = self._auth_provider.resolve_actor(headers=headers, transport="http")
             except (AuthenticationError, PermissionError, ValueError):
+                self._auth_limiter.record_failure(client_ip)
                 await _unauthorized_response(metadata_url=self._metadata_url)(scope, receive, send)
                 return
 
@@ -255,6 +356,8 @@ def create_http_app(
     public_host: str | None = None,
     health: HealthProbe | None = None,
     oauth_proxy: Any | None = None,
+    auth_rate_limit_max_failures: int = DEFAULT_AUTH_RATE_LIMIT_MAX_FAILURES,
+    auth_rate_limit_window_seconds: float = DEFAULT_AUTH_RATE_LIMIT_WINDOW_SECONDS,
 ) -> CoreHttpMiddleware:
     """Create the hardened Streamable HTTP ASGI app for ForkOps Core or Cloud."""
     resolved_provider: AuthScopeProvider
@@ -351,6 +454,8 @@ def create_http_app(
         issuer=resolved_issuer,
         metadata_url=resolved_metadata_url,
         oauth_proxy=oauth_proxy,
+        auth_rate_limit_max_failures=auth_rate_limit_max_failures,
+        auth_rate_limit_window_seconds=auth_rate_limit_window_seconds,
     )
 
 

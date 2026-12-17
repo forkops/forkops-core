@@ -1,8 +1,10 @@
 """Single-tenant local auth provider (zero Supabase) + Zero-Auth Demo read-only provider.
 
-Supports local role & row-scope simulation (`FORKOPS_SIMULATE_ROLE`, `FORKOPS_SIMULATE_EMAIL`,
-`FORKOPS_SIMULATE_SCOPE_OWNER`, `FORKOPS_SIMULATE_SCOPE_SEGMENT`, `FORKOPS_SIMULATE_SCOPE_PIPELINE`)
-so self-hosters and CI can test Rep / Manager / Viewer / Owner access locally.
+Supports explicit local role & row-scope configuration (`FORKOPS_LOCAL_ROLE`,
+`FORKOPS_LOCAL_EMAIL`, `FORKOPS_LOCAL_SCOPE_OWNER`, `FORKOPS_LOCAL_SCOPE_SEGMENT`,
+`FORKOPS_LOCAL_SCOPE_PIPELINE`, with deprecated `FORKOPS_SIMULATE_*` aliases).
+Defaults fail-closed to least-privileged `viewer` when no role is configured,
+and raises `ValueError` on any unrecognized role string.
 """
 
 from __future__ import annotations
@@ -34,11 +36,17 @@ _SCOPE_TIERS: dict[CapabilityLevel, frozenset[str]] = {
 }
 
 
-def _clean_role(raw: str | None, *, default: ActorRole = "owner") -> ActorRole:
-    val = str(raw or "").strip().lower()
+def _clean_role(raw: str | None, *, default: ActorRole = "viewer") -> ActorRole:
+    if raw is None:
+        return default
+    val = str(raw).strip().lower()
+    if not val:
+        return default
     if val in VALID_ACTOR_ROLES:
         return val  # type: ignore[return-value]
-    return default
+    raise ValueError(
+        f"Unrecognized ForkOps actor role {raw!r}; expected one of: {', '.join(sorted(VALID_ACTOR_ROLES))}."
+    )
 
 
 def _clean_email(raw: str | None) -> str | None:
@@ -66,7 +74,7 @@ class LocalSingleTenantAuthProvider:
         self._env = os.environ if env is None else env
         self._database_url = database_url
         self._team_id = team_id
-        self._actor_role = actor_role
+        self._actor_role = _clean_role(actor_role, default="viewer") if actor_role is not None else None
         self._actor_email = actor_email
         self._actor_user_id = actor_user_id
         self._row_scope = dict(row_scope or {})
@@ -100,19 +108,31 @@ class LocalSingleTenantAuthProvider:
             raw_tid = (self._env.get("FORKOPS_TEAM_ID") or "").strip()
             team_id = UUID(raw_tid) if raw_tid else DEFAULT_LOCAL_TEAM_ID
 
-        role = self._actor_role or _clean_role(self._env.get("FORKOPS_SIMULATE_ROLE"), default="owner")
+        raw_env_role = self._env.get("FORKOPS_LOCAL_ROLE")
+        if raw_env_role is None or not str(raw_env_role).strip():
+            raw_env_role = self._env.get("FORKOPS_SIMULATE_ROLE")
+        role = self._actor_role if self._actor_role is not None else _clean_role(raw_env_role, default="viewer")
         email = _clean_email(
             self._actor_email
             if self._actor_email is not None
-            else self._env.get("FORKOPS_SIMULATE_EMAIL") or self._env.get("FORKOPS_ACTOR_EMAIL")
+            else (
+                self._env.get("FORKOPS_LOCAL_EMAIL")
+                or self._env.get("FORKOPS_SIMULATE_EMAIL")
+                or self._env.get("FORKOPS_ACTOR_EMAIL")
+            )
         )
         scope: dict[str, str] = {}
-        for key, env_key in (
-            ("owner_email", "FORKOPS_SIMULATE_SCOPE_OWNER"),
-            ("segment", "FORKOPS_SIMULATE_SCOPE_SEGMENT"),
-            ("pipeline_id", "FORKOPS_SIMULATE_SCOPE_PIPELINE"),
+        for key, primary_env_key, legacy_env_key in (
+            ("owner_email", "FORKOPS_LOCAL_SCOPE_OWNER", "FORKOPS_SIMULATE_SCOPE_OWNER"),
+            ("segment", "FORKOPS_LOCAL_SCOPE_SEGMENT", "FORKOPS_SIMULATE_SCOPE_SEGMENT"),
+            ("pipeline_id", "FORKOPS_LOCAL_SCOPE_PIPELINE", "FORKOPS_SIMULATE_SCOPE_PIPELINE"),
         ):
-            val = (self._row_scope.get(key) or self._env.get(env_key) or "").strip()
+            val = (
+                self._row_scope.get(key)
+                or self._env.get(primary_env_key)
+                or self._env.get(legacy_env_key)
+                or ""
+            ).strip()
             if val:
                 scope[key] = val.lower() if key in {"owner_email", "segment"} else val
 

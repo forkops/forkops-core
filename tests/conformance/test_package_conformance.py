@@ -291,12 +291,27 @@ def test_all_seven_packages_execute_reconcile_and_respect_headless_budget(pg_con
     mock_transport = httpx.MockTransport(_mock_resend)
     env = {"RESEND_API_KEY": "re_test_key", "FORKOPS_EMAIL_FROM": "forecast@forkops.test"}
 
-    # Jo has NOT submitted yet -> nudge targets Jo with strict claude.ai check-in link
+    # Jo has NOT submitted yet -> dry_run=True default previews cleanly without sending;
+    # explicit dry_run=False dispatches nudge targeting Jo with strict claude.ai check-in link.
+    preview_summary, preview_plan = prepare_nudge_forecast(
+        reader,
+        program="default",
+        target_node_keys=["jo"],
+        fiscal_period="FY27 Q4",
+        now=AS_OF_DT + timedelta(hours=36),
+        environ=env,
+        transport=mock_transport,
+    )
+    assert preview_summary["status"] == "preview"
+    assert preview_summary["eligible_count"] == 1
+    assert preview_plan is None
+
     prepared = prepare_nudge_forecast(
         reader,
         program="default",
         target_node_keys=["jo"],
         fiscal_period="FY27 Q4",
+        dry_run=False,
         now=AS_OF_DT + timedelta(hours=36),
         environ=env,
         transport=mock_transport,

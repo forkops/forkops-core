@@ -97,6 +97,16 @@ def validate_row_scope(row_scope: Any) -> dict[str, str]:
     return cleaned
 
 
+def require_attributed_actor(actor: ActorContext, *, action: str = "modify workspace state") -> None:
+    """Refuse unattributed writes when both `actor_email` and `actor_user_id` are unset (F-01)."""
+    has_email = isinstance(actor.actor_email, str) and bool(actor.actor_email.strip())
+    if not has_email and actor.actor_user_id is None:
+        raise AccessDeniedError(
+            f"An attributed actor identity (actor_email or actor_user_id) is required to {action}. "
+            "Configure FORKOPS_LOCAL_EMAIL (or OIDC authentication)."
+        )
+
+
 def require_owner(actor: ActorContext, *, action: str = "perform this action") -> None:
     if actor.actor_role != "owner":
         raise AccessDeniedError(f"Only workspace owners can {action} (caller role: {actor.actor_role}).")
@@ -106,6 +116,7 @@ def require_writable(actor: ActorContext, *, action: str = "modify workspace sta
     if actor.is_read_only:
         raise AccessDeniedError(f"Workspace session is read-only and cannot {action}.")
     require_owner(actor, action=action)
+    require_attributed_actor(actor, action=action)
 
 
 class PackageAccessStore:

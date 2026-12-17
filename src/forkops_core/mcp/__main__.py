@@ -6,6 +6,7 @@ import argparse
 import os
 import sys
 from collections.abc import Mapping
+from pathlib import Path
 
 import uvicorn
 
@@ -36,6 +37,25 @@ def resolve_http_resource(
         primary_host = clean_public_host.split(",", 1)[0].strip()
         return f"https://{primary_host}/mcp", clean_public_host
     return f"http://{host}:{port}/mcp", None
+
+
+def load_bearer_token_from_env(env: Mapping[str, str] | None = None) -> str | None:
+    """Load static HTTP bearer token strictly from env var or secret file (never CLI argv; F-06)."""
+    environ = os.environ if env is None else env
+    raw_token = (environ.get("FORKOPS_MCP_BEARER_TOKEN") or "").strip()
+    if raw_token:
+        return raw_token
+    token_file = (environ.get("FORKOPS_MCP_BEARER_TOKEN_FILE") or "").strip()
+    if not token_file:
+        return None
+    path = Path(token_file)
+    try:
+        content = path.read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        raise ValueError(f"Failed to read FORKOPS_MCP_BEARER_TOKEN_FILE ({token_file}): {exc.strerror or exc}") from None
+    if not content:
+        raise ValueError(f"FORKOPS_MCP_BEARER_TOKEN_FILE ({token_file}) is empty.")
+    return content
 
 
 def build_http_app(
@@ -96,9 +116,10 @@ def build_http_app(
     if proxy_enabled:
         raise ValueError("FORKOPS_MCP_OAUTH_PROXY=true requires FORKOPS_AUTH_MODE=oidc")
 
+    resolved_bearer = bearer_token if bearer_token is not None else load_bearer_token_from_env(environ)
     return create_http_app(
         demo=False,
-        bearer_token=bearer_token,
+        bearer_token=resolved_bearer,
         resource=resource,
         public_host=resolved_public_host,
     )
@@ -133,11 +154,6 @@ def main(argv: list[str] | None = None) -> int:
         help="Canonical external MCP resource URL, e.g. https://mcp.example.com/mcp (env: FORKOPS_MCP_RESOURCE_URL).",
     )
     parser.add_argument(
-        "--bearer-token",
-        default=os.environ.get("FORKOPS_MCP_BEARER_TOKEN"),
-        help="Bearer token for local single-tenant HTTP mode (env: FORKOPS_MCP_BEARER_TOKEN).",
-    )
-    parser.add_argument(
         "--auth-mode",
         default=None,
         help="Authentication mode: 'local' (default) or 'oidc' (env: FORKOPS_AUTH_MODE).",
@@ -159,7 +175,6 @@ def main(argv: list[str] | None = None) -> int:
         demo=bool(args.demo),
         host=args.host,
         port=args.port,
-        bearer_token=args.bearer_token,
         public_host=args.public_host,
         resource_url=args.resource_url,
         auth_mode=args.auth_mode,

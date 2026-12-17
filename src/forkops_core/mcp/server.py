@@ -33,6 +33,7 @@ from forkops_core.goals.service import (
 )
 from forkops_core.mcp import (
     app_shell,
+    confirm,
     demo_memory,
     executor,
     forecast_service,
@@ -41,7 +42,12 @@ from forkops_core.mcp import (
     sync_refresh,
     workspace_inspect,
 )
-from forkops_core.packages.access import AccessDeniedError, PackageAccessStore, require_writable
+from forkops_core.packages.access import (
+    AccessDeniedError,
+    PackageAccessStore,
+    require_attributed_actor,
+    require_writable,
+)
 from forkops_core.packages.errors import PackageError, VersionConflict
 from forkops_core.protocols.auth import ActorContext, AuthScopeProvider
 from forkops_core.protocols.goals import GoalSliceChange, GoalsProvider
@@ -61,6 +67,18 @@ WRITE = ToolAnnotations(
     destructive_hint=False,
     idempotent_hint=False,
     open_world_hint=False,
+)
+DESTRUCTIVE_WRITE = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=True,
+    idempotent_hint=False,
+    open_world_hint=False,
+)
+DESTRUCTIVE_OPEN_WORLD = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=True,
+    idempotent_hint=False,
+    open_world_hint=True,
 )
 
 STAGE1_INSTRUCTIONS = (
@@ -123,6 +141,7 @@ def _raise_tool_error(exc: BaseException) -> None:
             forecast_service.HierarchyError,
             forecast_service.CadenceError,
             forecast_service.NotificationError,
+            confirm.ConfirmationError,
             ValueError,
         ),
     ):
@@ -152,6 +171,7 @@ def create_server(
     _goals_providers = tuple(goals_providers or ())
     _notif_adapters = dict(notification_adapters or {})
     _visual_client = visual_audit_client
+    _confirm_store = confirm.WriteConfirmationStore()
 
     apps = Apps()
     app_shell.register_view(apps)
@@ -803,7 +823,7 @@ def create_server(
     @server.tool(
         name="patch_package",
         title="Patch Package",
-        description="Apply atomic patch ops (set_config, patch_block, upsert_view, add_recipe, etc.) with 4-Gate verification.",
+        description="Apply atomic patch ops (draft-only by default; publish=true requires confirmation_token) with 4-Gate Verify.",
         annotations=WRITE,
     )
     def patch_package(
@@ -813,10 +833,46 @@ def create_server(
         publish: bool = False,
         note: str | None = None,
         auto_fork_name: str | None = None,
+        confirmation_token: str | None = None,
     ) -> CallToolResult:
         try:
             actor = _current_actor()
             _require_cap(actor, "publish" if publish else "draft")
+            require_writable(actor, action="patch packages")
+            if publish:
+                confirm_payload = {
+                    "package": package,
+                    "ops": ops,
+                    "expected_spec_digest": expected_spec_digest,
+                    "note": note,
+                    "auto_fork_name": auto_fork_name,
+                }
+                if not confirmation_token:
+                    has_wf_or_js = any(
+                        isinstance(op, Mapping)
+                        and (
+                            str(op.get("op") or "").strip().lower() == "upsert_workflow"
+                            or bool(str(op.get("js") or "").strip())
+                        )
+                        for op in (ops or ())
+                    )
+                    detail = " including workflow prompt or custom view JS changes" if has_wf_or_js else ""
+                    return _ok_result(
+                        _confirm_store.issue(
+                            actor,
+                            action="patch_package.publish",
+                            target=package,
+                            payload=confirm_payload,
+                            summary=f"Publish {len(ops)} patch op(s) directly to '{package}'{detail}.",
+                        )
+                    )
+                _confirm_store.consume(
+                    actor,
+                    token=confirmation_token,
+                    action="patch_package.publish",
+                    target=package,
+                    payload=confirm_payload,
+                )
             with provider.open_writer(actor) as writer:
                 res = harness.patch_package(
                     writer,
@@ -862,13 +918,48 @@ def create_server(
         name="publish_package",
         title="Publish Package",
         description="Verify and publish a pending owner Draft into immutable version vN+1.",
-        annotations=WRITE,
+        annotations=DESTRUCTIVE_WRITE,
     )
-    def publish_package(package: str, note: str | None = None) -> CallToolResult:
+    def publish_package(
+        package: str,
+        note: str | None = None,
+        confirmation_token: str | None = None,
+    ) -> CallToolResult:
         try:
             actor = _current_actor()
             _require_cap(actor, "publish")
+            require_writable(actor, action="publish packages")
             with provider.open_writer(actor) as writer:
+                high_impact = harness.inspect_draft_high_impact_changes(writer, package=package)
+                if high_impact.get("requires_confirmation"):
+                    confirm_payload = {
+                        "package": package,
+                        "note": note,
+                        "draft_spec_digest": high_impact.get("draft_spec_digest"),
+                    }
+                    if not confirmation_token:
+                        parts: list[str] = []
+                        if high_impact["changed_workflows"]:
+                            parts.append(f"workflow prompt(s): {', '.join(high_impact['changed_workflows'])}")
+                        if high_impact["changed_custom_js_views"]:
+                            parts.append(f"custom view JS: {', '.join(high_impact['changed_custom_js_views'])}")
+                        return _ok_result(
+                            _confirm_store.issue(
+                                actor,
+                                action="publish_package.high_impact",
+                                target=package,
+                                payload=confirm_payload,
+                                summary=f"Publish draft for '{package}' with {'; '.join(parts)}.",
+                                preview=high_impact,
+                            )
+                        )
+                    _confirm_store.consume(
+                        actor,
+                        token=confirmation_token,
+                        action="publish_package.high_impact",
+                        target=package,
+                        payload=confirm_payload,
+                    )
                 res = harness.publish_package(writer, package=package, note=note)
             return _ok_result(res)
         except Exception as exc:
@@ -878,7 +969,7 @@ def create_server(
         name="discard_draft",
         title="Discard Draft",
         description="Discard the caller's pending private package draft.",
-        annotations=WRITE,
+        annotations=DESTRUCTIVE_WRITE,
     )
     def discard_draft(package: str) -> CallToolResult:
         try:
@@ -894,7 +985,7 @@ def create_server(
         name="set_package_version",
         title="Set Package Version",
         description="Roll back or switch the active version pointer of a workspace package (Owner-only).",
-        annotations=WRITE,
+        annotations=DESTRUCTIVE_WRITE,
     )
     def set_package_version(package: str, version: str) -> CallToolResult:
         try:
@@ -1075,11 +1166,13 @@ def create_server(
                         metric=raw_metric,
                         dimension_key=str(item.get("dimension_key") or ""),
                         pipeline_id=str(item["pipeline_id"]) if item.get("pipeline_id") else None,
-                        source=str(item.get("source") or source),  # type: ignore[arg-type]
+                        source="runtime",
                         citation_note=str(item["citation_note"]) if item.get("citation_note") else None,
                         clear_mode=str(item.get("clear_mode") or "auto"),  # type: ignore[arg-type]
                     )
                 )
+            # F-38: Always derive provenance server-side for MCP set_goals (ignore caller source forgery).
+            del source
             with provider.open_writer(actor) as writer:
                 live_actor = getattr(writer, "actor", None) or actor
                 _require_cap(live_actor, "publish")
@@ -1090,7 +1183,7 @@ def create_server(
                     writer.conn,
                     live_actor.team_id,
                     parsed_changes,
-                    source=source,  # type: ignore[arg-type]
+                    source="runtime",
                     actor_email=live_actor.actor_email,
                     note=note,
                 )
@@ -1156,13 +1249,14 @@ def create_server(
     @server.tool(
         name="manage_forecast",
         title="Manage Forecast",
-        description="Configure forecast hierarchy/cadence, submit calls/verdicts, link threads, nudge, or lock cycles.",
-        annotations=WRITE,
+        description="Configure forecast hierarchy/cadence, submit calls/verdicts, link threads, nudge (dry_run default), or lock cycles.",
+        annotations=DESTRUCTIVE_OPEN_WORLD,
     )
     def manage_forecast(
         action: str = "submit",
         program: str = "default",
         payload: dict[str, Any] | None = None,
+        confirmation_token: str | None = None,
     ) -> CallToolResult:
         try:
             actor = _current_actor()
@@ -1173,16 +1267,77 @@ def create_server(
                 _require_cap(actor, "run")
                 if actor.actor_role == "viewer":
                     raise AccessDeniedError("Viewers cannot submit forecast calls or link Claude threads.")
+                require_attributed_actor(actor, action=f"execute manage_forecast({act})")
             elif act in {"configure", "lock", "nudge"}:
                 _require_cap(actor, "publish")
+                require_attributed_actor(actor, action=f"execute manage_forecast({act})")
             else:
                 _require_cap(actor, "draft")
+                require_attributed_actor(actor, action=f"execute manage_forecast({act})")
+
+            raw_payload = dict(payload) if isinstance(payload, Mapping) else {}
+            eff_token = confirmation_token or (
+                str(raw_payload.pop("confirmation_token")).strip()
+                if raw_payload.get("confirmation_token") is not None
+                else None
+            )
+
+            # F-02: High-impact forecast actions require a server-issued single-use confirmation token.
+            needs_confirm = act in {"configure", "lock"} or (
+                act == "nudge"
+                and not bool(raw_payload.get("dry_run", True))
+                and str(raw_payload.get("channel") or "email").strip().lower() != "sms"
+            )
+            if needs_confirm:
+                confirm_action = f"manage_forecast.{act}"
+                confirm_payload = {"action": act, "program": program, "payload": raw_payload}
+                if not eff_token:
+                    preview_data: dict[str, Any] | None = None
+                    if act == "nudge":
+                        preview_payload = {**raw_payload, "dry_run": True}
+                        with provider.open_reader(actor) as reader:
+                            preview_data = forecast_service.manage_forecast(
+                                reader,
+                                action="nudge",
+                                program=program,
+                                payload=preview_payload,
+                                updated_by=actor.actor_user_id,
+                            )
+                        summary = (
+                            f"Send live forecast nudge email(s) for program '{program}' "
+                            f"to {preview_data.get('eligible_count', 0)} eligible recipient(s)."
+                        )
+                    elif act == "lock":
+                        fp_lbl = raw_payload.get("fiscal_period") or "active period"
+                        ck_lbl = raw_payload.get("cycle_key") or "active cycle"
+                        summary = f"Lock forecast cycle {fp_lbl} / {ck_lbl} for program '{program}' (freezes closed-won accuracy baseline)."
+                    else:
+                        node_count = len(raw_payload.get("nodes") or ()) if isinstance(raw_payload.get("nodes"), Sequence) else 0
+                        summary = f"Configure forecast program '{program}' (cadence={raw_payload.get('cadence', 'weekly')}, nodes={node_count})."
+                    return _ok_result(
+                        _confirm_store.issue(
+                            actor,
+                            action=confirm_action,
+                            target=program,
+                            payload=confirm_payload,
+                            summary=summary,
+                            preview=preview_data,
+                        )
+                    )
+                _confirm_store.consume(
+                    actor,
+                    token=eff_token,
+                    action=confirm_action,
+                    target=program,
+                    payload=confirm_payload,
+                )
+
             with provider.open_writer(actor) as writer:
                 res = forecast_service.manage_forecast(
                     writer,
                     action=action,
                     program=program,
-                    payload=payload or {},
+                    payload=raw_payload,
                     updated_by=actor.actor_user_id,
                 )
             return _ok_result(res)
@@ -1193,7 +1348,7 @@ def create_server(
         name="manage_package_access",
         title="Manage Package Access",
         description="List, grant, or revoke member access and optional row_scope on a workspace package (Owner-only).",
-        annotations=WRITE,
+        annotations=DESTRUCTIVE_WRITE,
     )
     def manage_package_access(
         package: str,
@@ -1201,6 +1356,7 @@ def create_server(
         email: str | None = None,
         role: str = "viewer",
         row_scope: dict[str, str] | None = None,
+        confirmation_token: str | None = None,
     ) -> CallToolResult:
         try:
             actor = _current_actor()
@@ -1222,13 +1378,46 @@ def create_server(
                     )
             _require_cap(actor, "publish")
             require_writable(actor, action="manage package access")
+            if act not in {"add", "grant", "remove", "revoke"}:
+                raise PackageError("action must be one of: list, add, revoke")
             if not email:
                 raise PackageError("email is required for add/revoke actions.")
+            canonical_act = "add" if act in {"add", "grant"} else "revoke"
+            confirm_payload = {
+                "package": package,
+                "action": canonical_act,
+                "email": email.strip().lower(),
+                "role": role if canonical_act == "add" else None,
+                "row_scope": row_scope if canonical_act == "add" else None,
+            }
+            if not confirmation_token:
+                summary = (
+                    f"Grant '{role}' access on package '{package}' to {email.strip().lower()}"
+                    f"{f' (row_scope={row_scope})' if row_scope else ''}."
+                    if canonical_act == "add"
+                    else f"Revoke access on package '{package}' for {email.strip().lower()}."
+                )
+                return _ok_result(
+                    _confirm_store.issue(
+                        actor,
+                        action=f"manage_package_access.{canonical_act}",
+                        target=package,
+                        payload=confirm_payload,
+                        summary=summary,
+                    )
+                )
+            _confirm_store.consume(
+                actor,
+                token=confirmation_token,
+                action=f"manage_package_access.{canonical_act}",
+                target=package,
+                payload=confirm_payload,
+            )
             with provider.open_writer(actor) as writer:
                 if getattr(writer, "conn", None) is None:
                     raise QueryError("PostgreSQL connection is required to manage package access.")
                 access = PackageAccessStore(writer.conn, writer.team_id)
-                if act in {"add", "grant"}:
+                if canonical_act == "add":
                     member = access.grant_member(
                         package_name=package,
                         email=email,
@@ -1237,10 +1426,8 @@ def create_server(
                         granted_by=actor.actor_email,
                     )
                     return _ok_result({"ok": True, "package": package, "action": "add", "member": member})
-                if act in {"remove", "revoke"}:
-                    removed = access.revoke_member(package_name=package, email=email)
-                    return _ok_result({"ok": True, "package": package, "action": "revoke", "removed": removed})
-                raise PackageError("action must be one of: list, add, revoke")
+                removed = access.revoke_member(package_name=package, email=email)
+                return _ok_result({"ok": True, "package": package, "action": "revoke", "removed": removed})
         except Exception as exc:
             _raise_tool_error(exc)
 
@@ -1276,5 +1463,6 @@ def create_server(
     server._forkops_goals_providers = _goals_providers  # type: ignore[attr-defined]
     server._forkops_notification_adapters = _notif_adapters  # type: ignore[attr-defined]
     server._forkops_visual_audit_client = _visual_client  # type: ignore[attr-defined]
+    server._forkops_confirm_store = _confirm_store  # type: ignore[attr-defined]
     server._forkops_demo = demo  # type: ignore[attr-defined]
     return server
