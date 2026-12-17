@@ -139,6 +139,7 @@ class CoreHttpMiddleware:
         resource: str | None = None,
         issuer: str | None = None,
         metadata_url: str | None = None,
+        oauth_proxy: Any | None = None,
     ) -> None:
         self._app = mcp_app
         self._auth_provider = auth_provider
@@ -160,6 +161,7 @@ class CoreHttpMiddleware:
         self._resource = resource
         self._issuer = issuer
         self._metadata_url = metadata_url
+        self._oauth_proxy = oauth_proxy
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         if scope["type"] != "http":
@@ -185,6 +187,11 @@ class CoreHttpMiddleware:
         )
         if disc is not None:
             await disc(scope, receive, send)
+            return
+
+        # 1b. Optional built-in OAuth 2.1 DCR proxy routes (`/.well-known/oauth-authorization-server`, `/oauth/*`).
+        if self._oauth_proxy is not None and self._oauth_proxy.matches_path(path):
+            await self._oauth_proxy(scope, receive, send)
             return
 
         # 2. Authenticate `/mcp` requests and bind ActorContext for the duration of the call.
@@ -247,6 +254,7 @@ def create_http_app(
     metadata_url: str | None = None,
     public_host: str | None = None,
     health: HealthProbe | None = None,
+    oauth_proxy: Any | None = None,
 ) -> CoreHttpMiddleware:
     """Create the hardened Streamable HTTP ASGI app for ForkOps Core or Cloud."""
     resolved_provider: AuthScopeProvider
@@ -310,8 +318,12 @@ def create_http_app(
             if parsed_res.scheme == "http":
                 _append_unique(origins, f"http://{res_host}", f"http://{res_host}:*")
 
+    resolved_issuer = issuer
+    if resolved_issuer is None and oauth_proxy is not None:
+        resolved_issuer = oauth_proxy.issuer
+
     resolved_metadata_url = metadata_url
-    if resolved_metadata_url is None and issuer and not demo:
+    if resolved_metadata_url is None and resolved_issuer and not demo:
         base = _base_url(resolved_resource)
         resolved_metadata_url = f"{base}/.well-known/oauth-protected-resource{_resource_path(resolved_resource)}"
 
@@ -336,8 +348,9 @@ def create_http_app(
         allow_anonymous_local=allow_anonymous_local,
         allow_weak_bearer_token=allow_weak_bearer_token,
         resource=resolved_resource,
-        issuer=issuer,
+        issuer=resolved_issuer,
         metadata_url=resolved_metadata_url,
+        oauth_proxy=oauth_proxy,
     )
 
 
