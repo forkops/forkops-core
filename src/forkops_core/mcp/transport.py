@@ -15,7 +15,7 @@ from starlette.responses import JSONResponse
 
 from forkops_core.auth.local import LocalSingleTenantAuthProvider
 from forkops_core.mcp.demo_memory import DemoMemoryAuthProvider
-from forkops_core.mcp.discovery import discovery_response
+from forkops_core.mcp.discovery import _base_url, _resource_path, discovery_response
 from forkops_core.mcp.health import HealthProbe
 from forkops_core.mcp.server import actor_context_var, create_server
 from forkops_core.protocols.auth import AuthScopeProvider
@@ -25,9 +25,79 @@ from forkops_core.protocols.notifications import NotificationChannelAdapter
 _PUBLIC_HOST_RE = re.compile(r"^[a-zA-Z0-9.-]+$")
 _FORBIDDEN_QUERY_TOKEN_KEYS = frozenset({"access_token", "token", "api_key"})
 
+MIN_BEARER_TOKEN_LENGTH = 32
+_PLACEHOLDER_BEARER_TOKENS = frozenset({
+    "change-me",
+    "change-me-before-exposing",
+    "changeme",
+    "replace-me",
+    "your-token-here",
+    "your-secret-token",
+    "secret",
+    "token",
+    "password",
+    "default",
+    "example",
+    "test",
+    "dev",
+    "placeholder",
+})
+_PLACEHOLDER_BEARER_PREFIXES = (
+    "change-me",
+    "changeme",
+    "replace-me",
+    "your-",
+    "placeholder",
+)
+
 
 class AuthenticationError(PermissionError):
     """Raised by HTTP auth providers or bearer middleware when credentials are invalid/missing."""
+
+
+def validate_bearer_token(bearer_token: str | None, *, allow_weak: bool = False) -> str:
+    """Validate and normalize a static HTTP bearer token, rejecting weak or placeholder values."""
+    if not isinstance(bearer_token, str) or not bearer_token.strip():
+        raise ValueError("bearer_token must be a non-empty string")
+    token = bearer_token.strip()
+    if allow_weak:
+        return token
+    lowered = token.lower()
+    if lowered in _PLACEHOLDER_BEARER_TOKENS or any(
+        lowered.startswith(prefix) for prefix in _PLACEHOLDER_BEARER_PREFIXES
+    ):
+        raise ValueError(
+            "FORKOPS_MCP_BEARER_TOKEN must not use a placeholder value; "
+            "generate a strong secret (e.g. `openssl rand -hex 32`)."
+        )
+    if len(token) < MIN_BEARER_TOKEN_LENGTH:
+        raise ValueError(
+            f"FORKOPS_MCP_BEARER_TOKEN must be at least {MIN_BEARER_TOKEN_LENGTH} characters long "
+            "(generate a strong secret with `openssl rand -hex 32`)."
+        )
+    return token
+
+
+def _parse_public_hosts(public_host: str | None) -> list[str]:
+    if public_host is None:
+        return []
+    raw = public_host.strip()
+    if not raw:
+        return []
+    parsed_hosts: list[str] = []
+    for part in raw.split(","):
+        host = part.strip()
+        if not host or not _PUBLIC_HOST_RE.fullmatch(host):
+            raise ValueError("public_host must be a valid hostname")
+        if host not in parsed_hosts:
+            parsed_hosts.append(host)
+    return parsed_hosts
+
+
+def _append_unique(items: list[str], *values: str) -> None:
+    for val in values:
+        if val not in items:
+            items.append(val)
 
 
 def _unauthorized_response(*, metadata_url: str | None = None, scope: str = "mcp:tools") -> JSONResponse:
@@ -65,6 +135,7 @@ class CoreHttpMiddleware:
         demo: bool = False,
         bearer_token: str | None = None,
         allow_anonymous_local: bool = False,
+        allow_weak_bearer_token: bool = False,
         resource: str | None = None,
         issuer: str | None = None,
         metadata_url: str | None = None,
@@ -73,9 +144,16 @@ class CoreHttpMiddleware:
         self._auth_provider = auth_provider
         self._health = health
         self._demo = demo
+        normalized_bearer: str | None = None
+        if isinstance(bearer_token, str) and bearer_token.strip():
+            normalized_bearer = (
+                bearer_token.strip()
+                if demo
+                else validate_bearer_token(bearer_token, allow_weak=allow_weak_bearer_token)
+            )
         self._bearer_digest = (
-            hashlib.sha256(bearer_token.encode("utf-8")).digest()
-            if isinstance(bearer_token, str) and bearer_token.strip()
+            hashlib.sha256(normalized_bearer.encode("utf-8")).digest()
+            if normalized_bearer is not None
             else None
         )
         self._allow_anonymous_local = allow_anonymous_local
@@ -163,6 +241,7 @@ def create_http_app(
     demo: bool = False,
     bearer_token: str | None = None,
     allow_anonymous_local: bool = False,
+    allow_weak_bearer_token: bool = False,
     resource: str | None = None,
     issuer: str | None = None,
     metadata_url: str | None = None,
@@ -178,17 +257,25 @@ def create_http_app(
     else:
         resolved_provider = LocalSingleTenantAuthProvider()
 
+    validated_bearer: str | None = None
+    has_bearer = isinstance(bearer_token, str) and bool(bearer_token.strip())
+
     # Fail closed if someone tries to expose non-demo HTTP with default local provider and no bearer token.
     if (
         not demo
         and resolved_provider.provider_id == "local_single_tenant"
-        and not (isinstance(bearer_token, str) and bearer_token.strip())
+        and not has_bearer
         and not allow_anonymous_local
     ):
         raise ValueError(
             "HTTP MCP server requires either demo=True, a custom AuthScopeProvider, "
             "a non-empty bearer_token, or explicit allow_anonymous_local=True."
         )
+
+    if not demo and has_bearer:
+        validated_bearer = validate_bearer_token(bearer_token, allow_weak=allow_weak_bearer_token)
+    elif has_bearer:
+        validated_bearer = str(bearer_token).strip()
 
     mcp_server = server or create_server(
         auth_provider=resolved_provider,
@@ -198,14 +285,35 @@ def create_http_app(
         demo=demo,
     )
 
+    public_hosts = _parse_public_hosts(public_host)
+    resolved_resource = resource.strip() if isinstance(resource, str) and resource.strip() else None
+    if resolved_resource is None and public_hosts:
+        resolved_resource = f"https://{public_hosts[0]}/mcp"
+
     hosts = ["localhost", "localhost:*", "127.0.0.1", "127.0.0.1:*", "[::1]", "[::1]:*", "testserver"]
     origins = ["http://localhost:*", "http://127.0.0.1:*", "http://[::1]:*"]
-    resolved_host = public_host or (urlsplit(resource).hostname if resource else None)
-    if resolved_host:
-        if not _PUBLIC_HOST_RE.fullmatch(resolved_host):
-            raise ValueError("public_host must be a valid hostname")
-        hosts.extend([resolved_host, f"{resolved_host}:*"])
-        origins.append(f"https://{resolved_host}")
+
+    for host in public_hosts:
+        _append_unique(hosts, host, f"{host}:*")
+        _append_unique(origins, f"https://{host}", f"https://{host}:*")
+
+    if resolved_resource:
+        parsed_res = urlsplit(resolved_resource)
+        res_host = parsed_res.hostname
+        if parsed_res.scheme not in {"http", "https"} or not res_host:
+            raise ValueError("resource must be a valid http(s) URL with a valid hostname")
+        if res_host != "::1":
+            if not _PUBLIC_HOST_RE.fullmatch(res_host):
+                raise ValueError("public_host must be a valid hostname")
+            _append_unique(hosts, res_host, f"{res_host}:*")
+            _append_unique(origins, f"https://{res_host}", f"https://{res_host}:*")
+            if parsed_res.scheme == "http":
+                _append_unique(origins, f"http://{res_host}", f"http://{res_host}:*")
+
+    resolved_metadata_url = metadata_url
+    if resolved_metadata_url is None and issuer and not demo:
+        base = _base_url(resolved_resource)
+        resolved_metadata_url = f"{base}/.well-known/oauth-protected-resource{_resource_path(resolved_resource)}"
 
     starlette_app = mcp_server.streamable_http_app(
         json_response=True,
@@ -224,11 +332,12 @@ def create_http_app(
         auth_provider=resolved_provider,
         health=probe,
         demo=demo,
-        bearer_token=bearer_token,
+        bearer_token=validated_bearer,
         allow_anonymous_local=allow_anonymous_local,
-        resource=resource,
+        allow_weak_bearer_token=allow_weak_bearer_token,
+        resource=resolved_resource,
         issuer=issuer,
-        metadata_url=metadata_url,
+        metadata_url=resolved_metadata_url,
     )
 
 

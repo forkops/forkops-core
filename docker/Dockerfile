@@ -16,7 +16,11 @@ COPY ui/dist ./ui/dist
 COPY fixtures/fairharbor ./fixtures/fairharbor
 COPY docker ./docker
 
-RUN pip install --no-cache-dir .
+RUN pip install --no-cache-dir . \
+    && useradd --create-home --uid 10001 forkops \
+    && chown -R forkops:forkops /app
+
+USER forkops
 
 EXPOSE 8080
 

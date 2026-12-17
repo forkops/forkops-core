@@ -246,9 +246,10 @@ def test_http_discovery_health_and_fail_closed_401_auth():
         create_http_app(demo=False)
 
     # 1. Authenticated Bearer HTTP server
+    valid_token = "super-secret-local-token-0123456789abcdef"
     app = create_http_app(
         demo=False,
-        bearer_token="super-secret-local-token",
+        bearer_token=valid_token,
         resource="http://localhost:8080/mcp",
     )
 
@@ -302,9 +303,9 @@ def test_http_discovery_health_and_fail_closed_401_auth():
 
         # Query-string token -> strictly rejected with 401 even if header is valid!
         r_qs = client.post(
-            "/mcp?access_token=super-secret-local-token",
+            f"/mcp?access_token={valid_token}",
             json=mcp_req,
-            headers={"Authorization": "Bearer super-secret-local-token", "Accept": "application/json, text/event-stream"},
+            headers={"Authorization": f"Bearer {valid_token}", "Accept": "application/json, text/event-stream"},
         )
         assert r_qs.status_code == 401
 
@@ -312,7 +313,7 @@ def test_http_discovery_health_and_fail_closed_401_auth():
         r_ok = client.post(
             "/mcp",
             json=mcp_req,
-            headers={"Authorization": "Bearer super-secret-local-token", "Accept": "application/json, text/event-stream"},
+            headers={"Authorization": f"Bearer {valid_token}", "Accept": "application/json, text/event-stream"},
         )
         assert r_ok.status_code == 200
         body = r_ok.json()
