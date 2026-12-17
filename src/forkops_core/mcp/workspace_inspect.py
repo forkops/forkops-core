@@ -17,6 +17,7 @@ from forkops_core.db.sql_query import (
 )
 from forkops_core.mcp.semantic_service import get_workspace_profile
 from forkops_core.mcp.sync_refresh import check_refresh_status
+from forkops_core.mcp.untrusted import attach_untrusted_boundary
 from forkops_core.packages.access import AccessDeniedError
 
 
@@ -436,6 +437,9 @@ def inspect_workspace(
     }
     if view_columns:
         out["view_columns"] = view_columns
+    untrusted_fields = ["custom_fields[].label", "custom_fields[].property_name", "distributions"]
     if include_samples and sample_deals:
         out["sample_deals"] = sample_deals
+        untrusted_fields.extend(["sample_deals[].name", "sample_deals[].owner_email", "sample_deals[].stage"])
+    attach_untrusted_boundary(out, fields=untrusted_fields)
     return out

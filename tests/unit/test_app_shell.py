@@ -17,9 +17,9 @@ from forkops_core.mcp import app_shell
 def test_app_shell_bundle_budgets_and_dual_sha256_banner():
     app_bytes = len(app_shell.SCRIPT.encode("utf-8"))
     viz_bytes = len(app_shell.VIZ_SCRIPT.encode("utf-8"))
-    assert app_bytes <= 465_000, f"forkops-app.js exceeded budget: {app_bytes}"
+    assert app_bytes <= 468_000, f"forkops-app.js exceeded budget: {app_bytes}"
     assert viz_bytes <= 108_000, f"forkops-viz.js exceeded budget: {viz_bytes}"
-    assert app_bytes + viz_bytes <= 565_000
+    assert app_bytes + viz_bytes <= 568_000
 
     banner = re.match(
         r"^/\* forkops-inner-sha256:([A-Za-z0-9+/=]{43,44}) \*/"

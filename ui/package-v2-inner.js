@@ -725,12 +725,19 @@ const isArr = Array.isArray;
       }
       if (typeof Range !== 'undefined') blockM(Range.prototype, 'createContextualFragment');
       if (typeof DOMImplementation !== 'undefined') blockM(DOMImplementation.prototype, 'createHTMLDocument');
-      if (typeof Element !== 'undefined') { blockM(Element.prototype, 'insertAdjacentHTML setHTMLUnsafe'); blockA(Element.prototype, 'outerHTML'); }
-      if (typeof ShadowRoot !== 'undefined') blockM(ShadowRoot.prototype, 'setHTMLUnsafe');
+      if (typeof Element !== 'undefined') { blockM(Element.prototype, 'insertAdjacentHTML setHTMLUnsafe'); blockA(Element.prototype, 'outerHTML innerHTML'); }
+      if (typeof HTMLElement !== 'undefined' && Object.hasOwn(HTMLElement.prototype || {}, 'innerHTML')) blockA(HTMLElement.prototype, 'outerHTML innerHTML');
+      if (typeof ShadowRoot !== 'undefined') { blockM(ShadowRoot.prototype, 'setHTMLUnsafe'); blockA(ShadowRoot.prototype, 'innerHTML'); }
       if (typeof Node !== 'undefined') blockM(Node.prototype, 'getRootNode');
       if (typeof HTMLIFrameElement !== 'undefined') { blockA(HTMLIFrameElement.prototype, 'srcdoc contentWindow contentDocument'); blockM(HTMLIFrameElement.prototype, 'getSVGDocument'); }
       if (typeof UIEvent !== 'undefined') blockA(UIEvent.prototype, 'view');
-      for (const g of ['DOMParser', 'Reflect']) if (g in window) def(window, g, { value: undefined, writable: false });
+      for (const g of 'DOMParser Reflect RTCPeerConnection webkitRTCPeerConnection mozRTCPeerConnection RTCDataChannel WebTransport'.split(' ')) {
+        for (const t of [window, typeof globalThis !== 'undefined' ? globalThis : null]) {
+          if (!t) continue;
+          try { delete t[g]; } catch {}
+          def(t, g, { value: undefined, writable: false });
+        }
+      }
     } catch {}
   }
 

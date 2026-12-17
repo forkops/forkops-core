@@ -19,6 +19,7 @@ from starlette.responses import JSONResponse
 from forkops_core.auth.local import LocalSingleTenantAuthProvider
 from forkops_core.mcp.demo_memory import DemoMemoryAuthProvider
 from forkops_core.mcp.discovery import _base_url, _resource_path, discovery_response
+from forkops_core.mcp.executor import transport_mode_var
 from forkops_core.mcp.health import HealthProbe
 from forkops_core.mcp.server import actor_context_var, create_server
 from forkops_core.protocols.auth import AuthScopeProvider
@@ -333,9 +334,11 @@ class CoreHttpMiddleware:
             headers=[(k, v) for k, v in scope.get("headers", ()) if k.lower() != b"authorization"],
         )
         token = actor_context_var.set(actor)
+        transport_token = transport_mode_var.set("http")
         try:
             await self._app(clean_scope, receive, send)
         finally:
+            transport_mode_var.reset(transport_token)
             actor_context_var.reset(token)
 
 
