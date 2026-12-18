@@ -33,6 +33,7 @@ ALLOWED_READ_TABLES: frozenset[str] = frozenset({
     "sync_state",
     "sync_cursors",
     "deals",
+    "deal_versions",
     "companies",
     "products",
     "line_items",

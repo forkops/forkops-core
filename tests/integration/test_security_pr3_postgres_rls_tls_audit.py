@@ -64,12 +64,17 @@ def test_f07_f25_roles_schema_hardening_and_migration_version_tracking(pg_conn):
     assert pub_priv["q_usage"] is False
     assert pub_priv["int_usage"] is False
 
-    # schema_migrations tracks 0001..0003 and re-running apply_core_schema is a no-op
+    # schema_migrations tracks 0001..0004 and re-running apply_core_schema is a no-op
     versions = {
         r["version"]
         for r in pg_conn.execute("SELECT version FROM forkops_internal.schema_migrations").fetchall()
     }
-    assert {"0001_core_v1.sql", "0002_core_oauth_proxy.sql", "0003_core_roles_rls_audit.sql"}.issubset(versions)
+    assert {
+        "0001_core_v1.sql",
+        "0002_core_oauth_proxy.sql",
+        "0003_core_roles_rls_audit.sql",
+        "0004_bitemporal_deal_versions.sql",
+    }.issubset(versions)
     newly = apply_core_schema(pg_conn)
     assert newly == []
 
@@ -201,17 +206,17 @@ def test_f08_tenant_rls_enforces_isolation_independently_of_python(pg_conn):
             (tid, f"d-{tid.hex[:8]}", deal_name),
         )
 
-    # Confirm ENABLE + FORCE RLS is active on public.deals and oauth_proxy_tokens
+    # Confirm ENABLE + FORCE RLS is active on public.deals, deal_versions, and oauth_proxy_tokens
     rls_flags = pg_conn.execute(
         """
         SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity
         FROM pg_class c
         JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE (n.nspname = 'public' AND c.relname IN ('deals', 'forecast_submissions', 'forecast_config_audit_log'))
+        WHERE (n.nspname = 'public' AND c.relname IN ('deals', 'deal_versions', 'forecast_submissions', 'forecast_config_audit_log'))
            OR (n.nspname = 'forkops_internal' AND c.relname = 'oauth_proxy_tokens')
         """
     ).fetchall()
-    assert len(rls_flags) == 4
+    assert len(rls_flags) == 5
     for row in rls_flags:
         assert row["relrowsecurity"] is True, f"RLS not enabled on {row['relname']}"
         assert row["relforcerowsecurity"] is True, f"FORCE RLS not enabled on {row['relname']}"

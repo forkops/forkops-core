@@ -38,6 +38,10 @@ from forkops_core.connectors.hubspot.revops_objects import (
     normalize_pipeline_stages,
     normalize_product,
 )
+from forkops_core.connectors.sync.deal_versions import (
+    record_backfill_deal_versions,
+    sync_live_deal_versions_from_mirror,
+)
 from forkops_core.connectors.sync.history import (
     clear_pending_history,
     enqueue_pending_history,
@@ -456,6 +460,7 @@ class SyncEngine:
         # 2. Single atomic commit: rows + cursors + history + profile + bitemporal snapshot!
         #    If anything fails inside commit_cycle(), PostgreSQL rolls back EVERYTHING including sync_cursors.
         deals_deleted = 0
+        deleted_ids: set[str] = set()
         history_rev_count = 0
         snapshot_id: UUID | None = None
 
@@ -588,6 +593,25 @@ class SyncEngine:
                       AND is_default_pipeline IS DISTINCT FROM (COALESCE(NULLIF(btrim(pipeline_id), ''), 'default') = %s)
                     """,
                     (resolved_pipeline_id, self.store.team_id, resolved_pipeline_id),
+                )
+
+            # Dual-write source-agnostic bitemporal deal timeline (AC-PLT-40, Slice 1).
+            # Live changes run before history backfill so backfill trims strictly < earliest live valid_from.
+            sync_live_deal_versions_from_mirror(
+                self.store,
+                observed_at=started,
+                full=bool(reconcile),
+                changed_ids=[d["hubspot_id"] for d in deal_rows],
+                removed_ids=sorted(deleted_ids),
+                source_system=self.connector.connector_id,
+                basis="live",
+            )
+            if include_history and raw_history:
+                record_backfill_deal_versions(
+                    self.store,
+                    raw_history,
+                    recorded_at=started,
+                    source_system=self.connector.connector_id,
                 )
 
             if take_snapshot:

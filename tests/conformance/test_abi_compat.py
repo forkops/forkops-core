@@ -123,6 +123,7 @@ def test_all_abi_views_have_security_barrier_and_reader_cannot_touch_public(pg_c
     for schema_name, table in (
         ("public", "workspaces"),
         ("public", "deals"),
+        ("public", "deal_versions"),
         ("public", "goal_version_rows"),
         ("public", "package_runs"),
         ("public", "forecast_submissions"),

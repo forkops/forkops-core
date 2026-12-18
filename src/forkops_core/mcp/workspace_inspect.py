@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from typing import Any
 
 from forkops_core import ABI_VERSION
@@ -210,6 +211,7 @@ def inspect_workspace(
 
     view_columns: dict[str, list[str]] = {}
     sample_deals: list[dict[str, Any]] = []
+    live_tracking_since: str | None = None
 
     if getattr(reader, "conn", None) is not None:
         # Execute ALL counts, distributions, and samples strictly through ABI v1.0
@@ -245,6 +247,10 @@ def inspect_workspace(
                     "FROM v_deals GROUP BY 1 ORDER BY 2 DESC, 1 ASC LIMIT 10"
                 ),
             ),
+            QuerySpec(
+                name="live_tracking_since",
+                sql="SELECT MIN(valid_from) AS earliest FROM v_deal_timeline WHERE basis = 'live'",
+            ),
         ]
         if include_samples:
             specs.append(
@@ -278,6 +284,14 @@ def inspect_workspace(
         by_stage = {str(r["k"]): int(r["cnt"]) for r in q_results["by_stage"].rows}
         by_pipeline = {str(r["k"]): int(r["cnt"]) for r in q_results["by_pipeline"].rows}
         by_deal_type = {str(r["k"]): int(r["cnt"]) for r in q_results["by_deal_type"].rows}
+        raw_earliest = (q_results["live_tracking_since"].rows or [{}])[0].get("earliest")
+        if isinstance(raw_earliest, datetime):
+            dt_utc = raw_earliest.astimezone(UTC) if raw_earliest.tzinfo is not None else raw_earliest.replace(tzinfo=UTC)
+            live_tracking_since = dt_utc.isoformat()
+        elif isinstance(raw_earliest, str) and raw_earliest.strip():
+            parsed = datetime.fromisoformat(raw_earliest.strip().replace("Z", "+00:00"))
+            dt_utc = parsed.astimezone(UTC) if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+            live_tracking_since = dt_utc.isoformat()
 
         if include_samples:
             for d in q_results["sample_deals"].rows:
@@ -420,6 +434,7 @@ def inspect_workspace(
         "row_scope": dict(effective_scope),
         "semantic_profile": profile,
         "freshness": freshness,
+        "live_tracking_since": live_tracking_since,
         "counts": {
             "deals": deals_count,
             "companies": companies_count,
