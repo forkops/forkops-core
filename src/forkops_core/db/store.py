@@ -87,6 +87,18 @@ class Store:
             raise ValueError("A UUID team_id is required")
         self.conn = connection
         self.team_id = team_id
+        self._pin_tenant_context()
+
+    def _pin_tenant_context(self) -> None:
+        """Bind `forkops.team_id` on real Postgres connections so FORCE RLS isolates this worker/session."""
+        if not isinstance(self.conn, psycopg.Connection):
+            return
+        info = getattr(self.conn, "info", None)
+        status = getattr(info, "transaction_status", None)
+        if status == TransactionStatus.INERROR:
+            return
+        is_local = status == TransactionStatus.INTRANS
+        self.conn.execute("SELECT set_config('forkops.team_id', %s, %s)", (str(self.team_id), is_local))
 
     def ensure_workspace(self, *, name: str = "ForkOps Workspace", timezone: str = DEFAULT_TIMEZONE) -> None:
         canonical_tz = canonicalize_timezone(timezone)
