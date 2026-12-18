@@ -4,6 +4,16 @@ All notable changes to **ForkOps Core** (`forkops-core`) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-12-18
+
+### Added
+
+- **Open-Core Bitemporal Deal Timeline (Slice 1 · `AC-PLT-40`)**
+  - Added idempotent vanilla PostgreSQL 16+ migration `sql/0004_bitemporal_deal_versions.sql` introducing source-agnostic, change-only interval table `public.deal_versions` (`PRIMARY KEY (team_id, version_id)`, generated `tstzrange` `valid_during`, `recorded_at` system clock, soft-deletion `is_deleted`, 1-word provenance `basis` `'live' | 'backfill' | 'demo'`, GiST range index via `btree_gist`, least-privilege grants, and `ENABLE` + `FORCE ROW LEVEL SECURITY`).
+  - Appended fail-closed Read ABI v1.0 view `forkops_query.v_deal_timeline` (`security_barrier = true, security_invoker = false`, 36 columns) respecting `forkops.team_id` and Viewer `row_scope`, with `tstzrange` JSON serialization, `&&` range overlap support, and range helper allowlisting in `db/sql_query.py`.
+  - Added `src/forkops_core/connectors/sync/deal_versions.py` and wired atomic dual-write inside `SyncEngine.run_sync()` for live tracked-field changes (excluding noisy `custom_fields`), overnight deletion reconciliation (`is_deleted = true`), deal resurrection, and Day-1 `propertiesWithHistory` backfill trimmed strictly before earliest live capture.
+  - Surfaced canonical UTC ISO-8601 `live_tracking_since` in `inspect_workspace` alongside `v_deal_timeline` discovery with zero net-new MCP tools and zero breaking changes to existing snapshots or ForkOps 07 §9 acceptance numbers.
+
 ## [1.3.0] - 2026-12-17
 
 Comprehensive security remediation release hardening authentication, SQL/Postgres isolation, sandboxed MCP Apps, HubSpot connectors, CLI safety, CI/CD supply chain, and documentation truthfulness across 5 phases (#17, #18, #19, #20, #29).

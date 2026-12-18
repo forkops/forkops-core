@@ -19,6 +19,7 @@ import psycopg
 from psycopg import IsolationLevel, sql
 from psycopg.pq import TransactionStatus
 from psycopg.rows import dict_row
+from psycopg.types.range import Range
 
 from forkops_core.observability import connect_postgres
 
@@ -130,6 +131,19 @@ CANONICAL_VIEW_COLUMNS: dict[str, tuple[str, ...]] = {
         "display_name", "layer_depth", "layer_label", "recipient_email",
         "channel", "notification_kind", "trigger_source", "checkin_url",
         "status", "created_at", "dispatched_at",
+    ),
+    "v_deal_timeline": (
+        "source_system", "external_id", "hubspot_id",
+        "valid_from", "valid_to", "valid_during", "is_current",
+        "recorded_at", "is_deleted", "basis",
+        "dealname", "pipeline_id", "is_default_pipeline",
+        "dealstage_id", "dealstage", "stage_class", "stage_order",
+        "is_open", "is_closed_won", "is_closed_lost",
+        "amount", "effective_amount", "closedate", "createdate",
+        "fiscal_year", "fiscal_quarter", "fiscal_month",
+        "owner_id", "owner_email", "owner_name",
+        "dealtype", "forecast_category", "segment",
+        "primary_company_id", "revenue_fields", "is_excluded_deal_type",
     ),
 }
 
@@ -302,6 +316,8 @@ ALLOWED_FUNCTIONS: frozenset[str] = frozenset({
     "to_timestamp", "to_date", "to_char", "to_number",
     "justify_days", "justify_hours", "justify_interval", "timezone",
     "clock_timestamp", "statement_timestamp", "transaction_timestamp",
+    # Range helpers (for bitemporal tstzrange queries on v_deal_timeline)
+    "tstzrange", "isempty", "lower_inc", "upper_inc", "lower_inf", "upper_inf",
     # JSON / JSONB
     "to_json", "to_jsonb", "array_to_json", "row_to_json",
     "json_build_array", "jsonb_build_array", "json_build_object", "jsonb_build_object",
@@ -353,7 +369,7 @@ FORBIDDEN_TYPE_NAMES: frozenset[str] = frozenset({
 })
 
 TYPED_LITERAL_TYPES: frozenset[str] = frozenset({
-    "date", "time", "timestamp", "timestamptz", "interval",
+    "date", "time", "timestamp", "timestamptz", "tstzrange", "interval",
     "numeric", "decimal", "int", "int2", "int4", "int8",
     "integer", "bigint", "smallint", "real", "float4", "float8",
     "boolean", "bool", "text", "varchar", "char", "uuid", "json", "jsonb",
@@ -389,7 +405,7 @@ RESERVED_PRIMARY_KEYWORDS: frozenset[str] = frozenset({
 })
 
 TWO_CHAR_OPS = frozenset({
-    "::", "=>", ":=", "||", "<>", "!=", "<=", ">=", "->", "#>", "@>", "<@", "!~", "~*", "<<", ">>",
+    "::", "=>", ":=", "||", "<>", "!=", "<=", ">=", "->", "#>", "@>", "<@", "&&", "!~", "~*", "<<", ">>",
 })
 THREE_CHAR_OPS = frozenset({"->>", "#>>", "!~*"})
 SINGLE_CHAR_TOKENS = {
@@ -399,7 +415,7 @@ SINGLE_CHAR_TOKENS = {
     "+": "OP", "-": "OP", "*": "STAR", "/": "OP", "^": "OP",
     "=": "OP", "<": "OP", ">": "OP", "~": "OP", "&": "OP", "|": "OP", "#": "OP",
 }
-COMPARISON_OPS = frozenset({"=", "<>", "!=", "<", "<=", ">", ">=", "~", "~*", "!~", "!~*", "@>", "<@"})
+COMPARISON_OPS = frozenset({"=", "<>", "!=", "<", "<=", ">", ">=", "~", "~*", "!~", "!~*", "@>", "<@", "&&"})
 ADDITIVE_OPS = frozenset({"+", "-", "||", "->", "->>", "#>", "#>>", "&", "|", "#", "<<", ">>"})
 
 
@@ -452,6 +468,7 @@ _PG_OID_TYPES: dict[int, str] = {
     1700: "numeric",
     2950: "uuid",
     3802: "jsonb",
+    3910: "tstzrange",
 }
 
 
@@ -1770,7 +1787,25 @@ def _sanitize_json_value(value: Any) -> Any:
     return value
 
 
+def _format_range_bound(bound: Any) -> str:
+    if bound is None:
+        return ""
+    if isinstance(bound, (datetime, date, time)):
+        return bound.isoformat()
+    return str(bound)
+
+
+def _format_pg_range(value: Range[Any]) -> str:
+    if value.isempty:
+        return "empty"
+    left = "[" if value.lower_inc else "("
+    right = "]" if value.upper_inc else ")"
+    return f"{left}{_format_range_bound(value.lower)},{_format_range_bound(value.upper)}{right}"
+
+
 def _json_default(value: Any) -> Any:
+    if isinstance(value, Range):
+        return _format_pg_range(value)
     if isinstance(value, Decimal):
         if value.is_nan() or value.is_infinite():
             return None
