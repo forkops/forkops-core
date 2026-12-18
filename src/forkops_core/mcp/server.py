@@ -157,6 +157,8 @@ def _raise_tool_error(exc: BaseException) -> None:
         ),
     ):
         raise ToolError(str(exc)) from None
+    if isinstance(exc, PermissionError) and getattr(exc, "errno", None) is None:
+        raise ToolError(str(exc)) from None
     LOG.warning("Unhandled internal error in MCP tool (%s)", type(exc).__name__)
     raise ToolError("ForkOps internal error. Check server logs for details.") from None
 
