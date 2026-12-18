@@ -105,6 +105,19 @@ def test_f21_readyz_and_tool_errors_hide_internal_exception_details():
     with pytest.raises(ToolError, match="safe domain message"):
         _raise_tool_error(QueryError("safe domain message"))
 
+    # Domain PermissionError (errno=None, e.g. pluggable auth/permission gate) preserves message,
+    # while OS filesystem PermissionError (errno=13) is sanitized!
+    class _DomainGateError(PermissionError):
+        pass
+
+    with pytest.raises(ToolError, match="Connect your account"):
+        _raise_tool_error(_DomainGateError("Connect your account"))
+
+    with pytest.raises(ToolError) as os_ei:
+        _raise_tool_error(PermissionError(13, "Permission denied", "/etc/shadow"))
+    assert "/etc/shadow" not in str(os_ei.value)
+    assert "ForkOps internal error" in str(os_ei.value)
+
 
 # ---------------------------------------------------------------------------
 # F-22: run_package annotation & non-silent writer logging

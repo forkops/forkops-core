@@ -294,17 +294,35 @@ DECLARE
     'oauth_proxy_auth_codes',
     'oauth_proxy_tokens'
   ];
+  policy_roles text;
 BEGIN
+  -- Scope Core's tenant-isolation policy strictly to Core's own roles (plus a non-superuser
+  -- single-tenant owner running migrations) so downstream extensions adding per-user RLS
+  -- on separate roles are never OR-widened by a TO PUBLIC permissive policy.
+  SELECT COALESCE(string_agg(quote_ident(rolname), ', ' ORDER BY rolname), '')
+    INTO policy_roles
+    FROM pg_roles
+   WHERE rolname IN (
+           'forkops_migrator',
+           'forkops_worker',
+           'forkops_mcp_server',
+           'forkops_package_reader'
+         )
+      OR (rolname = current_user AND NOT rolsuper AND NOT rolbypassrls);
+
   FOREACH tbl IN ARRAY public_tables LOOP
     EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', tbl);
     EXECUTE format('ALTER TABLE public.%I FORCE ROW LEVEL SECURITY', tbl);
     EXECUTE format('DROP POLICY IF EXISTS forkops_tenant_isolation ON public.%I', tbl);
-    EXECUTE format(
-      'CREATE POLICY forkops_tenant_isolation ON public.%I FOR ALL '
-      'USING (team_id = NULLIF(pg_catalog.current_setting(''forkops.team_id'', true), '''')::uuid) '
-      'WITH CHECK (team_id = NULLIF(pg_catalog.current_setting(''forkops.team_id'', true), '''')::uuid)',
-      tbl
-    );
+    IF policy_roles <> '' THEN
+      EXECUTE format(
+        'CREATE POLICY forkops_tenant_isolation ON public.%I FOR ALL TO %s '
+        'USING (team_id = NULLIF(pg_catalog.current_setting(''forkops.team_id'', true), '''')::uuid) '
+        'WITH CHECK (team_id = NULLIF(pg_catalog.current_setting(''forkops.team_id'', true), '''')::uuid)',
+        tbl,
+        policy_roles
+      );
+    END IF;
   END LOOP;
 
   FOREACH tbl IN ARRAY internal_tables LOOP
@@ -312,12 +330,15 @@ BEGIN
       EXECUTE format('ALTER TABLE forkops_internal.%I ENABLE ROW LEVEL SECURITY', tbl);
       EXECUTE format('ALTER TABLE forkops_internal.%I FORCE ROW LEVEL SECURITY', tbl);
       EXECUTE format('DROP POLICY IF EXISTS forkops_tenant_isolation ON forkops_internal.%I', tbl);
-      EXECUTE format(
-        'CREATE POLICY forkops_tenant_isolation ON forkops_internal.%I FOR ALL '
-        'USING (team_id = NULLIF(pg_catalog.current_setting(''forkops.team_id'', true), '''')::uuid) '
-        'WITH CHECK (team_id = NULLIF(pg_catalog.current_setting(''forkops.team_id'', true), '''')::uuid)',
-        tbl
-      );
+      IF policy_roles <> '' THEN
+        EXECUTE format(
+          'CREATE POLICY forkops_tenant_isolation ON forkops_internal.%I FOR ALL TO %s '
+          'USING (team_id = NULLIF(pg_catalog.current_setting(''forkops.team_id'', true), '''')::uuid) '
+          'WITH CHECK (team_id = NULLIF(pg_catalog.current_setting(''forkops.team_id'', true), '''')::uuid)',
+          tbl,
+          policy_roles
+        );
+      END IF;
     END IF;
   END LOOP;
 END $$;

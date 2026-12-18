@@ -4,6 +4,36 @@ All notable changes to **ForkOps Core** (`forkops-core`) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-17
+
+Comprehensive security remediation release hardening authentication, SQL/Postgres isolation, sandboxed MCP Apps, HubSpot connectors, CLI safety, CI/CD supply chain, and documentation truthfulness across 5 phases (#17, #18, #19, #20, #29).
+
+### Security & Hardening
+
+- **Authentication, Identity, Confirmation & SQL/Input Bounds (#17 — `F-01`, `F-02`, `F-06`, `F-12`, `F-13`, `F-24`, `F-38`, `F-39`)**
+  - Enforced fail-closed `actor_email` / `actor_user_id` attribution on writes, actor-bound single-use write confirmation tokens (`confirm.py`), and HTTP auth failure rate limiting (`CoreHttpMiddleware`).
+  - Hardened OAuth 2.1 DCR proxy (`auth/oauth_proxy.py`): required `FORKOPS_OAUTH_ALLOWED_REDIRECT_DOMAINS` / HTTPS redirect validation, bounded DCR client registration, enforced 30-day absolute session cap, and atomic refresh-token replay revocation.
+  - Tightened SQL AST validator (`db/sql_query.py`) and numeric bounds (`MAX_FORECAST_AMOUNT < 1e14` matching `MAX_ABS_GOAL_AMOUNT`).
+- **Sandboxed UI, Prompt-Injection Defense & Build-Time Hash Pinning (#18 — `F-03`, `F-04`, `F-36`, `F-37`)**
+  - Added untrusted CRM data boundaries (`_untrusted_data_notice` / `_untrusted_fields`) across MCP tools, prompt-injection guidance in `STAGE1_INSTRUCTIONS`, and high-impact `workflow_prompt_diffs` / `custom_view_js_diffs` surfacing in `diff_package`.
+  - Added server-side `FORKOPS_ALLOW_CUSTOM_VIEW_JS` kill switch (defaults to `false` on HTTP/OIDC deployments, `true` in local `stdio` dev), hardened `syncModelContext` and `frameId` checks in `package-v2-shell.js`, and added `hardenRuntime()` in `package-v2-inner.js` blocking `RTCPeerConnection` / `WebTransport` and `innerHTML` / `outerHTML` / `insertAdjacentHTML`.
+  - Generated build-time pinned SHA-256 constants (`src/forkops_core/mcp/_bundle_hashes.py`) verified fail-closed at startup (`verify_bundle_integrity()`) and added real headless Chromium Playwright sandbox tests (`tests/integration/test_sandbox_playwright.py`) to CI.
+- **PostgreSQL Defense-in-Depth: 3-Role Model, RLS, Caps, TLS & Append-Only Audits (#19 — `F-07`, `F-08`, `F-09`, `F-14`, `F-17`, `F-25`)**
+  - Added `sql/0003_core_roles_rls_audit.sql` and `docker/init-roles.sql` provisioning 3 least-privilege runtime roles (`forkops_migrator`, `forkops_worker`, `forkops_mcp_server`), revoking `PUBLIC` privileges on `public`, verifying `forkops_package_reader` (`NOLOGIN NOSUPERUSER NOBYPASSRLS`), enabling `ENABLE` + `FORCE ROW LEVEL SECURITY` keyed on `forkops.team_id` across all 35 `public.*` and 4 `forkops_internal.oauth_proxy_*` tables, and protecting audit tables (`sync_audit_log`, `forecast_config_audit_log`) with `immutable_row()` triggers.
+  - Added checksum-tracked `forkops_internal.schema_migrations` under advisory lock and removed `apply_core_schema()` from the 300s `forkops-worker` polling loop (opt-in `--migrate-on-startup` / `FORKOPS_WORKER_AUTO_MIGRATE`).
+  - Pinned `standard_conforming_strings=on`, `work_mem='16MB'`, `temp_file_limit='64MB'`, and server-side named portal cursor row caps in `db/sql_query.py`, verified by a 160-query live PG 16 differential fuzz test.
+  - Defaulted all non-local Postgres hosts (`host`, `PGHOST`, `hostaddr`/`PGHOSTADDR`, multi-host CSV) in `observability/db_tls.py` to `sslmode=verify-full` (`sslrootcert=system` or `FORKOPS_PG_SSLROOTCERT`), rejecting insecure modes unless `FORKOPS_ALLOW_INSECURE_LOCAL_DB=true`.
+- **HubSpot Scopes/PII/Pagination, CLI Safety & Supply Chain (#20 — `F-10`, `F-11`, `F-15`, `F-16`, `F-18`, `F-29`)**
+  - Removed contacts, conversations, calling transcripts, and sales-email scopes from `scopes.json`; added `validate_oauth_scopes()` / `assert_valid_oauth_scopes()`.
+  - Blocked free-text `"string"` custom properties by default in `custom_fields.py`, dropped `hs_analytics_source_data_1`/`_2` and unused `products.description`, and added `FORKOPS_HUBSPOT_ALLOWED_CUSTOM_PROPERTIES` (`none` or explicit CSV allowlist still subject to PII token filtering).
+  - Added `MAX_PAGINATION_PAGES = 10_000` and repeated-cursor cycle detection across HubSpot pagination loops.
+  - Made untrusted package `tests/test_*.py` execution in `forkops test` strictly opt-in (`--run-package-tests`) with credential env scrubbing; enforced path-traversal validation in `spec_to_dir()` and `run_pull()`, and `https://` for remote `--api-url`.
+  - Pinned all GitHub Actions in `ci.yml`, `release.yml`, and new `codeql.yml` to immutable 40-char commit SHAs; added `permissions: contents: read`, release tag `origin/main` ancestry verification, `.github/dependabot.yml`, digest-pinned `docker/Dockerfile` with hash-verified `requirements.lock` (`--require-hashes`), and `HEALTHCHECK`.
+- **Low Findings & Documentation Truthfulness Sweep (#29 — `F-20`–`F-23`, `F-26`–`F-28`, `F-30`–`F-35`, `F-40`)**
+  - Capped `get_package_deals` (`hubspot_ids <= 500`, `offset <= 10_000`); sanitized `/readyz` and unexpected MCP tool errors; updated `run_package` annotations (`read_only_hint=False`) and logged writer audit failures instead of swallowing; rejected `demo=True` combined with any non-demo `auth_provider`.
+  - Made `FORKOPS_FEEDBACK=off` strictly block `forkops feedback --send` (exit code 2); tightened recipient email validation, locked `RESEND_API_URL` to `https://api.resend.com/...`, enforced unconditional SMTP TLS (`SMTPS` or mandatory `STARTTLS`), and restricted forecast hierarchy/notification domains to `FORKOPS_OIDC_ALLOWED_DOMAINS` when configured.
+  - Redacted DB passwords in `forkops init` output (`${DATABASE_URL}` in `.forkops/mcp-clients.json`), enforced `0700`/`0600` permissions on `.forkops/` and `forkops export`, required `--force` to overwrite existing dirs in `forkops pull`, added `--verify-lock`, fixed `forkops upgrade` 3-way merge baseline tracking (`.forkops/upstream_base.yaml`), removed broken `--draft` flags from all 4 `packages/*/AGENT.md`, and updated `SECURITY.md`, `README.md`, and `docs/self-hosting.md` to match code verbatim.
+
 ## [1.2.0] - 2026-12-17
 
 ### Added
