@@ -14,7 +14,9 @@ from forkops_core.connectors.hubspot.client import (
     COMPANY_B2B_PROPERTIES,
     DEAL_CORE_PROPERTIES,
     HISTORY_PROPERTIES,
+    MAX_PAGINATION_PAGES,
     AccountRateLimiter,
+    HubSpotError,
     HubSpotPermissionError,
     ReadOnlyHubSpot,
     parse_hubspot_timestamp,
@@ -111,7 +113,8 @@ class HubSpotConnector:
         if object_type == "companies":
             return COMPANY_B2B_PROPERTIES
         if object_type == "products":
-            return ("name", "hs_sku", "price", "hs_billing_period", "description", "hs_lastmodifieddate")
+            # F-11: Drop unused free-text products.description from HubSpot sync.
+            return ("name", "hs_sku", "price", "hs_billing_period", "hs_lastmodifieddate")
         if object_type == "line_items":
             return ("name", "quantity", "price", "amount", "discount", "hs_discount_percentage", "hs_billing_period", "hs_product_id", "hs_lastmodifieddate")
         if object_type == "quotes":
@@ -165,9 +168,17 @@ class HubSpotConnector:
             return
 
         after: str | None = None
+        seen_cursors: set[str] = set()
+        page_count = 0
         max_cur = cursor
         max_ts = since if since is not None else (parse_hubspot_timestamp(cursor) if cursor else None)
         while True:
+            page_count += 1
+            if page_count > MAX_PAGINATION_PAGES:
+                raise HubSpotError(
+                    f"HubSpot incremental search exceeded pagination safety cap ({MAX_PAGINATION_PAGES} pages)",
+                    endpoint=f"/crm/objects/2026-09/{object_type}/search",
+                )
             page = self.client.search_modified_objects(
                 object_type,
                 since_ms=since_ms,
@@ -175,7 +186,16 @@ class HubSpotConnector:
                 after=after,
             )
             records = list(page.get("results") or [])
-            after = ((page.get("paging") or {}).get("next") or {}).get("after")
+            next_after = ((page.get("paging") or {}).get("next") or {}).get("after")
+            if next_after is not None:
+                next_after = str(next_after)
+                if next_after in seen_cursors or next_after == after:
+                    raise HubSpotError(
+                        "HubSpot incremental search returned a repeated pagination cursor",
+                        endpoint=f"/crm/objects/2026-09/{object_type}/search",
+                    )
+                seen_cursors.add(next_after)
+            after = next_after
             page_cur, page_ts = _max_modified_ms(records)
             if page_ts is not None and (max_ts is None or page_ts > max_ts):
                 max_cur, max_ts = page_cur, page_ts

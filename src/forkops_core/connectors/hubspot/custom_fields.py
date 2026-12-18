@@ -1,14 +1,26 @@
-"""Non-PII HubSpot custom property filtering, value capping, and field catalog helpers.
+"""Structured HubSpot custom property filtering, value capping, and field catalog helpers (F-11).
 
-Strictly excludes personal contact PII, street addresses, phone numbers, free-text notes,
-transcripts, recordings, and secrets while permitting B2B company firmographics
-(`city`, `state`, `country`, `zip`/`postal_code`, `industry`, `numberofemployees`) and
-non-PII scalar deal activity rollups.
+Default policy blocks ALL free-text ``string`` custom properties (eliminating fields like
+``Champion``, ``Next Step``, or ``Decision Maker`` that commonly hold personal contact PII)
+and auto-syncs only structured non-free-text RevOps property types (``number``,
+``enumeration``, ``bool``/``boolean``, ``date``, ``datetime``) that pass the PII token
+exclusion filter, plus essential standard revenue fields (``hs_arr``, ``hs_acv``, ``hs_mrr``,
+``hs_tcv``, ``hs_analytics_source``) and allowlisted scalar deal activity rollups.
+
+Operators can override this behavior via ``FORKOPS_HUBSPOT_ALLOWED_CUSTOM_PROPERTIES``:
+- Unset / empty: default structured non-free-text RevOps mode.
+- ``none``: disable all custom property ingestion completely.
+- Comma-separated exact internal property names: strict explicit allowlist (may include
+  explicitly approved ``string`` properties).
+
+Note: HubSpot owner work emails and display names are synced separately via ``owners``
+into ``public.reps`` for quota, attribution, and forecast hierarchy scoping.
 """
 
 from __future__ import annotations
 
 import math
+import os
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -20,7 +32,9 @@ MAX_CUSTOM_PROPERTIES = 100
 MAX_VALUE_LENGTH = 500
 MAX_LABEL_LENGTH = 200
 
-ALLOWED_PROPERTY_TYPES = frozenset({"enumeration", "string", "number", "bool", "boolean", "date", "datetime"})
+# F-11: Free-text `string` properties are excluded by default; only structured non-free-text types auto-sync.
+ALLOWED_PROPERTY_TYPES = frozenset({"enumeration", "number", "bool", "boolean", "date", "datetime"})
+EXPLICIT_ALLOWLIST_PROPERTY_TYPES = ALLOWED_PROPERTY_TYPES | frozenset({"string"})
 EXCLUDED_FIELD_TYPES = frozenset({"textarea", "html", "file", "phonenumber"})
 _VALID_PROP_NAME_RE = re.compile(r"^[a-zA-Z0-9_]{1,128}\Z")
 _CAMEL_ACRONYM_RE = re.compile(r"([A-Z]+)([A-Z][a-z])")
@@ -115,6 +129,7 @@ def _tokenize(text: str) -> set[str]:
     return set(_TOKEN_RE.findall(spaced.lower()))
 
 
+# F-11: Essential standard revenue fields (hs_analytics_source_data_1/_2 removed as free-text risk).
 ESSENTIAL_STANDARD_PROPERTIES: dict[str, frozenset[str]] = {
     "deals": frozenset({
         "hs_arr",
@@ -122,8 +137,6 @@ ESSENTIAL_STANDARD_PROPERTIES: dict[str, frozenset[str]] = {
         "hs_mrr",
         "hs_tcv",
         "hs_analytics_source",
-        "hs_analytics_source_data_1",
-        "hs_analytics_source_data_2",
     }),
 }
 
@@ -136,8 +149,41 @@ _HIGH_SIGNAL_REVOPS_RE = re.compile(
 )
 
 
-def is_property_allowed(object_type: str, prop: Mapping[str, Any]) -> bool:
-    """Return True iff the HubSpot property schema passes ForkOps's zero-PII allowlist."""
+def parse_allowed_custom_properties(env: Mapping[str, str] | None = None) -> frozenset[str] | None:
+    """Parse ``FORKOPS_HUBSPOT_ALLOWED_CUSTOM_PROPERTIES`` operator override (F-11).
+
+    Returns:
+      - ``None`` when unset/blank (use default structured non-free-text RevOps mode).
+      - ``frozenset()`` when set to ``"none"`` (disable all custom property sync).
+      - ``frozenset[str]`` of exact internal property names when configured.
+    """
+    environ = os.environ if env is None else env
+    raw = environ.get("FORKOPS_HUBSPOT_ALLOWED_CUSTOM_PROPERTIES")
+    if raw is None or not raw.strip():
+        return None
+    cleaned = raw.strip()
+    if cleaned.lower() == "none":
+        return frozenset()
+    names: set[str] = set()
+    for part in cleaned.split(","):
+        prop = part.strip()
+        if not prop:
+            continue
+        if not _VALID_PROP_NAME_RE.fullmatch(prop):
+            raise ValueError(
+                f"Invalid property name {prop!r} in FORKOPS_HUBSPOT_ALLOWED_CUSTOM_PROPERTIES"
+            )
+        names.add(prop)
+    return frozenset(names)
+
+
+def is_property_allowed(
+    object_type: str,
+    prop: Mapping[str, Any],
+    *,
+    explicit_allowlist: frozenset[str] | None = None,
+) -> bool:
+    """Return True iff the HubSpot property schema passes ForkOps's structured property filter (F-11)."""
     name = str(prop.get("name") or "").strip()
     if not name or not _VALID_PROP_NAME_RE.fullmatch(name):
         return False
@@ -148,7 +194,25 @@ def is_property_allowed(object_type: str, prop: Mapping[str, Any]) -> bool:
 
     ptype = str(prop.get("type") or "").strip().lower()
     ftype = str(prop.get("fieldType") or "").strip().lower()
-    if ptype not in ALLOWED_PROPERTY_TYPES or ftype in EXCLUDED_FIELD_TYPES:
+    if ftype in EXCLUDED_FIELD_TYPES:
+        return False
+
+    if explicit_allowlist is not None:
+        if name not in explicit_allowlist:
+            return False
+        if ptype not in EXPLICIT_ALLOWLIST_PROPERTY_TYPES:
+            return False
+        tokens = (
+            _tokenize(name)
+            | _tokenize(str(prop.get("label") or ""))
+            | _tokenize(str(prop.get("groupName") or ""))
+        )
+        if tokens & EXCLUDED_TOKENS:
+            return False
+        return True
+
+    # Default mode: strictly block free-text `string` custom properties.
+    if ptype not in ALLOWED_PROPERTY_TYPES:
         return False
 
     # Allowlisted scalar deal activity rollups bypass noise/note token blocks.
@@ -177,12 +241,26 @@ def select_safe_custom_properties(
     raw_properties: Sequence[Mapping[str, Any]],
     *,
     limit: int = MAX_CUSTOM_PROPERTIES,
+    env: Mapping[str, str] | None = None,
+    explicit_allowlist: frozenset[str] | None = None,
 ) -> tuple[CustomPropertySpec, ...]:
-    """Select up to `limit` non-PII properties, prioritizing essential & high-signal RevOps fields."""
+    """Select up to `limit` structured non-free-text RevOps properties (or explicit operator allowlist)."""
+    eff_allowlist = (
+        explicit_allowlist
+        if explicit_allowlist is not None
+        else parse_allowed_custom_properties(env)
+    )
+    if eff_allowlist is not None and not eff_allowlist:
+        return ()
+
     specs: list[CustomPropertySpec] = []
     seen: set[str] = set()
     for prop in raw_properties:
-        if not isinstance(prop, Mapping) or not is_property_allowed(object_type, prop):
+        if not isinstance(prop, Mapping) or not is_property_allowed(
+            object_type,
+            prop,
+            explicit_allowlist=eff_allowlist,
+        ):
             continue
         name = str(prop["name"]).strip()
         if name in seen:
