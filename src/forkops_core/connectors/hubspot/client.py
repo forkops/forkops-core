@@ -53,6 +53,7 @@ COMPANY_B2B_PROPERTIES = (
 
 HISTORY_PROPERTIES = ("dealstage", "amount", "closedate", "hubspot_owner_id", "pipeline")
 HISTORY_BATCH_SIZE = 50
+MAX_PAGINATION_PAGES = 10_000
 
 GOAL_TARGET_PROPERTIES = (
     "hs_goal_name",
@@ -423,18 +424,37 @@ class ReadOnlyHubSpot:
         currency = validate_currency_code(data.get("companyCurrency"))
         return pid, tz, currency
 
-    def owners(self) -> list[dict[str, Any]]:
+    def owners(self, *, max_pages: int = MAX_PAGINATION_PAGES) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
         after: str | None = None
+        seen_cursors: set[str] = set()
+        pages = 0
+        page_cap = max(1, int(max_pages))
         while True:
+            pages += 1
+            if pages > page_cap:
+                raise HubSpotError(
+                    f"HubSpot owners pagination exceeded max_pages ({page_cap})",
+                    reason="pagination_limit",
+                    endpoint=f"/crm/owners/{HUBSPOT_API_VERSION}",
+                )
             params: dict[str, Any] = {"limit": 500}
             if after:
                 params["after"] = after
             data = self.request("GET", f"/crm/owners/{HUBSPOT_API_VERSION}", params=params)
             out.extend(data.get("results") or [])
-            after = ((data.get("paging") or {}).get("next") or {}).get("after")
-            if not after:
+            next_after = ((data.get("paging") or {}).get("next") or {}).get("after")
+            if not next_after:
                 break
+            cursor_str = str(next_after)
+            if cursor_str in seen_cursors:
+                raise HubSpotError(
+                    "HubSpot owners pagination repeated a previous cursor",
+                    reason="pagination_cycle",
+                    endpoint=f"/crm/owners/{HUBSPOT_API_VERSION}",
+                )
+            seen_cursors.add(cursor_str)
+            after = cursor_str
         return out
 
     def pipelines(self) -> list[dict[str, Any]]:
@@ -454,11 +474,23 @@ class ReadOnlyHubSpot:
         properties: Sequence[str] = (),
         associations: Sequence[str] = (),
         limit: int = 100,
+        max_pages: int = MAX_PAGINATION_PAGES,
     ) -> Iterator[tuple[list[dict[str, Any]], bool]]:
         if object_type not in ALL_SYNC_OBJECTS:
             raise ReadOnlyViolationError(f"Unsupported object type: {object_type!r}")
         after: str | None = None
+        seen_cursors: set[str] = set()
+        pages = 0
+        page_cap = max(1, int(max_pages))
+        endpoint = f"/crm/objects/{HUBSPOT_API_VERSION}/{object_type}"
         while True:
+            pages += 1
+            if pages > page_cap:
+                raise HubSpotError(
+                    f"HubSpot {object_type} pagination exceeded max_pages ({page_cap})",
+                    reason="pagination_limit",
+                    endpoint=endpoint,
+                )
             params: dict[str, Any] = {"limit": min(100, max(1, int(limit)))}
             if properties:
                 params["properties"] = ",".join(properties)
@@ -466,11 +498,20 @@ class ReadOnlyHubSpot:
                 params["associations"] = ",".join(associations)
             if after:
                 params["after"] = after
-            data = self.request("GET", f"/crm/objects/{HUBSPOT_API_VERSION}/{object_type}", params=params)
-            after = ((data.get("paging") or {}).get("next") or {}).get("after")
-            yield list(data.get("results") or []), bool(after)
-            if not after:
+            data = self.request("GET", endpoint, params=params)
+            next_after = ((data.get("paging") or {}).get("next") or {}).get("after")
+            yield list(data.get("results") or []), bool(next_after)
+            if not next_after:
                 break
+            cursor_str = str(next_after)
+            if cursor_str in seen_cursors:
+                raise HubSpotError(
+                    f"HubSpot {object_type} pagination repeated a previous cursor",
+                    reason="pagination_cycle",
+                    endpoint=endpoint,
+                )
+            seen_cursors.add(cursor_str)
+            after = cursor_str
 
     def list_objects(
         self,
@@ -479,6 +520,7 @@ class ReadOnlyHubSpot:
         properties: Sequence[str] = (),
         associations: Sequence[str] = (),
         limit: int = 100,
+        max_pages: int = MAX_PAGINATION_PAGES,
     ) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
         for page_records, _ in self.iter_object_pages(
@@ -486,6 +528,7 @@ class ReadOnlyHubSpot:
             properties=properties,
             associations=associations,
             limit=limit,
+            max_pages=max_pages,
         ):
             out.extend(page_records)
         return out
@@ -546,19 +589,39 @@ class ReadOnlyHubSpot:
             results.extend(data.get("results") or [])
         return results
 
-    def goal_targets(self) -> list[dict[str, Any]]:
+    def goal_targets(self, *, max_pages: int = MAX_PAGINATION_PAGES) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
         after: str | None = None
+        seen_cursors: set[str] = set()
+        pages = 0
+        page_cap = max(1, int(max_pages))
+        endpoint = f"/crm/objects/{HUBSPOT_API_VERSION}/goal_targets"
         while True:
+            pages += 1
+            if pages > page_cap:
+                raise HubSpotError(
+                    f"HubSpot goal_targets pagination exceeded max_pages ({page_cap})",
+                    reason="pagination_limit",
+                    endpoint=endpoint,
+                )
             params: dict[str, Any] = {
                 "limit": 100,
                 "properties": ",".join(GOAL_TARGET_PROPERTIES),
             }
             if after:
                 params["after"] = after
-            data = self.request("GET", f"/crm/objects/{HUBSPOT_API_VERSION}/goal_targets", params=params)
+            data = self.request("GET", endpoint, params=params)
             out.extend(data.get("results") or [])
-            after = ((data.get("paging") or {}).get("next") or {}).get("after")
-            if not after:
+            next_after = ((data.get("paging") or {}).get("next") or {}).get("after")
+            if not next_after:
                 break
+            cursor_str = str(next_after)
+            if cursor_str in seen_cursors:
+                raise HubSpotError(
+                    "HubSpot goal_targets pagination repeated a previous cursor",
+                    reason="pagination_cycle",
+                    endpoint=endpoint,
+                )
+            seen_cursors.add(cursor_str)
+            after = cursor_str
         return out

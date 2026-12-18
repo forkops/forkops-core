@@ -40,13 +40,10 @@
   },
   "accepted_legacy": [
     "account-info.security.read",
-    "conversations.read",
-    "crm.extensions_calling_transcripts.read",
     "crm.lists.read",
     "crm.objects.appointments.read",
     "crm.objects.carts.read",
     "crm.objects.commercepayments.read",
-    "crm.objects.contacts.read",
     "crm.objects.courses.read",
     "crm.objects.custom.read",
     "crm.objects.feedback_submissions.read",
@@ -66,7 +63,6 @@
     "crm.schemas.appointments.read",
     "crm.schemas.carts.read",
     "crm.schemas.commercepayments.read",
-    "crm.schemas.contacts.read",
     "crm.schemas.courses.read",
     "crm.schemas.custom.read",
     "crm.schemas.invoices.read",
@@ -78,7 +74,6 @@
     "crm.schemas.tickets.read",
     "marketing.campaigns.read",
     "marketing.campaigns.revenue.read",
-    "sales-email-read",
     "settings.users.read",
     "settings.users.teams.read"
   ]

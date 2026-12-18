@@ -34,12 +34,14 @@ def run_up(
     compose_dst = root / "docker-compose.yml"
     env_example_dst = root / ".env.example"
     dockerfile_dst = root / "Dockerfile"
+    init_roles_dst = root / "init-roles.sql"
 
     created: list[str] = []
     for src_name, dst in (
         ("docker-compose.yml", compose_dst),
         (".env.example", env_example_dst),
         ("Dockerfile", dockerfile_dst),
+        ("init-roles.sql", init_roles_dst),
     ):
         src = src_docker / src_name
         if src.is_file() and _copy_if_missing(src, dst):

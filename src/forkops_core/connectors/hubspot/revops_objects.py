@@ -357,7 +357,7 @@ def normalize_product(
         "hs_sku": _clean_text(props.get("hs_sku"), max_len=128),
         "price": _parse_decimal(props.get("price")),
         "hs_billing_period": _clean_text(props.get("hs_billing_period"), max_len=64),
-        "description": _clean_text(props.get("description"), max_len=500),
+        "description": None,  # F-11: Drop unused free-text products.description (ABI column preserved as NULL).
         "custom_fields": extract_custom_fields(props, custom_specs),
         "synced_at": synced_at,
     }

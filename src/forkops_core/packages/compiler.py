@@ -43,6 +43,7 @@ PackageTier = Literal["L1", "L2", "L3"]
 
 _FRONTMATTER_RE = re.compile(r"^---\n(.*?)\n---\n?(.*)\Z", re.DOTALL)
 _SLUG_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}\Z", re.ASCII)
+_PACKAGE_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,127}\Z", re.ASCII)
 
 
 class _UniqueSafeLoader(yaml.SafeLoader):
@@ -373,6 +374,43 @@ def spec_to_dir(
     `workflows/`, and `AGENT.md` when provided) so user `tests/`, `engine/`, `.git/`,
     and custom files are preserved intact.
     """
+    clean_name = str(name or "").strip()
+    if not _PACKAGE_NAME_RE.fullmatch(clean_name):
+        raise CompileError(
+            f"Invalid package name {name!r}: must match {_PACKAGE_NAME_RE.pattern}"
+        )
+
+    # Pre-validate all file-naming identifiers BEFORE touching the filesystem (prevents path traversal).
+    queries_raw = spec.get("queries") or {}
+    if not isinstance(queries_raw, Mapping):
+        raise CompileError("Spec field 'queries' must be a mapping")
+    for qname in queries_raw:
+        if not isinstance(qname, str) or not QUERY_NAME_RE.fullmatch(qname):
+            raise CompileError(
+                f"Invalid query name {qname!r} in spec (must match {QUERY_NAME_RE.pattern})"
+            )
+
+    views = list(spec.get("views") or [])
+    for view in views:
+        if not isinstance(view, Mapping):
+            raise CompileError("Each entry in spec 'views' must be a mapping")
+        vid = str(view.get("id") or "")
+        if not VIEW_ID_RE.fullmatch(vid):
+            raise CompileError(
+                f"Invalid view id {vid!r} in spec (must match {VIEW_ID_RE.pattern})"
+            )
+
+    workflows = list(spec.get("workflows") or [])
+    for wf in workflows:
+        if not isinstance(wf, Mapping):
+            raise CompileError("Each entry in spec 'workflows' must be a mapping")
+        wid = str(wf.get("id") or "")
+        if not _SLUG_RE.fullmatch(wid):
+            raise CompileError(
+                f"Invalid workflow id {wid!r} in spec (must match {_SLUG_RE.pattern})"
+            )
+
+    name = clean_name
     target = Path(out_dir)
     target.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=f".forkops_stage_{name}_", dir=str(target.parent)))
@@ -393,8 +431,6 @@ def spec_to_dir(
     effective_requires.setdefault("core_abi", f">={ABI_VERSION},<2.0")
 
     try:
-        views = list(spec.get("views") or [])
-        workflows = list(spec.get("workflows") or [])
         manifest: dict[str, Any] = {
             "schema_version": int(spec.get("schema_version") or 2),
             "name": name,
@@ -428,30 +464,33 @@ def spec_to_dir(
         if workflows:
             manifest["workflow_order"] = [w["id"] for w in workflows]
 
-        (staging / "forkops.yaml").write_text(_dump_yaml(manifest), encoding="utf-8")
+        _assert_inside_root(staging, staging / "forkops.yaml").write_text(_dump_yaml(manifest), encoding="utf-8")
 
         if spec.get("config"):
-            (staging / "config.yaml").write_text(_dump_yaml(spec["config"]), encoding="utf-8")
+            _assert_inside_root(staging, staging / "config.yaml").write_text(_dump_yaml(spec["config"]), encoding="utf-8")
 
         if context_yaml:
-            (staging / "context.yaml").write_text(context_yaml.rstrip() + "\n", encoding="utf-8")
+            _assert_inside_root(staging, staging / "context.yaml").write_text(
+                context_yaml.rstrip() + "\n", encoding="utf-8"
+            )
 
-        queries = spec.get("queries") or {}
-        if queries:
-            qdir = staging / "queries"
+        if queries_raw:
+            qdir = _assert_inside_root(staging, staging / "queries")
             qdir.mkdir(parents=True, exist_ok=True)
-            for qname, qdef in sorted(queries.items()):
+            for qname, qdef in sorted(queries_raw.items()):
+                sql_path = _assert_inside_root(staging, qdir / f"{qname}.sql")
                 if isinstance(qdef, str):
-                    (qdir / f"{qname}.sql").write_text(qdef.rstrip() + "\n", encoding="utf-8")
+                    sql_path.write_text(qdef.rstrip() + "\n", encoding="utf-8")
                 elif isinstance(qdef, Mapping):
                     sql_text = str(qdef.get("sql") or "").rstrip()
-                    (qdir / f"{qname}.sql").write_text(sql_text + "\n", encoding="utf-8")
+                    sql_path.write_text(sql_text + "\n", encoding="utf-8")
                     meta = {k: v for k, v in qdef.items() if k != "sql"}
                     if meta:
-                        (qdir / f"{qname}.yaml").write_text(_dump_yaml(meta), encoding="utf-8")
+                        meta_path = _assert_inside_root(staging, qdir / f"{qname}.yaml")
+                        meta_path.write_text(_dump_yaml(meta), encoding="utf-8")
 
         if views:
-            vdir = staging / "views"
+            vdir = _assert_inside_root(staging, staging / "views")
             vdir.mkdir(parents=True, exist_ok=True)
             for view in views:
                 vid = str(view["id"])
@@ -461,17 +500,18 @@ def spec_to_dir(
                     if isinstance(vcopy.get(key), str) and vcopy[key]:
                         extracted_assets[fname] = vcopy.pop(key)
                 if extracted_assets:
-                    sdir = vdir / "sandbox" / vid
+                    sdir = _assert_inside_root(staging, vdir / "sandbox" / vid)
                     sdir.mkdir(parents=True, exist_ok=True)
                     for fname, content in extracted_assets.items():
-                        (sdir / fname).write_text(content, encoding="utf-8")
-                (vdir / f"{vid}.yaml").write_text(_dump_yaml(vcopy), encoding="utf-8")
+                        _assert_inside_root(staging, sdir / fname).write_text(content, encoding="utf-8")
+                _assert_inside_root(staging, vdir / f"{vid}.yaml").write_text(_dump_yaml(vcopy), encoding="utf-8")
 
         if workflows:
-            wdir = staging / "workflows"
+            wdir = _assert_inside_root(staging, staging / "workflows")
             wdir.mkdir(parents=True, exist_ok=True)
             for wf in workflows:
-                (wdir / f"{wf['id']}.md").write_text(_render_workflow_markdown(wf), encoding="utf-8")
+                wf_path = _assert_inside_root(staging, wdir / f"{wf['id']}.md")
+                wf_path.write_text(_render_workflow_markdown(wf), encoding="utf-8")
 
         tier = classify_package_tier(spec, has_engine_py=False)
         spec_sha = compute_spec_sha256(spec)
@@ -483,10 +523,10 @@ def spec_to_dir(
             "tier": tier,
             "compiled_spec_sha256": spec_sha,
         }
-        (staging / "forkops.lock").write_text(_dump_yaml(lock_doc), encoding="utf-8")
+        _assert_inside_root(staging, staging / "forkops.lock").write_text(_dump_yaml(lock_doc), encoding="utf-8")
 
         if agent_md:
-            (staging / "AGENT.md").write_text(agent_md.rstrip() + "\n", encoding="utf-8")
+            _assert_inside_root(staging, staging / "AGENT.md").write_text(agent_md.rstrip() + "\n", encoding="utf-8")
 
         if target.exists() and target.is_dir():
             # Surgical in-place update: replace managed spec files/dirs without touching `.git/`, `tests/`, `engine/`, etc.

@@ -12,6 +12,7 @@ import sys
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 from uuid import UUID
 
 import httpx
@@ -38,6 +39,79 @@ from forkops_core.packages.verifier import compile_and_verify
 from forkops_core.paths import builtin_packages_dir
 
 _FORK_SLUG_RE = re.compile(r"^[a-z][a-z0-9_]{0,127}\Z", re.ASCII)
+_PACKAGE_SLUG_RE = re.compile(r"^[a-z][a-z0-9_-]{0,127}\Z", re.ASCII)
+_LOCAL_API_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+_SCRUBBED_EXACT_ENV = frozenset({
+    "DATABASE_URL",
+    "TEST_DATABASE_URL",
+    "FORKOPS_API_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_TOKEN",
+    "PGPASS",
+    "PGPASSWORD",
+})
+_SCRUBBED_PREFIX_ENV = (
+    "HUBSPOT_",
+    "FORKOPS_MCP_BEARER",
+    "FORKOPS_OIDC_",
+    "RESEND_",
+    "SMTP_",
+    "AWS_",
+    "OPENAI_",
+    "ANTHROPIC_",
+    "GEMINI_",
+)
+_SCRUBBED_SUBSTR_ENV = (
+    "SECRET",
+    "TOKEN",
+    "PASSWORD",
+    "PASSWD",
+    "API_KEY",
+    "PRIVATE_KEY",
+    "ACCESS_KEY",
+    "CREDENTIAL",
+    "AUTH",
+    "DSN",
+    "COOKIE",
+    "SESSION",
+)
+
+
+def validate_api_url(api_url: str) -> str:
+    """Validate `--api-url`: require `https://` for remote hosts (`http://` allowed only for loopback)."""
+    raw = str(api_url or "").strip()
+    parsed = urlparse(raw)
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower()
+    if not host:
+        raise ValueError(f"Invalid --api-url {api_url!r}: missing hostname.")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("Invalid --api-url: embedded URL credentials are forbidden.")
+    if scheme == "https":
+        return raw.rstrip("/")
+    if scheme == "http" and host in _LOCAL_API_HOSTS:
+        return raw.rstrip("/")
+    raise ValueError(
+        f"Refusing insecure --api-url {api_url!r}: remote API URLs must use https:// "
+        "(plain http:// is permitted only for localhost/127.0.0.1/::1)."
+    )
+
+
+def _scrubbed_package_test_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
+    """Strip credentials, tokens, and DB URLs before executing opt-in untrusted package pytest suites."""
+    source = os.environ if base_env is None else base_env
+    cleaned: dict[str, str] = {}
+    for key, val in source.items():
+        upper = key.upper()
+        if upper in _SCRUBBED_EXACT_ENV:
+            continue
+        if any(upper.startswith(prefix) for prefix in _SCRUBBED_PREFIX_ENV):
+            continue
+        if any(token in upper for token in _SCRUBBED_SUBSTR_ENV):
+            continue
+        cleaned[key] = val
+    return cleaned
 
 
 def _write_clean_fork(
@@ -123,7 +197,18 @@ def run_pull(
     """
     out = stream or sys.stdout
     slug = package.strip()
-    target = Path(out_dir).resolve() / slug
+    if not _PACKAGE_SLUG_RE.fullmatch(slug):
+        print(
+            f"Error: invalid package slug {package!r} "
+            "(use lowercase letters, digits, underscores, or hyphens; start with a letter).",
+            file=sys.stderr,
+        )
+        return 2
+    base_dir = Path(out_dir).resolve()
+    target = (base_dir / slug).resolve()
+    if not target.is_relative_to(base_dir) or target == base_dir:
+        print(f"Error: package target path escapes output directory: {target}", file=sys.stderr)
+        return 2
 
     # 1. Official built-in package
     if slug in OFFICIAL_PACKAGE_NAMES:
@@ -154,36 +239,51 @@ def run_pull(
 
     # 2. Cloud CLI HTTP API (when api_url is configured)
     if api_url:
+        try:
+            safe_api_url = validate_api_url(api_url)
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
         token = (os.environ.get("FORKOPS_API_TOKEN") or "").strip()
         if not token:
             print("Error: FORKOPS_API_TOKEN is required to pull from a remote ForkOps API.", file=sys.stderr)
             return 2
-        url = f"{api_url.rstrip('/')}/api/cli/packages/{slug}"
+        url = f"{safe_api_url}/api/cli/packages/{slug}"
         params = {"version": version} if version else {}
-        resp = httpx.get(url, params=params, headers={"Authorization": f"Bearer {token}"}, timeout=30.0)
+        resp = httpx.get(
+            url,
+            params=params,
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=30.0,
+            follow_redirects=False,
+        )
         if resp.status_code != 200:
             print(f"Error pulling '{slug}' ({resp.status_code}): {resp.text[:240]}", file=sys.stderr)
             return 1
         payload = resp.json()
         upstream_ver = str(payload.get("version") or "v1")
-        if fork:
-            return _write_clean_fork(
-                upstream_slug=slug,
-                upstream_version=upstream_ver,
-                upstream_spec=dict(payload["definition"]),
-                fork_slug=fork,
-                out_dir=out_dir,
+        try:
+            if fork:
+                return _write_clean_fork(
+                    upstream_slug=slug,
+                    upstream_version=upstream_ver,
+                    upstream_spec=dict(payload["definition"]),
+                    fork_slug=fork,
+                    out_dir=out_dir,
+                    context_yaml=payload.get("context_yaml"),
+                    out=out,
+                )
+            spec_to_dir(
+                payload["definition"],
+                name=slug,
+                version=upstream_ver,
+                out_dir=target,
                 context_yaml=payload.get("context_yaml"),
-                out=out,
+                lock_manifest=payload.get("lock_manifest"),
             )
-        spec_to_dir(
-            payload["definition"],
-            name=slug,
-            version=upstream_ver,
-            out_dir=target,
-            context_yaml=payload.get("context_yaml"),
-            lock_manifest=payload.get("lock_manifest"),
-        )
+        except (PackageError, ValueError) as exc:
+            print(f"Error writing pulled package '{slug}': {exc}", file=sys.stderr)
+            return 1
         print(f"Pulled remote package '{slug}@{upstream_ver}' into {target}", file=out)
         return 0
 
@@ -243,7 +343,7 @@ def run_test(
     database_url: str | None = None,
     team_id: UUID | None = None,
     visual: bool = False,
-    run_pytest: bool = True,
+    run_pytest: bool = False,
     require_pytest: bool = False,
     stream: Any = None,
 ) -> int:
@@ -291,7 +391,15 @@ def run_test(
         print(f"PASS [Visual]: {vis_msg}", file=out)
 
     tests_dir = target / "tests"
-    if run_pytest and tests_dir.is_dir() and list(tests_dir.glob("test_*.py")):
+    if tests_dir.is_dir() and list(tests_dir.glob("test_*.py")):
+        if not run_pytest:
+            print(
+                "SKIP [package-tests]: executing package tests/test_*.py is opt-in by default "
+                "(4-Gate Verify passed). Pass --run-package-tests to run package Python tests "
+                "with a credential-scrubbed environment.",
+                file=out,
+            )
+            return 0
         if importlib.util.find_spec("pytest") is None:
             if require_pytest:
                 print(
@@ -302,11 +410,20 @@ def run_test(
                 return 1
             print(
                 "SKIP [pytest]: pytest is not installed in this Python environment "
-                "(4-Gate Verify passed). Install pytest (`pip install pytest`) or pass --no-pytest.",
+                "(4-Gate Verify passed). Install pytest (`pip install pytest`) or omit --run-package-tests.",
                 file=out,
             )
             return 0
-        proc = subprocess.run([sys.executable, "-m", "pytest", "-q", str(tests_dir)], check=False)
+        print(
+            f"WARN [package-tests]: executing arbitrary package Python tests under {tests_dir} "
+            "(credential environment variables scrubbed).",
+            file=out,
+        )
+        proc = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", str(tests_dir)],
+            env=_scrubbed_package_test_env(),
+            check=False,
+        )
         if proc.returncode != 0:
             return int(proc.returncode)
     return 0
@@ -333,7 +450,13 @@ def run_push(
 
     # Strict L1/L2 Cloud push boundary — MUST fail closed locally with exit code 2 BEFORE any network call!
     # Self-hosted PostgreSQL pushes (`--database-url` / `DATABASE_URL` without `--api-url`) allow L3 Python packages.
+    safe_api_url: str | None = None
     if api_url:
+        try:
+            safe_api_url = validate_api_url(api_url)
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
         try:
             assert_cloud_push_allowed(compiled)
         except CompileError as exc:
@@ -364,12 +487,12 @@ def run_push(
     }
 
     # Push to ForkOps Cloud CLI API when api_url is configured.
-    if api_url:
+    if safe_api_url:
         token = (os.environ.get("FORKOPS_API_TOKEN") or "").strip()
         if not token:
             print("Error: FORKOPS_API_TOKEN is required to push to ForkOps Cloud.", file=sys.stderr)
             return 2
-        url = f"{api_url.rstrip('/')}/api/cli/packages/{compiled.name}/push"
+        url = f"{safe_api_url}/api/cli/packages/{compiled.name}/push"
         resp = httpx.post(
             url,
             json={
@@ -381,6 +504,7 @@ def run_push(
             },
             headers={"Authorization": f"Bearer {token}"},
             timeout=30.0,
+            follow_redirects=False,
         )
         if resp.status_code not in {200, 201}:
             print(f"Error pushing '{compiled.name}' ({resp.status_code}): {resp.text[:240]}", file=sys.stderr)

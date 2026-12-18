@@ -63,8 +63,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_test.add_argument("--database-url", default=None, help="Optional PostgreSQL URL for live Gate-2 EXPLAIN.")
     p_test.add_argument("--team-id", default=None, help="Workspace UUID.")
     p_test.add_argument("--visual", action="store_true", help="Run optional Playwright visual check ([renderer] extra).")
-    p_test.add_argument("--pytest", action="store_true", help="Require pytest to be installed when <dir>/tests/ exists.")
-    p_test.add_argument("--no-pytest", action="store_true", help="Skip pytest discovery inside <dir>/tests/.")
+    p_test.add_argument(
+        "--run-package-tests",
+        action="store_true",
+        help="Opt in to executing Python tests under <dir>/tests/ (runs with credential env vars scrubbed).",
+    )
+    p_test.add_argument(
+        "--pytest",
+        action="store_true",
+        help="Opt in to executing <dir>/tests/ and fail if pytest is not installed.",
+    )
+    p_test.add_argument(
+        "--no-pytest",
+        action="store_true",
+        help="Skip pytest discovery inside <dir>/tests/ (default behavior).",
+    )
 
     # push
     p_push = sub.add_parser("push", help="Verify and push an L1/L2 package (blocks L3 locally with exit code 2).")
@@ -129,12 +142,13 @@ def main(argv: list[str] | None = None) -> int:
             api_url=args.api_url,
         )
     if args.command == "test":
+        run_pkg_pytest = bool(args.run_package_tests or args.pytest) and not bool(args.no_pytest)
         return run_test(
             pkg_dir=args.dir,
             database_url=args.database_url,
             team_id=_opt_uuid(args.team_id),
             visual=bool(args.visual),
-            run_pytest=not bool(args.no_pytest),
+            run_pytest=run_pkg_pytest,
             require_pytest=bool(args.pytest),
         )
     if args.command == "push":
