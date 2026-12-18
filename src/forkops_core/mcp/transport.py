@@ -228,6 +228,8 @@ class CoreHttpMiddleware:
         auth_rate_limit_max_failures: int = DEFAULT_AUTH_RATE_LIMIT_MAX_FAILURES,
         auth_rate_limit_window_seconds: float = DEFAULT_AUTH_RATE_LIMIT_WINDOW_SECONDS,
     ) -> None:
+        if demo and getattr(auth_provider, "provider_id", None) != "demo_memory":
+            raise ValueError("Cannot combine demo=True with a non-demo auth_provider (fail-closed).")
         self._app = mcp_app
         self._auth_provider = auth_provider
         self._health = health
@@ -363,6 +365,8 @@ def create_http_app(
     auth_rate_limit_window_seconds: float = DEFAULT_AUTH_RATE_LIMIT_WINDOW_SECONDS,
 ) -> CoreHttpMiddleware:
     """Create the hardened Streamable HTTP ASGI app for ForkOps Core or Cloud."""
+    if demo and auth_provider is not None and getattr(auth_provider, "provider_id", None) != "demo_memory":
+        raise ValueError("Cannot combine demo=True with a non-demo auth_provider (fail-closed).")
     resolved_provider: AuthScopeProvider
     if auth_provider is not None:
         resolved_provider = auth_provider

@@ -50,6 +50,54 @@ def _evaluate_spec_rows(
     return []
 
 
+def _resolve_base_upstream(
+    *,
+    target: Path,
+    lock_manifest: Mapping[str, Any] | None,
+    target_upstream: Mapping[str, Any],
+    base_upstream: Mapping[str, Any] | None = None,
+    base_spec_path: Path | str | None = None,
+    out: Any,
+) -> Mapping[str, Any]:
+    """Resolve the true 3-way merge baseline instead of unconditionally aliasing target_upstream (F-35)."""
+    if base_upstream is not None:
+        return dict(base_upstream)
+    if base_spec_path is not None:
+        p = Path(base_spec_path).resolve()
+        loaded = yaml.safe_load(p.read_text(encoding="utf-8"))
+        if not isinstance(loaded, Mapping):
+            raise ValueError(f"--base-spec must contain a YAML mapping: {p}")
+        return dict(loaded)
+    cached_base = target / ".forkops" / "upstream_base.yaml"
+    if cached_base.is_file():
+        loaded = yaml.safe_load(cached_base.read_text(encoding="utf-8"))
+        if isinstance(loaded, Mapping):
+            return dict(loaded)
+    upstream_meta = (lock_manifest or {}).get("upstream")
+    recorded_sha = (
+        str(upstream_meta.get("spec_sha256") or "").strip()
+        if isinstance(upstream_meta, Mapping)
+        else ""
+    )
+    target_sha = compute_spec_sha256(target_upstream)
+    if recorded_sha:
+        if recorded_sha == target_sha:
+            return target_upstream
+        print(
+            "WARN [upgrade]: upstream spec changed since fork creation "
+            f"({recorded_sha[:12]} -> {target_sha[:12]}) and .forkops/upstream_base.yaml is missing; "
+            "performing conservative 3-way merge against empty baseline so conflicting keys are surfaced.",
+            file=out,
+        )
+        return {}
+    print(
+        "WARN [upgrade]: legacy fork has no recorded upstream baseline (.forkops/upstream_base.yaml "
+        "or upstream.spec_sha256); run `forkops upgrade --apply` or pass --base-spec to anchor future 3-way merges.",
+        file=out,
+    )
+    return target_upstream
+
+
 def run_upgrade(
     *,
     pkg_dir: Path | str = ".",
@@ -57,6 +105,9 @@ def run_upgrade(
     database_url: str | None = None,
     team_id: UUID | None = None,
     yes: bool = False,
+    base_upstream: Mapping[str, Any] | None = None,
+    base_spec_path: Path | str | None = None,
+    target_upstream_override: Mapping[str, Any] | None = None,
     stream: Any = None,
 ) -> int:
     """Preview or apply a safe upstream package upgrade with exact Decimal numeric diffs."""
@@ -76,9 +127,23 @@ def run_upgrade(
         )
         return 2
 
-    target_upstream = load_official_spec(upstream_slug)
-    # Without an older cached upstream baseline, treat target_upstream keys unchanged by fork as base.
-    base_upstream = target_upstream
+    target_upstream = (
+        dict(target_upstream_override)
+        if target_upstream_override is not None
+        else load_official_spec(upstream_slug)
+    )
+    try:
+        resolved_base = _resolve_base_upstream(
+            target=target,
+            lock_manifest=compiled.lock_manifest,
+            target_upstream=target_upstream,
+            base_upstream=base_upstream,
+            base_spec_path=base_spec_path,
+            out=out,
+        )
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        print(f"Error loading upstream baseline: {exc}", file=sys.stderr)
+        return 2
 
     db_url = (database_url or os.environ.get("DATABASE_URL") or "").strip() or None
     if db_url:
@@ -89,7 +154,7 @@ def run_upgrade(
             actor = auth.resolve_actor()
             with auth.open_reader(actor) as reader:
                 preview = preview_upgrade(
-                    base_upstream=base_upstream,
+                    base_upstream=resolved_base,
                     current_fork=compiled.spec,
                     target_upstream=target_upstream,
                     evaluate_fn=lambda s: _evaluate_spec_rows(reader, upstream_slug, s),
@@ -98,7 +163,7 @@ def run_upgrade(
             pool.close()
     else:
         preview = preview_upgrade(
-            base_upstream=base_upstream,
+            base_upstream=resolved_base,
             current_fork=compiled.spec,
             target_upstream=target_upstream,
             evaluate_fn=None,
@@ -140,7 +205,10 @@ def run_upgrade(
     new_lock = {
         "lock_version": 1,
         "package": compiled.name,
-        "upstream": {"citation": f"{upstream_slug}@v1"},
+        "upstream": {
+            "citation": f"{upstream_slug}@v1",
+            "spec_sha256": compute_spec_sha256(target_upstream),
+        },
         "core_abi": ABI_VERSION,
         "tier": compiled.tier,
         "compiled_spec_sha256": compute_spec_sha256(report.validated_spec),
@@ -156,5 +224,11 @@ def run_upgrade(
         lock_manifest=new_lock,
     )
     (target / "forkops.lock").write_text(yaml.safe_dump(new_lock, sort_keys=False), encoding="utf-8")
+    meta_dir = target / ".forkops"
+    meta_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    (meta_dir / "upstream_base.yaml").write_text(
+        yaml.safe_dump(dict(target_upstream), sort_keys=False, allow_unicode=True),
+        encoding="utf-8",
+    )
     print(f"Applied upstream upgrade to {target} cleanly.", file=out)
     return 0

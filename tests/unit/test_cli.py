@@ -133,12 +133,27 @@ def test_cli_feedback_scrubber_and_show_before_send_gate():
     assert "[REDACTED_EMAIL]" in buf.getvalue()
     assert "[REDACTED_AMOUNT]" in buf.getvalue()
 
-    # 2. --send with declined human confirmation transmits ZERO network traffic.
+    # 2. --send with default FORKOPS_FEEDBACK=off fails closed (exit code 2, ZERO traffic).
+    rc_off = run_feedback(
+        kind="bug",
+        title="Blocked when off",
+        body="Body text",
+        send=True,
+        env={"FORKOPS_FEEDBACK": "off"},
+        prompt_fn=lambda _: "SEND",
+        post_fn=lambda url, **kw: posted.append({"url": url, **kw}),
+        stream=io.StringIO(),
+    )
+    assert rc_off == 2
+    assert posted == []
+
+    # 3. --send with FORKOPS_FEEDBACK=interactive and declined human confirmation transmits ZERO traffic.
     rc_cancel = run_feedback(
         kind="bug",
         title="Declined send",
         body="Body text",
         send=True,
+        env={"FORKOPS_FEEDBACK": "interactive"},
         prompt_fn=lambda _: "no",
         post_fn=lambda url, **kw: posted.append({"url": url, **kw}),
         stream=io.StringIO(),
@@ -146,7 +161,7 @@ def test_cli_feedback_scrubber_and_show_before_send_gate():
     assert rc_cancel == 0
     assert posted == []
 
-    # 3. --send with exact 'SEND' human confirmation transmits the scrubbed payload ONLY.
+    # 4. --send with FORKOPS_FEEDBACK=interactive and exact 'SEND' transmits the scrubbed payload ONLY.
     class _Resp:
         status_code = 201
 
@@ -160,6 +175,7 @@ def test_cli_feedback_scrubber_and_show_before_send_gate():
         body="Request from alice@example.com for $99,000 pipeline",
         send=True,
         endpoint="https://feedback.example/v1/reports",
+        env={"FORKOPS_FEEDBACK": "interactive"},
         prompt_fn=lambda _: "SEND",
         post_fn=_capture,
         stream=io.StringIO(),

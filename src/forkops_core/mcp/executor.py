@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import gzip
 import json
+import logging
 import os
 import re
 from collections.abc import Callable, Mapping, Sequence
@@ -1261,7 +1262,12 @@ def execute_package(
                 headline=headline,
             )
             run_id = str(rid)
-        except Exception:
+        except Exception as rec_exc:
+            logging.getLogger(__name__).warning(
+                "Failed to record package_runs entry for package=%s (%s)",
+                slug,
+                type(rec_exc).__name__,
+            )
             run_id = None
 
     # 4. Canonical model-facing structuredContent (100% parity between headless and UI modes, <= 120 KB).
@@ -1528,6 +1534,10 @@ def execute_workflow(
     )
 
 
+MAX_PACKAGE_DEAL_IDS = 500
+MAX_PACKAGE_DEALS_OFFSET = 10_000
+
+
 def get_package_deals(
     reader: Reader,
     *,
@@ -1537,6 +1547,12 @@ def get_package_deals(
     limit: int = 50,
 ) -> dict[str, Any]:
     """Return paginated, row-scoped Source Deals lineage records for the UI drawer."""
+    if hubspot_ids is not None and len(hubspot_ids) > MAX_PACKAGE_DEAL_IDS:
+        raise QueryError(f"hubspot_ids may contain at most {MAX_PACKAGE_DEAL_IDS} IDs per request.")
+    raw_offset = int(offset)
+    if raw_offset < 0 or raw_offset > MAX_PACKAGE_DEALS_OFFSET:
+        raise QueryError(f"offset must be between 0 and {MAX_PACKAGE_DEALS_OFFSET}.")
+
     rec = resolve_package_record(reader, package)
     deals_index, total_visible, _ = _build_deals_index(reader, rec["effective_row_scope"])
     if hubspot_ids:
@@ -1544,7 +1560,7 @@ def get_package_deals(
         rows = [deals_index[hid] for hid in wanted if hid in deals_index]
     else:
         rows = list(deals_index.values())
-    safe_offset = max(0, int(offset))
+    safe_offset = raw_offset
     safe_limit = max(1, min(200, int(limit)))
     page = rows[safe_offset : safe_offset + safe_limit]
     out_deals: dict[str, Any] = {

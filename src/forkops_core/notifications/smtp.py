@@ -9,7 +9,11 @@ from collections.abc import Callable, Mapping
 from email.message import EmailMessage
 from typing import Any
 
-from forkops_core.notifications.resend import is_valid_recipient_email, validate_checkin_url
+from forkops_core.notifications.resend import (
+    is_email_domain_allowed,
+    is_valid_recipient_email,
+    validate_checkin_url,
+)
 from forkops_core.protocols.notifications import DeliveryResult, NotificationChannel, NotificationDraft
 
 
@@ -39,11 +43,15 @@ class SmtpAdapter:
         validate_checkin_url(draft.checkin_url)
         if not is_valid_recipient_email(draft.recipient_address):
             return DeliveryResult(status="failed", reason="invalid_recipient")
+        if not is_email_domain_allowed(draft.recipient_address, self._env):
+            return DeliveryResult(status="failed", reason="recipient_domain_not_allowed")
 
         host = (self._env.get("FORKOPS_SMTP_HOST") or "").strip()
         sender = (self._env.get("FORKOPS_EMAIL_FROM") or "").strip()
         if not host or not sender:
             return DeliveryResult(status="skipped_unconfigured", reason="smtp_not_configured")
+        if "\r" in sender or "\n" in sender or "\r" in draft.subject or "\n" in draft.subject:
+            return DeliveryResult(status="failed", reason="invalid_header")
 
         try:
             port = int((self._env.get("FORKOPS_SMTP_PORT") or "587").strip())
@@ -53,7 +61,6 @@ class SmtpAdapter:
         username = (self._env.get("FORKOPS_SMTP_USER") or "").strip()
         password = self._env.get("FORKOPS_SMTP_PASSWORD") or ""
         use_ssl = (self._env.get("FORKOPS_SMTP_USE_SSL") or "").strip().lower() in {"1", "true", "yes"}
-        use_starttls = (self._env.get("FORKOPS_SMTP_STARTTLS") or "true").strip().lower() not in {"0", "false", "no"}
 
         msg = EmailMessage()
         msg["From"] = sender
@@ -74,8 +81,12 @@ class SmtpAdapter:
                 client = smtplib.SMTP(host, port, timeout=self._timeout)
 
             with client as server:
-                if not use_ssl and use_starttls and hasattr(server, "starttls"):
-                    server.starttls(context=ssl.create_default_context())
+                if not use_ssl:
+                    # F-28: Always enforce STARTTLS when not using implicit SMTPS (never allow plaintext downgrade).
+                    starttls_fn = getattr(server, "starttls", None)
+                    if not callable(starttls_fn):
+                        return DeliveryResult(status="failed", reason="smtp_tls_required")
+                    starttls_fn(context=ssl.create_default_context())
                 if username:
                     server.login(username, password)
                 server.send_message(msg)

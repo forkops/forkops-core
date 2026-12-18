@@ -5,8 +5,9 @@ Runs periodically from the ForkOps worker scheduler:
 2. Evaluates per-layer deadlines (`layer_schedules` or `default_layer_offset_hours`).
 3. Queues idempotent `due_soon`, `overdue`, and `stale_rollup` reminders in
    `public.forecast_notifications_ledger` (enforcing opt-out and per-cycle caps).
-4. Dispatches emails strictly out-of-transaction via the pluggable Resend adapter,
-   linking every recipient back to their standing Claude thread (or Week-1 Claude link).
+4. Dispatches emails strictly out-of-transaction via the configured NotificationChannelAdapter
+   (BYO Resend over HTTPS to `https://api.resend.com` or TLS-enforced SMTP), linking every
+   recipient back to their standing Claude thread (or Week-1 Claude link).
 """
 
 from __future__ import annotations
@@ -19,7 +20,10 @@ from uuid import UUID, uuid4
 
 import httpx
 
-from forkops_core.notifications.resend import ResendAdapter, is_valid_recipient_email
+from forkops_core.notifications.resend import (
+    ResendAdapter,
+    is_email_domain_allowed,
+)
 from forkops_core.notifications.smtp import SmtpAdapter
 from forkops_core.observability.logging import event
 from forkops_core.packages.official import import_official_engine
@@ -204,7 +208,7 @@ def evaluate_program_cadence(
     for nd in ordered:
         if nd.get("is_active") is False or nd.get("notifications_enabled") is False:
             continue
-        if not is_valid_recipient_email(nd.get("owner_email")):
+        if not is_email_domain_allowed(nd.get("owner_email")):
             continue
         nk = str(nd["node_key"])
         nid_s = str(nd["node_id"])

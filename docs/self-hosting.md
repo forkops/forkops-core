@@ -44,10 +44,10 @@ Claude.ai / ChatGPT / Claude Code / Codex
 | Control | Implementation |
 | --- | --- |
 | **Read-Only CRM Firewall** | `ReadOnlyHubSpot` allows only allowlisted `GET` and read-only `POST .../search` / `batch/read` paths; mutating methods raise `ReadOnlyViolationError` locally before any socket I/O. |
-| **Zero Personal Contact PII** | `/crm/objects/*/contacts*`, personal emails/phones/addresses, free-text notes, and transcripts are blocked at the HTTP firewall and custom property filter. |
-| **Non-Root Containers** | `docker/Dockerfile` runs as UID `10001` (`forkops`) with `access_log=False` on `forkops-mcp`. |
-| **Least-Privilege SQL ABI** | Package & MCP queries execute under `forkops_package_reader` with zero privileges on `public.*` or `forkops_internal.*`. |
-| **Sandboxed MCP App Shell** | Strict `default-src 'none'; connect-src 'none'`, dual SHA-256 script pinning, offline WOFF2 fonts, zero external fetches. |
+| **Zero Personal Contact PII** | `/crm/objects/*/contacts*`, conversations, transcripts, default free-text custom strings, and `products.description` are excluded; HubSpot owner work emails/names are synced into `public.reps` for attribution and scoping. Optional `FORKOPS_HUBSPOT_ALLOWED_CUSTOM_PROPERTIES` supports `none` or an exact CSV allowlist. |
+| **Non-Root Containers** | `docker/Dockerfile` uses digest-pinned `python:3.12-slim`, installs hash-verified `requirements.lock` (`--require-hashes`), runs as UID `10001` (`forkops`) with `access_log=False`, and includes a `HEALTHCHECK`. |
+| **3-Role PG RLS & Read ABI** | Separate `forkops_migrator`, `forkops_worker`, and `forkops_mcp_server` roles (`NOSUPERUSER NOBYPASSRLS`), `FORCE ROW LEVEL SECURITY` on tenant tables, append-only audit triggers, and `forkops_package_reader` over Read ABI v1.0 views with server-side row caps. |
+| **Sandboxed MCP App Shell** | Strict `default-src 'none'; connect-src 'none'`, build-time pinned dual SHA-256 script hashes verified at startup, runtime WebRTC/`innerHTML` hardening, offline WOFF2 fonts, and `FORKOPS_ALLOW_CUSTOM_VIEW_JS=false` by default in HTTP/OIDC mode. |
 | **Hashed OAuth 2.1 Storage** | Only SHA-256 hashes of client secrets, PKCE states, browser binding cookies, auth codes, 5-min access tokens, and 30-day rotating refresh tokens are stored in `forkops_internal.oauth_proxy_*`. Replayed refresh tokens immediately revoke the entire session family. |
 
 ---
@@ -63,18 +63,18 @@ Claude.ai / ChatGPT / Claude Code / Codex
    ```
 
 3. Set `FORKOPS_PG_SSLROOTCERT=/etc/ssl/certs/rds-global-bundle.pem` in both `forkops-mcp` and `forkops-worker`.
-   - When `FORKOPS_PG_SSLROOTCERT` is set and `FORKOPS_PG_SSLMODE` is unset, ForkOps Core automatically defaults to **`sslmode=verify-full`**, verifying both the AWS RDS CA chain and server hostname.
-4. Apply the idempotent vanilla PostgreSQL migrations (`sql/0001_core_v1.sql` and `sql/0002_core_oauth_proxy.sql`):
+   - All non-local PostgreSQL hosts automatically default to **`sslmode=verify-full`** (using `FORKOPS_PG_SSLROOTCERT` or `sslrootcert=system`); insecure modes (`disable`, `allow`, `prefer`) on remote hosts are rejected fail-closed unless `FORKOPS_ALLOW_INSECURE_LOCAL_DB=true` is explicitly set (intended strictly for local Docker Compose bridge networks).
+4. Apply the idempotent vanilla PostgreSQL migrations (`sql/0001_core_v1.sql`, `sql/0002_core_oauth_proxy.sql`, and `sql/0003_core_roles_rls_audit.sql`, tracked in `forkops_internal.schema_migrations` under an advisory lock) as your deploy-time migrator role (`forkops_migrator`):
 
    ```sh
-   export DATABASE_URL="postgresql://forkops:<STRONG_PASSWORD>@<rds-endpoint>:5432/forkops"
+   export DATABASE_URL="postgresql://forkops_migrator:<STRONG_PASSWORD>@<rds-endpoint>:5432/forkops"
    export FORKOPS_PG_SSLROOTCERT="/etc/ssl/certs/rds-global-bundle.pem"
    export FORKOPS_TEAM_ID="00000000-0000-0000-0000-000000000001"  # or your workspace UUID
 
    forkops init --postgres
    ```
 
-   (`forkops-worker` and the OAuth 2.1 proxy also apply Core migrations idempotently if run against a fresh database.)
+   Then configure runtime containers with their least-privilege roles (`forkops_worker` for `forkops-worker` and `forkops_mcp_server` for `forkops-mcp`). `forkops-worker` does not run schema migrations in its polling loop unless you explicitly pass `--migrate-on-startup` or set `FORKOPS_WORKER_AUTO_MIGRATE=true`.
 
 ---
 
@@ -165,7 +165,7 @@ Google Workspace does not support OAuth 2.1 Dynamic Client Registration natively
 
 | Environment Variable | Behavior |
 | --- | --- |
-| `FORKOPS_OIDC_ALLOWED_DOMAINS` | Optional comma-separated email domain allowlist (e.g., `example.com`). Fail-closed when set. |
+| `FORKOPS_OIDC_ALLOWED_DOMAINS` | Optional comma-separated email domain allowlist (e.g., `example.com`). Fail-closed for OIDC login, forecast hierarchy node emails, and outbound forecast email notifications when set. |
 | `FORKOPS_OIDC_ADMIN_EMAILS` | Comma-separated emails mapped to `owner` (full read/write, package authoring, all quotas/hierarchy). |
 | `FORKOPS_OIDC_OWNER_GROUPS` | Comma-separated IdP group names mapped to `owner`. |
 | `FORKOPS_OIDC_MEMBER_GROUPS` | Optional comma-separated IdP groups mapped to `member` when `FORKOPS_OIDC_DEFAULT_ROLE=viewer`. |
