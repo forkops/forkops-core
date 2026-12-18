@@ -262,11 +262,14 @@ def run_once(
     database_url: str,
     team_id: UUID,
     reconcile: bool = False,
+    apply_migrations: bool = False,
 ) -> None:
+    """Execute one sync pass. DDL migrations are NOT run during polling unless explicitly requested (F-07)."""
     auth = HubSpotPrivateAppAuth()
     with HubSpotConnector(team_id, auth) as connector:
         with connect_postgres(database_url, autocommit=True, row_factory=dict_row, connect_timeout=15) as conn:
-            apply_core_schema(conn)
+            if apply_migrations:
+                apply_core_schema(conn)
             store = Store(conn, team_id)
             with store.sync_lock():
                 SyncEngine(store, connector).run_sync(reconcile=reconcile)
@@ -353,6 +356,12 @@ def cli_main(argv: list[str] | None = None) -> int:
         default=os.environ.get("FORKOPS_WORKER_HEALTH_HOST") or "0.0.0.0",
         help="Bind host for optional worker health HTTP server (default: 0.0.0.0).",
     )
+    parser.add_argument(
+        "--migrate-on-startup",
+        action="store_true",
+        default=str(os.environ.get("FORKOPS_WORKER_AUTO_MIGRATE") or "").strip().lower() in {"1", "true", "yes", "on"},
+        help="Run schema migrations once at startup (env: FORKOPS_WORKER_AUTO_MIGRATE; default: false).",
+    )
     args = parser.parse_args(argv)
 
     configure_logging()
@@ -360,8 +369,12 @@ def cli_main(argv: list[str] | None = None) -> int:
     raw_tid = (os.environ.get("FORKOPS_TEAM_ID") or "").strip()
     team_id = UUID(raw_tid) if raw_tid else DEFAULT_LOCAL_TEAM_ID
 
+    if args.migrate_on_startup:
+        with connect_postgres(database_url, autocommit=True, row_factory=dict_row, connect_timeout=15) as mconn:
+            apply_core_schema(mconn)
+
     if args.once:
-        run_once(database_url=database_url, team_id=team_id, reconcile=args.reconcile)
+        run_once(database_url=database_url, team_id=team_id, reconcile=args.reconcile, apply_migrations=False)
         return 0
 
     health_port = _parse_health_port(args.health_port)

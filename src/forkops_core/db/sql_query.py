@@ -139,6 +139,8 @@ ROW_SCOPE_KEYS: frozenset[str] = frozenset({"owner_email", "segment", "pipeline_
 
 STATEMENT_TIMEOUT_MS = 3000
 LOCK_TIMEOUT_MS = 500
+WORK_MEM_LIMIT = "16MB"
+TEMP_FILE_LIMIT = "64MB"
 BATCH_DEADLINE_SECONDS = 12.0
 MAX_QUERIES_PER_BATCH = 12
 MAX_PACKAGE_QUERIES = 60
@@ -2142,6 +2144,9 @@ def execute_queries(
 
             conn.execute(f"SET LOCAL statement_timeout = '{STATEMENT_TIMEOUT_MS}ms'")
             conn.execute(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT_MS}ms'")
+            conn.execute("SET LOCAL standard_conforming_strings = on")
+            conn.execute(f"SET LOCAL work_mem = '{WORK_MEM_LIMIT}'")
+            conn.execute(f"SET LOCAL temp_file_limit = '{TEMP_FILE_LIMIT}'")
             if getattr(reader, "enforce_user_rls", False):
                 conn.execute("RESET ROLE")
             conn.execute(sql.SQL("SET LOCAL search_path = {}").format(sql.Identifier(ALLOWED_SCHEMA)))
@@ -2208,11 +2213,16 @@ def execute_queries(
                 sp_ident = sql.Identifier(f"q_{idx}")
                 t0 = perf_counter()
                 conn.execute(sql.SQL("SAVEPOINT {}").format(sp_ident))
+                cur = None
                 try:
+                    # F-17: Use a server-side portal cursor so PostgreSQL never materializes
+                    # or transfers more than (max_rows_per_query + 1) rows over the wire.
+                    cur = conn.cursor(name=f"forkops_q_{idx}")
+                    cur.itersize = max_rows_per_query + 1
                     if validated.parameters:
-                        cur = conn.execute(validated.exec_sql, bound)
+                        cur.execute(validated.exec_sql, bound)
                     else:
-                        cur = conn.execute(validated.exec_sql)
+                        cur.execute(validated.exec_sql)
 
                     raw_rows = cur.fetchmany(max_rows_per_query + 1)
                     if len(raw_rows) > max_rows_per_query:
@@ -2241,6 +2251,8 @@ def execute_queries(
                             "reduce row counts or selected columns"
                         )
                     combined_bytes += encoded_size + 1
+                    cur.close()
+                    cur = None
                     conn.execute(sql.SQL("RELEASE SAVEPOINT {}").format(sp_ident))
                     elapsed_ms = (perf_counter() - t0) * 1000.0
                     lineage_col = (

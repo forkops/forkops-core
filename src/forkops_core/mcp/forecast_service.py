@@ -477,6 +477,40 @@ def configure_forecast_program(
     elif is_real_pg_connection(reader.conn):
         conn = reader.conn
         cfg_patch = {"category_labels": validated_category_labels} if validated_category_labels is not None else {}
+        # F-14: Capture existing program/hierarchy snapshot for append-only audit log before mutation.
+        prev_prog_row = conn.execute(
+            """SELECT program_id, slug, title, pipeline_id, cadence, final_due_weekday,
+                      final_due_time_local, timezone, default_layer_offset_hours,
+                      business_days_only, primary_call_category, categories,
+                      hubspot_category_map, layer_schedules, config
+               FROM public.forecast_programs
+               WHERE team_id = %s AND slug = %s""",
+            (reader.team_id, slug),
+        ).fetchone()
+        before_snapshot: dict[str, Any] | None = None
+        if prev_prog_row is not None:
+            prev_nodes_rows = conn.execute(
+                """SELECT node_key, layer_depth, layer_label, node_type, display_name, owner_email, due_offset_hours
+                   FROM public.forecast_hierarchy_nodes
+                   WHERE team_id = %s AND program_id = %s AND is_active = true
+                   ORDER BY layer_depth ASC, node_key ASC""",
+                (reader.team_id, prev_prog_row["program_id"]),
+            ).fetchall()
+            before_snapshot = {
+                "program": {
+                    "slug": str(prev_prog_row["slug"]),
+                    "title": str(prev_prog_row["title"]),
+                    "cadence": str(prev_prog_row["cadence"]),
+                    "final_due_weekday": int(prev_prog_row["final_due_weekday"]),
+                    "final_due_time_local": str(prev_prog_row["final_due_time_local"]),
+                    "timezone": str(prev_prog_row["timezone"]),
+                    "default_layer_offset_hours": int(prev_prog_row["default_layer_offset_hours"]),
+                    "primary_call_category": str(prev_prog_row["primary_call_category"]),
+                    "layer_schedules": list(prev_prog_row.get("layer_schedules") or []),
+                },
+                "active_nodes": [dict(r) for r in prev_nodes_rows],
+            }
+
         row = conn.execute(
             """INSERT INTO public.forecast_programs
                  (team_id, slug, title, pipeline_id, cadence, final_due_weekday,
@@ -599,6 +633,56 @@ def configure_forecast_program(
                 (reader.team_id, pid),
             ).fetchall()
         ]
+        # F-14: Append immutable audit log entry for every forecast hierarchy / cadence update.
+        audit_action = "update_hierarchy" if validated_nodes is not None else "update_cadence"
+        if before_snapshot is None:
+            audit_action = "configure_program"
+        after_snapshot = {
+            "program": {
+                "slug": str(prog_rec["slug"]),
+                "title": str(prog_rec["title"]),
+                "cadence": str(prog_rec["cadence"]),
+                "final_due_weekday": int(prog_rec["final_due_weekday"]),
+                "final_due_time_local": str(prog_rec["final_due_time_local"]),
+                "timezone": str(prog_rec["timezone"]),
+                "default_layer_offset_hours": int(prog_rec["default_layer_offset_hours"]),
+                "primary_call_category": str(prog_rec["primary_call_category"]),
+                "layer_schedules": list(prog_rec.get("layer_schedules") or []),
+            },
+            "active_nodes": [
+                {
+                    "node_key": str(n["node_key"]),
+                    "layer_depth": int(n["layer_depth"]),
+                    "layer_label": str(n["layer_label"]),
+                    "node_type": str(n["node_type"]),
+                    "display_name": str(n["display_name"]),
+                    "owner_email": n.get("owner_email"),
+                    "due_offset_hours": int(n["due_offset_hours"]) if n.get("due_offset_hours") is not None else None,
+                }
+                for n in active_nodes
+            ],
+        }
+        audit_table = conn.execute(
+            "SELECT to_regclass('public.forecast_config_audit_log') AS tbl"
+        ).fetchone()
+        if audit_table and audit_table.get("tbl") is not None:
+            conn.execute(
+                """INSERT INTO public.forecast_config_audit_log
+                     (team_id, program_id, program_slug, action, actor_user_id, actor_email,
+                      before_snapshot, after_snapshot, created_at)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                (
+                    reader.team_id,
+                    pid,
+                    slug,
+                    audit_action,
+                    actor_uid,
+                    ctx.email,
+                    Jsonb(before_snapshot) if before_snapshot is not None else None,
+                    Jsonb(after_snapshot),
+                    now_dt,
+                ),
+            )
     else:
         raise QueryError("Database connection required to configure forecast programs.")
 

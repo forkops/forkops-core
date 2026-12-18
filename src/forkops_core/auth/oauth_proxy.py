@@ -246,7 +246,7 @@ class OAuthProxyStore:
         with self._schema_lock:
             if self._schema_ready:
                 return
-            with self._pool.transaction(read_only=False) as conn:
+            with self._pool.transaction(read_only=False, team_id=self._team_id) as conn:
                 exists = conn.execute(
                     "SELECT to_regclass('forkops_internal.oauth_proxy_tokens') AS tbl"
                 ).fetchone()
@@ -273,7 +273,7 @@ class OAuthProxyStore:
             client_secret_hash = _sha256_hex(client_secret)
 
         now = self._now()
-        with self._pool.transaction(read_only=False) as conn:
+        with self._pool.transaction(read_only=False, team_id=self._team_id) as conn:
             conn.execute(
                 """
                 INSERT INTO forkops_internal.oauth_proxy_clients (
@@ -313,7 +313,7 @@ class OAuthProxyStore:
 
     def get_active_client(self, client_id: str) -> dict[str, Any] | None:
         self.ensure_schema()
-        with self._pool.transaction(read_only=True) as conn:
+        with self._pool.transaction(read_only=True, team_id=self._team_id) as conn:
             row = conn.execute(
                 """
                 SELECT client_id, client_secret_hash, client_name, redirect_uris,
@@ -343,7 +343,7 @@ class OAuthProxyStore:
         self.ensure_schema()
         now = self._now()
         expires_at = now + timedelta(seconds=ttl_seconds)
-        with self._pool.transaction(read_only=False) as conn:
+        with self._pool.transaction(read_only=False, team_id=self._team_id) as conn:
             # Best-effort cleanup of stale pending auth requests & codes.
             conn.execute(
                 "DELETE FROM forkops_internal.oauth_proxy_auth_requests WHERE expires_at < %s",
@@ -383,7 +383,7 @@ class OAuthProxyStore:
     def consume_auth_request(self, upstream_state: str) -> dict[str, Any] | None:
         self.ensure_schema()
         now = self._now()
-        with self._pool.transaction(read_only=False) as conn:
+        with self._pool.transaction(read_only=False, team_id=self._team_id) as conn:
             row = conn.execute(
                 """
                 UPDATE forkops_internal.oauth_proxy_auth_requests
@@ -419,7 +419,7 @@ class OAuthProxyStore:
         code = secrets.token_urlsafe(32)
         now = self._now()
         expires_at = now + timedelta(seconds=ttl_seconds)
-        with self._pool.transaction(read_only=False) as conn:
+        with self._pool.transaction(read_only=False, team_id=self._team_id) as conn:
             conn.execute(
                 """
                 INSERT INTO forkops_internal.oauth_proxy_auth_codes (
@@ -451,7 +451,7 @@ class OAuthProxyStore:
     def consume_auth_code(self, code: str) -> dict[str, Any] | None:
         self.ensure_schema()
         now = self._now()
-        with self._pool.transaction(read_only=False) as conn:
+        with self._pool.transaction(read_only=False, team_id=self._team_id) as conn:
             row = conn.execute(
                 """
                 UPDATE forkops_internal.oauth_proxy_auth_codes
@@ -490,7 +490,7 @@ class OAuthProxyStore:
         access_exp = now + timedelta(seconds=access_ttl_seconds)
         refresh_exp = now + timedelta(seconds=refresh_ttl_seconds)
 
-        with self._pool.transaction(read_only=False) as conn:
+        with self._pool.transaction(read_only=False, team_id=self._team_id) as conn:
             self._insert_token_pair(
                 conn,
                 family_id=resolved_family,
@@ -586,7 +586,7 @@ class OAuthProxyStore:
         token_hash = _sha256_hex(refresh_token)
         replay_detected = False
 
-        with self._pool.transaction(read_only=False) as conn:
+        with self._pool.transaction(read_only=False, team_id=self._team_id) as conn:
             row = conn.execute(
                 """
                 SELECT token_hash, token_type, family_id, client_id, resource, scope,
@@ -685,7 +685,7 @@ class OAuthProxyStore:
     def lookup_access_token(self, access_token: str) -> dict[str, Any] | None:
         self.ensure_schema()
         now = self._now()
-        with self._pool.transaction(read_only=True) as conn:
+        with self._pool.transaction(read_only=True, team_id=self._team_id) as conn:
             row = conn.execute(
                 """
                 SELECT family_id, client_id, resource, scope, subject,
@@ -705,7 +705,7 @@ class OAuthProxyStore:
         self.ensure_schema()
         now = self._now()
         token_hash = _sha256_hex(token)
-        with self._pool.transaction(read_only=False) as conn:
+        with self._pool.transaction(read_only=False, team_id=self._team_id) as conn:
             row = conn.execute(
                 """
                 SELECT token_type, family_id, client_id

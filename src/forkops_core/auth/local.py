@@ -253,7 +253,7 @@ class LocalSingleTenantAuthProvider:
     @contextmanager
     def open_reader(self, actor: ActorContext):
         pool = self._get_pool()
-        with pool.transaction(read_only=True) as conn:
+        with pool.transaction(read_only=True, team_id=actor.team_id) as conn:
             yield Reader(conn, actor.team_id, actor=actor)
 
     @contextmanager
@@ -261,7 +261,7 @@ class LocalSingleTenantAuthProvider:
         if actor.is_demo:
             raise QueryError("Zero-Auth Demo MCP does not permit write transactions.")
         pool = self._get_pool()
-        with pool.transaction(read_only=False) as conn:
+        with pool.transaction(read_only=False, team_id=actor.team_id) as conn:
             yield Reader(conn, actor.team_id, actor=actor)
 
 

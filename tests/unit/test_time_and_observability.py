@@ -77,7 +77,8 @@ def test_db_tls_and_logging_sanitization():
     assert "127.0.0.1" in clean
 
     clean_remote, tls_remote = resolve_postgres_tls("postgresql://user@db.example.com:5432/forkops", env={})
-    assert tls_remote["sslmode"] == "require"
+    assert tls_remote["sslmode"] == "verify-full"
+    assert tls_remote["sslrootcert"] == "system"
     assert "sslmode" not in clean_remote
     assert callable(connect_postgres)
 

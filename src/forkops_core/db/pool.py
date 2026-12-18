@@ -10,8 +10,10 @@ import weakref
 from collections.abc import Mapping
 from contextlib import contextmanager
 from typing import Any
+from uuid import UUID
 
 import psycopg
+from psycopg import sql
 from psycopg.pq import TransactionStatus
 from psycopg.rows import dict_row
 
@@ -170,8 +172,14 @@ class ConnectionPool:
             self._slots.release()
 
     @contextmanager
-    def transaction(self, *, read_only: bool = True, isolation: str = "REPEATABLE READ"):
-        """Yield a connection inside an atomic transaction (read-only by default)."""
+    def transaction(
+        self,
+        *,
+        read_only: bool = True,
+        isolation: str = "REPEATABLE READ",
+        team_id: UUID | None = None,
+    ):
+        """Yield a connection inside an atomic transaction (read-only by default), pinning tenant RLS GUC when team_id is supplied."""
         conn = self._acquire()
         tx_cm = None
         try:
@@ -185,6 +193,8 @@ class ConnectionPool:
                 conn.execute(
                     f"SET LOCAL idle_in_transaction_session_timeout = '{self.idle_in_transaction_session_timeout_ms}ms'"
                 )
+            if team_id is not None:
+                conn.execute(sql.SQL("SET LOCAL forkops.team_id = {}").format(sql.Literal(str(UUID(str(team_id))))))
         except BaseException:
             if tx_cm is not None:
                 try:
