@@ -12,4 +12,4 @@
 - **Tier L3 (Custom Python Engine):** Adding custom `engine/*.py` classifies the fork as Tier L3 (self-hosted in H1).
 
 ## Optional Feedback (`FORKOPS_FEEDBACK`)
-Feedback is **strictly off by default** (`FORKOPS_FEEDBACK=off`). Use `forkops feedback --draft` to scrub PII and raw values locally and confirm the sanitized payload before sending.
+Feedback is **strictly off by default** (`FORKOPS_FEEDBACK=off`, which blocks `--send`). Run `forkops feedback --kind bug --title "<summary>" --body "<details>"` (dry-run by default) to scrub emails, URLs, UUIDs, known token prefixes, currency amounts, and SQL queries locally, and review the printed payload before setting `FORKOPS_FEEDBACK=interactive` and re-running with `--send`.

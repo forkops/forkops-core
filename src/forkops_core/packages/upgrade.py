@@ -108,6 +108,10 @@ def three_way_merge_mapping(
             sub_merged, sub_conflicts = three_way_merge_mapping(b_val, f_val, t_val, prefix=path)
             merged[key] = sub_merged
             conflicts.extend(sub_conflicts)
+        elif not in_base and isinstance(f_val, Mapping) and isinstance(t_val, Mapping):
+            sub_merged, sub_conflicts = three_way_merge_mapping({}, f_val, t_val, prefix=path)
+            merged[key] = sub_merged
+            conflicts.extend(sub_conflicts)
         else:
             # Both fork and upstream changed the same scalar/list leaf differently -> preserve fork & flag conflict.
             if in_fork:

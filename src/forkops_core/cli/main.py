@@ -56,6 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_pull.add_argument("--database-url", default=None, help="Local PostgreSQL connection string.")
     p_pull.add_argument("--team-id", default=None, help="Workspace UUID.")
     p_pull.add_argument("--api-url", default=None, help="Optional ForkOps Cloud API base URL.")
+    p_pull.add_argument("--force", action="store_true", help="Overwrite an existing target directory.")
 
     # test
     p_test = sub.add_parser("test", help="Run 4-Gate Compile-Verify and package unit tests.")
@@ -78,6 +79,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Skip pytest discovery inside <dir>/tests/ (default behavior).",
     )
+    p_test.add_argument(
+        "--verify-lock",
+        action="store_true",
+        help="Fail closed if forkops.lock compiled_spec_sha256 does not match the compiled spec.",
+    )
 
     # push
     p_push = sub.add_parser("push", help="Verify and push an L1/L2 package (blocks L3 locally with exit code 2).")
@@ -87,6 +93,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_push.add_argument("--database-url", default=None, help="Local PostgreSQL connection string.")
     p_push.add_argument("--team-id", default=None, help="Workspace UUID.")
     p_push.add_argument("--api-url", default=None, help="Optional ForkOps Cloud API base URL.")
+    p_push.add_argument(
+        "--verify-lock",
+        action="store_true",
+        help="Fail closed if forkops.lock compiled_spec_sha256 does not match the compiled spec.",
+    )
 
     # export
     p_exp = sub.add_parser("export", help="Zero-lock-in export of workspace packages, snapshots, goals, and forecasts.")
@@ -103,6 +114,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_upg.add_argument("--yes", action="store_true", help="Skip interactive confirmation prompt on --apply.")
     p_upg.add_argument("--database-url", default=None, help="Optional PostgreSQL URL for live single-snapshot diff.")
     p_upg.add_argument("--team-id", default=None, help="Workspace UUID.")
+    p_upg.add_argument("--base-spec", default=None, help="Optional path to upstream baseline YAML spec for 3-way merge.")
 
     # feedback
     p_fb = sub.add_parser("feedback", help="Generate a locally PII-scrubbed feedback payload (Show Before Send; default off).")
@@ -140,6 +152,7 @@ def main(argv: list[str] | None = None) -> int:
             database_url=args.database_url,
             team_id=_opt_uuid(args.team_id),
             api_url=args.api_url,
+            force=bool(args.force),
         )
     if args.command == "test":
         run_pkg_pytest = bool(args.run_package_tests or args.pytest) and not bool(args.no_pytest)
@@ -150,6 +163,7 @@ def main(argv: list[str] | None = None) -> int:
             visual=bool(args.visual),
             run_pytest=run_pkg_pytest,
             require_pytest=bool(args.pytest),
+            verify_lock=bool(args.verify_lock),
         )
     if args.command == "push":
         return run_push(
@@ -159,6 +173,7 @@ def main(argv: list[str] | None = None) -> int:
             database_url=args.database_url,
             team_id=_opt_uuid(args.team_id),
             api_url=args.api_url,
+            verify_lock=bool(args.verify_lock),
         )
     if args.command == "export":
         return run_export(
@@ -174,6 +189,7 @@ def main(argv: list[str] | None = None) -> int:
             database_url=args.database_url,
             team_id=_opt_uuid(args.team_id),
             yes=bool(args.yes),
+            base_spec_path=args.base_spec,
         )
     if args.command == "feedback":
         return run_feedback(

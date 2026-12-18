@@ -40,6 +40,7 @@ from forkops_core.paths import builtin_packages_dir
 
 _FORK_SLUG_RE = re.compile(r"^[a-z][a-z0-9_]{0,127}\Z", re.ASCII)
 _PACKAGE_SLUG_RE = re.compile(r"^[a-z][a-z0-9_-]{0,127}\Z", re.ASCII)
+_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}\Z", re.ASCII)
 _LOCAL_API_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 _SCRUBBED_EXACT_ENV = frozenset({
@@ -154,7 +155,10 @@ def _write_clean_fork(
     lock_manifest = {
         "lock_version": 1,
         "package": clean_fork,
-        "upstream": {"citation": upstream_citation},
+        "upstream": {
+            "citation": upstream_citation,
+            "spec_sha256": compute_spec_sha256(upstream_spec),
+        },
         "core_abi": ABI_VERSION,
         "tier": tier,
         "compiled_spec_sha256": compute_spec_sha256(fork_spec),
@@ -172,6 +176,13 @@ def _write_clean_fork(
         agent_md=agent_md,
         requires=requires,
     )
+    # F-35: Persist the exact upstream spec snapshot at fork time for accurate 3-way `forkops upgrade` merges.
+    meta_dir = target / ".forkops"
+    meta_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    (meta_dir / "upstream_base.yaml").write_text(
+        yaml.safe_dump(dict(upstream_spec), sort_keys=False, allow_unicode=True),
+        encoding="utf-8",
+    )
     print(
         f"Scaffolded {tier} fork '{clean_fork}@v1' (extends {fork_spec['extends']}) into {target}",
         file=out,
@@ -188,6 +199,7 @@ def run_pull(
     database_url: str | None = None,
     team_id: UUID | None = None,
     api_url: str | None = None,
+    force: bool = False,
     stream: Any = None,
 ) -> int:
     """Pull an official package or workspace fork into a lossless local Git directory.
@@ -232,6 +244,13 @@ def run_pull(
                 out=out,
             )
         if target.exists():
+            if not force:
+                print(
+                    f"Error: target directory '{target}' already exists. "
+                    "Re-run with --force to overwrite it.",
+                    file=sys.stderr,
+                )
+                return 2
             shutil.rmtree(target)
         shutil.copytree(src_dir, target, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         print(f"Pulled official package '{slug}@v1' into {target}", file=out)
@@ -337,6 +356,46 @@ def _run_optional_visual_check(pkg_dir: Path) -> tuple[bool, str]:
     return True, f"Playwright visual audit ready for {pkg_dir.name}."
 
 
+def _check_lock_integrity(
+    target: Path,
+    compiled: Any,
+    *,
+    verify_lock: bool,
+    out: Any,
+) -> int:
+    """Verify `forkops.lock` `compiled_spec_sha256` format and optional strict digest match (F-32)."""
+    lock_path = target / "forkops.lock"
+    if not lock_path.is_file():
+        if verify_lock:
+            print("FAIL [Lock]: --verify-lock requires forkops.lock to exist.", file=sys.stderr)
+            return 1
+        return 0
+    recorded = str((compiled.lock_manifest or {}).get("compiled_spec_sha256") or "").strip()
+    if recorded and not _SHA256_HEX_RE.fullmatch(recorded):
+        print(f"FAIL [Lock]: malformed compiled_spec_sha256 in forkops.lock: {recorded!r}", file=sys.stderr)
+        return 1
+    if not recorded:
+        if verify_lock:
+            print("FAIL [Lock]: forkops.lock is missing compiled_spec_sha256.", file=sys.stderr)
+            return 1
+        return 0
+    if recorded != compiled.compiled_spec_sha256:
+        if verify_lock:
+            print(
+                f"FAIL [Lock]: forkops.lock compiled_spec_sha256 ({recorded[:12]}) "
+                f"does not match compiled spec ({compiled.compiled_spec_sha256[:12]}).",
+                file=sys.stderr,
+            )
+            return 1
+        print(
+            f"WARN [Lock]: forkops.lock compiled_spec_sha256 ({recorded[:12]}) differs from "
+            f"compiled spec ({compiled.compiled_spec_sha256[:12]}); run `forkops push` to refresh "
+            "or pass --verify-lock in CI to fail on drift.",
+            file=out,
+        )
+    return 0
+
+
 def run_test(
     *,
     pkg_dir: Path | str = ".",
@@ -345,6 +404,7 @@ def run_test(
     visual: bool = False,
     run_pytest: bool = False,
     require_pytest: bool = False,
+    verify_lock: bool = False,
     stream: Any = None,
 ) -> int:
     """Compile `dir_to_spec`, run 4-Gate Compile-Verify (including PG EXPLAIN when DB provided), and run tests."""
@@ -355,6 +415,10 @@ def run_test(
     except (PackageError, ValueError, OSError) as exc:
         print(f"FAIL [Compile]: {exc}", file=sys.stderr)
         return 1
+
+    lock_rc = _check_lock_integrity(target, compiled, verify_lock=verify_lock, out=out)
+    if lock_rc != 0:
+        return lock_rc
 
     db_url = (database_url or os.environ.get("DATABASE_URL") or "").strip() or None
     if db_url:
@@ -437,6 +501,7 @@ def run_push(
     database_url: str | None = None,
     team_id: UUID | None = None,
     api_url: str | None = None,
+    verify_lock: bool = False,
     stream: Any = None,
 ) -> int:
     """Verify package locally, enforce L1/L2 Cloud Gate (blocks L3 with exit code 2), and push."""
@@ -463,12 +528,13 @@ def run_push(
             print(f"BLOCKED [Tier L3]: {exc}", file=sys.stderr)
             return 2
 
-    # Run full 4-Gate Verify before pushing anywhere.
+    # Run full 4-Gate Verify (and lock check) before pushing anywhere.
     verify_rc = run_test(
         pkg_dir=target,
         database_url=database_url,
         team_id=team_id,
         run_pytest=False,
+        verify_lock=verify_lock,
         stream=out,
     )
     if verify_rc != 0:

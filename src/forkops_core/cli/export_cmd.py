@@ -48,6 +48,13 @@ def _sql_literal(value: Any) -> str:
     return "'" + str(value).replace("'", "''") + "'"
 
 
+def _chmod_safe(path: Path, mode: int) -> None:
+    try:
+        os.chmod(path, mode)
+    except OSError:
+        pass
+
+
 def _write_sql_table(path: Path, table: str, rows: list[dict[str, Any]]) -> None:
     lines = [f"-- ForkOps Core zero-lock-in export: public.{table} ({len(rows)} rows)"]
     for row in rows:
@@ -55,7 +62,10 @@ def _write_sql_table(path: Path, table: str, rows: list[dict[str, Any]]) -> None
         col_sql = ", ".join(f'"{c}"' for c in cols)
         val_sql = ", ".join(_sql_literal(row[c]) for c in cols)
         lines.append(f'INSERT INTO public."{table}" ({col_sql}) VALUES ({val_sql}) ON CONFLICT DO NOTHING;')
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+    _chmod_safe(path, 0o600)
 
 
 def _write_parquet_table(path: Path, rows: list[dict[str, Any]]) -> None:
@@ -79,6 +89,7 @@ def _write_parquet_table(path: Path, rows: list[dict[str, Any]]) -> None:
     ]
     tbl = pa.Table.from_pylist(normalized) if normalized else pa.table({})
     pq.write_table(tbl, path)
+    _chmod_safe(path, 0o600)
 
 
 def run_export(
@@ -105,8 +116,12 @@ def run_export(
     root = Path(out_dir).resolve()
     pkgs_dir = root / "packages"
     data_dir = root / "data"
-    pkgs_dir.mkdir(parents=True, exist_ok=True)
-    data_dir.mkdir(parents=True, exist_ok=True)
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    pkgs_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    _chmod_safe(root, 0o700)
+    _chmod_safe(pkgs_dir, 0o700)
+    _chmod_safe(data_dir, 0o700)
 
     exported_pkgs: list[str] = []
     exported_tables: dict[str, int] = {}
@@ -155,7 +170,11 @@ def run_export(
         "packages": exported_pkgs,
         "tables": exported_tables,
     }
-    (root / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    manifest_path = root / "manifest.json"
+    fd = os.open(str(manifest_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(manifest, indent=2) + "\n")
+    _chmod_safe(manifest_path, 0o600)
     print(
         f"Exported {len(exported_pkgs)} package(s) and {sum(exported_tables.values())} rows "
         f"across {len(EXPORT_TABLES)} tables ({fmt_clean}) to {root}",

@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import os
 import re
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 NODE_KEY_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._@/-]{0,127}$")
+_EMAIL_RE = re.compile(
+    r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@"
+    r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$"
+)
 CLAUDE_THREAD_URL_RE = re.compile(r"^https://claude\.ai/(?:chat|project)/[A-Za-z0-9_-]{8,128}$")
 DEFAULT_CLAUDE_CHECKIN_URL = "https://claude.ai/new?q=Open%20my%20weekly%20forecast%20in%20ForkOps"
 MAX_HIERARCHY_DEPTH = 10
@@ -15,6 +21,19 @@ MAX_HIERARCHY_DEPTH = 10
 
 class HierarchyError(ValueError):
     """Raised when an org hierarchy definition is malformed or cyclic."""
+
+
+def _allowed_email_domains(
+    allowed_domains: Sequence[str] | None = None,
+    env: Mapping[str, str] | None = None,
+) -> frozenset[str]:
+    if allowed_domains is not None:
+        return frozenset(str(d).strip().lower().lstrip("@") for d in allowed_domains if str(d).strip())
+    environ = os.environ if env is None else env
+    raw = str(environ.get("FORKOPS_OIDC_ALLOWED_DOMAINS") or "").strip()
+    if not raw:
+        return frozenset()
+    return frozenset(d.strip().lower().lstrip("@") for d in raw.split(",") if d.strip())
 
 
 def normalize_email(value: Any) -> str | None:
@@ -49,10 +68,16 @@ def resolve_claude_checkin_url(claude_thread_url: str | None) -> tuple[str, bool
     return DEFAULT_CLAUDE_CHECKIN_URL, False
 
 
-def validate_hierarchy_nodes(raw_nodes: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+def validate_hierarchy_nodes(
+    raw_nodes: Sequence[Mapping[str, Any]],
+    *,
+    allowed_domains: Sequence[str] | None = None,
+    env: Mapping[str, str] | None = None,
+) -> list[dict[str, Any]]:
     """Validate an arbitrary N-layer tree, check for cycles, and compute exact layer_depth."""
     if not raw_nodes:
         raise HierarchyError("Forecast hierarchy requires at least one node.")
+    domain_allowlist = _allowed_email_domains(allowed_domains, env)
 
     by_key: dict[str, dict[str, Any]] = {}
     order: list[str] = []
@@ -85,6 +110,15 @@ def validate_hierarchy_nodes(raw_nodes: Sequence[Mapping[str, Any]]) -> list[dic
         owner_email = normalize_email(raw.get("owner_email"))
         if node_type == "rep" and not owner_email:
             raise HierarchyError(f"Rep node {node_key!r} must include owner_email.")
+        if owner_email is not None:
+            if not _EMAIL_RE.fullmatch(owner_email):
+                raise HierarchyError(f"Node {node_key!r} has invalid owner_email {owner_email!r}.")
+            if domain_allowlist:
+                domain = owner_email.rsplit("@", 1)[1]
+                if domain not in domain_allowlist:
+                    raise HierarchyError(
+                        f"Node {node_key!r} owner_email domain {domain!r} is outside FORKOPS_OIDC_ALLOWED_DOMAINS."
+                    )
 
         due_offset = raw.get("due_offset_hours")
         parsed_offset: int | None = None

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from typing import Any
 
 from starlette.responses import JSONResponse
 
 from forkops_core import ABI_VERSION, __version__
+
+LOG = logging.getLogger(__name__)
 
 
 class HealthProbe:
@@ -49,8 +52,9 @@ class HealthProbe:
         try:
             ok = bool(self._db_check())
         except Exception as exc:
+            LOG.warning("readyz database probe failed (%s)", type(exc).__name__)
             return JSONResponse(
-                {"status": "not_ready", "database": "error", "detail": str(exc)[:200]},
+                {"status": "not_ready", "database": "unavailable"},
                 status_code=503,
                 headers={"Cache-Control": "no-store"},
             )

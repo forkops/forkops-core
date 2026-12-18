@@ -7,6 +7,7 @@ import os
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID
 
 import yaml
@@ -21,6 +22,51 @@ from forkops_core.observability.db_tls import connect_postgres
 from forkops_core.time import local_date
 
 
+def _has_dsn_password(database_url: str | None) -> bool:
+    if not database_url:
+        return False
+    raw = str(database_url).strip()
+    if "://" in raw:
+        return urlsplit(raw).password is not None
+    return "password=" in raw.lower()
+
+
+def redact_database_url(database_url: str) -> str:
+    """Redact any embedded password from a PostgreSQL URI or libpq DSN (F-30)."""
+    raw = str(database_url or "").strip()
+    if "://" in raw:
+        parsed = urlsplit(raw)
+        if parsed.password is None:
+            return raw
+        host = parsed.hostname or ""
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        port_part = f":{parsed.port}" if parsed.port is not None else ""
+        user_part = f"{parsed.username}:***@" if parsed.username is not None else ":***@"
+        return urlunsplit((parsed.scheme, f"{user_part}{host}{port_part}", parsed.path, parsed.query, parsed.fragment))
+    # Libpq key=value format fallback
+    parts = []
+    for token in raw.split():
+        if token.lower().startswith("password="):
+            parts.append("password=***")
+        else:
+            parts.append(token)
+    return " ".join(parts)
+
+
+def _write_private_text(path: Path, content: str) -> None:
+    """Write a sensitive workspace config file with owner-only 0600 permissions (F-34)."""
+    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(content)
+    finally:
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+
+
 def _mcp_clients_config(*, demo: bool, database_url: str | None, team_id: UUID) -> dict[str, Any]:
     if demo and not database_url:
         entry: dict[str, Any] = {
@@ -29,11 +75,17 @@ def _mcp_clients_config(*, demo: bool, database_url: str | None, team_id: UUID) 
             "env": {"FORKOPS_FEEDBACK": "off"},
         }
     else:
+        # F-30: Never embed plaintext database passwords in JSON files or stdout;
+        # recommend env-var reference when credentials are present.
+        if database_url and not _has_dsn_password(database_url):
+            dsn_value = database_url
+        else:
+            dsn_value = "${DATABASE_URL}"
         entry = {
             "command": "forkops-mcp",
             "args": [],
             "env": {
-                "DATABASE_URL": database_url or "postgresql://forkops:forkops@127.0.0.1:5432/forkops",
+                "DATABASE_URL": dsn_value,
                 "FORKOPS_TEAM_ID": str(team_id),
                 "FORKOPS_FEEDBACK": "off",
             },
@@ -521,7 +573,11 @@ def run_init(
     out = stream or sys.stdout
     root = Path(target_dir).resolve()
     forkops_dir = root / ".forkops"
-    forkops_dir.mkdir(parents=True, exist_ok=True)
+    forkops_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        os.chmod(forkops_dir, 0o700)
+    except OSError:
+        pass
 
     db_url = (database_url or (os.environ.get("DATABASE_URL") if postgres else None) or "").strip() or None
     if postgres and not db_url:
@@ -553,11 +609,11 @@ def run_init(
         **({"database_configured": True} if db_url else {"database_configured": False}),
     }
     config_path = forkops_dir / "config.yaml"
-    config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+    _write_private_text(config_path, yaml.safe_dump(config, sort_keys=False))
 
     clients_cfg = _mcp_clients_config(demo=demo, database_url=db_url, team_id=resolved_team)
     clients_path = forkops_dir / "mcp-clients.json"
-    clients_path.write_text(json.dumps(clients_cfg, indent=2) + "\n", encoding="utf-8")
+    _write_private_text(clients_path, json.dumps(clients_cfg, indent=2) + "\n")
 
     print(f"Initialized ForkOps Core workspace in {forkops_dir}", file=out)
     if seeded:
@@ -574,6 +630,12 @@ def run_init(
     else:
         print("Applied 0001_core_v1.sql to PostgreSQL cleanly.", file=out)
 
+    if db_url and _has_dsn_password(db_url):
+        print(
+            f"Database target: {redact_database_url(db_url)} "
+            "(export DATABASE_URL in your environment; plaintext passwords are never written to mcp-clients.json or stdout).",
+            file=out,
+        )
     print("\nPaste into Claude Desktop / Claude Code / Cursor MCP config:", file=out)
     print(json.dumps(clients_cfg, indent=2), file=out)
     return 0

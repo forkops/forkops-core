@@ -12,6 +12,7 @@ from typing import Any
 import httpx
 
 from forkops_core import ABI_VERSION, __version__
+from forkops_core.cli.sync_cmds import validate_api_url
 from forkops_core.observability.telemetry import feedback_mode
 from forkops_core.time import utcnow
 
@@ -30,7 +31,11 @@ _SQL_STMT_RE = re.compile(r"\b(?:SELECT|WITH|INSERT|UPDATE|DELETE)\b[\s\S]{15,}"
 
 
 def scrub_text(text: str) -> str:
-    """Deterministically redact emails, URLs, UUIDs, secrets, currency amounts, and raw SQL."""
+    """Deterministically redact emails, URLs, UUIDs, known secret token prefixes, currency amounts, and raw SQL.
+
+    Note: Pattern-based scrubbing does not guarantee detection of arbitrary proper nouns,
+    company names, or deal names — always inspect the printed payload before approving `--send`.
+    """
     cleaned = str(text or "")
     cleaned = _SECRET_TOKEN_RE.sub("[REDACTED_TOKEN]", cleaned)
     cleaned = _EMAIL_RE.sub("[REDACTED_EMAIL]", cleaned)
@@ -98,9 +103,20 @@ def run_feedback(
         return 0
 
     mode = feedback_mode(env if env is not None else os.environ)
-    if mode == "off" and endpoint is None and not os.environ.get("FORKOPS_FEEDBACK"):
-        # Explicit --send by a human is still strictly gated by interactive 'SEND' confirmation.
-        pass
+    if mode == "off":
+        print(
+            "Blocked: FORKOPS_FEEDBACK is off (default). Set FORKOPS_FEEDBACK=interactive "
+            "before running `forkops feedback --send`.",
+            file=sys.stderr,
+        )
+        return 2
+
+    raw_target = endpoint or (env if env is not None else os.environ).get("FORKOPS_FEEDBACK_ENDPOINT") or DEFAULT_FEEDBACK_ENDPOINT
+    try:
+        target_url = validate_api_url(raw_target)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
 
     ask = prompt_fn or input
     confirmation = ask("Type SEND to transmit this exact scrubbed payload (anything else cancels): ").strip()
@@ -108,9 +124,10 @@ def run_feedback(
         print("Cancelled. Zero data transmitted.", file=out)
         return 0
 
-    target_url = endpoint or os.environ.get("FORKOPS_FEEDBACK_ENDPOINT") or DEFAULT_FEEDBACK_ENDPOINT
-    sender = post_fn or httpx.post
-    resp = sender(target_url, json=payload, timeout=15.0)
+    if post_fn is not None:
+        resp = post_fn(target_url, json=payload, timeout=15.0)
+    else:
+        resp = httpx.post(target_url, json=payload, timeout=15.0, follow_redirects=False)
     status = getattr(resp, "status_code", 200)
     if status not in {200, 201, 202}:
         print(f"Error transmitting feedback ({status}).", file=sys.stderr)

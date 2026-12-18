@@ -8,6 +8,7 @@ ForkOps Cloud run the exact same server surface with zero divergence.
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable, Mapping, Sequence
 from contextvars import ContextVar
 from typing import Any
@@ -54,11 +55,19 @@ from forkops_core.protocols.auth import ActorContext, AuthScopeProvider
 from forkops_core.protocols.goals import GoalSliceChange, GoalsProvider
 from forkops_core.protocols.notifications import NotificationChannelAdapter
 
+LOG = logging.getLogger(__name__)
+
 # Per-request ActorContext bound by HTTP middleware (or resolved on demand for stdio).
 actor_context_var: ContextVar[ActorContext | None] = ContextVar("forkops_actor_context", default=None)
 
 READ_ONLY = ToolAnnotations(
     read_only_hint=True,
+    destructive_hint=False,
+    idempotent_hint=True,
+    open_world_hint=False,
+)
+RUN_PACKAGE_ANNOTATIONS = ToolAnnotations(
+    read_only_hint=False,
     destructive_hint=False,
     idempotent_hint=True,
     open_world_hint=False,
@@ -148,7 +157,8 @@ def _raise_tool_error(exc: BaseException) -> None:
         ),
     ):
         raise ToolError(str(exc)) from None
-    raise ToolError(f"ForkOps internal error: {type(exc).__name__}: {str(exc)[:200]}") from None
+    LOG.warning("Unhandled internal error in MCP tool (%s)", type(exc).__name__)
+    raise ToolError("ForkOps internal error. Check server logs for details.") from None
 
 
 def create_server(
@@ -162,6 +172,8 @@ def create_server(
     name: str = "ForkOps Core",
 ) -> MCPServer:
     """Construct the universal lean ForkOps Core MCPServer with injected drivers."""
+    if demo and auth_provider is not None and getattr(auth_provider, "provider_id", None) != "demo_memory":
+        raise ValueError("Cannot combine demo=True with a non-demo auth_provider (fail-closed).")
     provider: AuthScopeProvider
     if auth_provider is not None:
         provider = auth_provider
@@ -226,7 +238,7 @@ def create_server(
         ),
         resource_uri=app_shell.URI,
         visibility=["model", "app"],
-        annotations=READ_ONLY,
+        annotations=RUN_PACKAGE_ANNOTATIONS,
     )
     def run_package(
         package: str = "revenue_pulse",
@@ -244,8 +256,19 @@ def create_server(
             _require_cap(actor, "run")
             with provider.open_reader(actor) as reader:
                 if not actor.is_demo and getattr(reader, "conn", None) is not None and actor.actor_role == "owner":
+                    writer_cm = None
                     try:
-                        with provider.open_writer(actor) as writer:
+                        writer_cm = provider.open_writer(actor)
+                        writer = writer_cm.__enter__()
+                    except Exception as writer_exc:
+                        LOG.warning(
+                            "run_package could not open writer for run audit history (%s); proceeding read-only",
+                            type(writer_exc).__name__,
+                        )
+                        writer_cm = None
+                        writer = None
+                    if writer_cm is not None:
+                        try:
                             res = executor.execute_package(
                                 reader,
                                 package=package,
@@ -260,7 +283,12 @@ def create_server(
                                 writer=writer,
                                 on_refresh=on_refresh,
                             )
-                    except Exception:
+                        except BaseException as exc:
+                            writer_cm.__exit__(type(exc), exc, exc.__traceback__)
+                            raise
+                        else:
+                            writer_cm.__exit__(None, None, None)
+                    else:
                         res = executor.execute_package(
                             reader,
                             package=package,

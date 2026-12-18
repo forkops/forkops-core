@@ -514,7 +514,11 @@ def spec_to_dir(
                 wf_path.write_text(_render_workflow_markdown(wf), encoding="utf-8")
 
         tier = classify_package_tier(spec, has_engine_py=False)
-        spec_sha = compute_spec_sha256(spec)
+        try:
+            normalized_for_hash: Mapping[str, Any] = validate_spec(spec)
+        except PackageError:
+            normalized_for_hash = spec
+        spec_sha = compute_spec_sha256(normalized_for_hash)
         lock_doc = dict(lock_manifest) if lock_manifest else {
             "lock_version": 1,
             "package": name,

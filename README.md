@@ -2,11 +2,11 @@
 
 Open-source (**Apache-2.0**), agent-first GTM operational engine and official RevOps package suite.
 
-- **100% Vanilla PostgreSQL 16+:** Single idempotent baseline ([sql/0001_core_v1.sql](sql/0001_core_v1.sql)) exposing 17 Read ABI v1.0 views (`forkops_query.v_*`) strictly to least-privilege `forkops_package_reader`. Zero proprietary platform or billing lock-in.
+- **100% Vanilla PostgreSQL 16+:** Idempotent vanilla migrations ([sql/0001_core_v1.sql](sql/0001_core_v1.sql)–[sql/0003_core_roles_rls_audit.sql](sql/0003_core_roles_rls_audit.sql)) with 3 least-privilege runtime roles, `FORCE ROW LEVEL SECURITY`, and 17 Read ABI v1.0 views (`forkops_query.v_*`) exposed strictly to `forkops_package_reader`. Zero proprietary platform or billing lock-in.
 - **Deterministic Pure-`Decimal` Math & BYO-Token Workflows:** Every metric computes server-side (`cannot_compute` honesty, `n >= 5` sample floors, zero business logic in view JS, zero server-side LLM API calls).
-- **Strictly Read-Only CRM & Zero Personal Contact PII:** HubSpot `2026-09` connector enforces a fail-closed read-only HTTP allowlist and excludes contacts, personal emails, phone numbers, street addresses, notes, and transcripts.
-- **Unified SEP-1865 MCP App Shell:** Single zero-dependency HTML/SVG shell (`connect-src 'none'`, dual SHA-256 CSP pinning, offline OFL fonts) + lean universal MCP surface (21 model-visible + 7 app-only tools, `tools/list <= 38 KB`).
-- **Zero-Spyware Default:** `FORKOPS_FEEDBACK=off` by default; `forkops feedback` scrubs PII/amounts/SQL locally and requires explicit human "Show Before Send" confirmation.
+- **Strictly Read-Only CRM & Zero Personal Contact PII:** HubSpot `2026-09` connector enforces a fail-closed read-only HTTP allowlist, excludes contacts, personal emails, phone numbers, street addresses, notes, transcripts, and default free-text custom strings (syncing only HubSpot owner work emails/names into `public.reps` for attribution and scoping).
+- **Unified SEP-1865 MCP App Shell:** Single zero-dependency HTML/SVG shell (`connect-src 'none'`, build-time pinned dual SHA-256 CSP hashes, offline OFL fonts) + lean universal MCP surface (21 model-visible + 9 app-only tools, `tools/list <= 38 KB`).
+- **Zero-Spyware Default:** `FORKOPS_FEEDBACK=off` by default (strictly blocks `--send`); `forkops feedback` scrubs emails/URLs/UUIDs/tokens/amounts/SQL locally and requires explicit `FORKOPS_FEEDBACK=interactive` + human "Show Before Send" confirmation.
 
 ## 60-Second Quickstart (Zero Docker, Zero Credentials)
 
@@ -17,7 +17,7 @@ pip install forkops-core
 forkops init --demo
 ```
 
-`forkops init --demo` writes `.forkops/config.yaml` and `.forkops/mcp-clients.json` and prints a ready-to-paste MCP configuration backed by all 7 official packages.
+`forkops init --demo` writes `.forkops/config.yaml` and `.forkops/mcp-clients.json` (mode `0600`) and prints a ready-to-paste MCP configuration backed by all 4 official packages.
 
 ### Connect Claude Desktop (`stdio`)
 
@@ -105,9 +105,9 @@ All 4 official packages run through the universal `run_package` tool (with `incl
 ```sh
 forkops init --demo [--postgres --database-url ...] [--dir .] # Initialize workspace & print MCP config
 forkops up [--write-only] [-d] [--dir .]                      # Scaffold / start Docker Compose stack
-forkops pull <package> [--version vN] [--dir .]               # Pull official package or fork into Git dir
-forkops test [dir] [--database-url ...] [--visual]            # Compile + 4-Gate Verify + package tests
-forkops push [dir] [--draft] [--note "..."]                   # Verify + enforce L1/L2 gate + push
+forkops pull <package> [--version vN] [--force] [--dir .]     # Pull official package or fork into Git dir
+forkops test [dir] [--database-url ...] [--run-package-tests] # Compile + 4-Gate Verify (+ opt-in pytest)
+forkops push [dir] [--draft] [--verify-lock] [--note "..."]   # Verify + enforce L1/L2 gate + push
 forkops export [--out ./export] [--format sql|parquet]        # Zero-lock-in Git + data export
 forkops upgrade [dir] [--preview | --apply] [--yes]           # 3-way merge + single-snapshot numeric diff
 forkops feedback --kind bug --title ... --body ... [--send]   # Locally PII-scrubbed Show-Before-Send report
