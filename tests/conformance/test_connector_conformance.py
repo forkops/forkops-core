@@ -277,7 +277,8 @@ def test_timezone_and_dst_snapshot_v2_fidelity(pg_conn):
         s, e = day_bounds(day_val, timezone_name=tz_name)
         assert (e.astimezone(UTC) - s.astimezone(UTC)).total_seconds() == expected_hours * 3600
 
-    # Verify snapshot_deals v2 point-in-time immutability even after live deal mutation & deletion
+    # Verify zero-copy snapshot v2 point-in-time immutability even after live deal mutation & deletion
+    # (AC-PLT-42: 0 photocopy rows written to public.snapshot_deals; served seamlessly via deal_versions).
     team_id = uuid4()
     store = Store(pg_conn, team_id)
     store.ensure_workspace(name="TZ Snap Co", timezone="Europe/London")
@@ -300,21 +301,45 @@ def test_timezone_and_dst_snapshot_v2_fidelity(pg_conn):
     )
     snap_id = take_live_snapshot(store, now=lambda: snap_ts)
 
+    # Zero heavy photocopy rows written to public.snapshot_deals!
+    raw_copy_count = pg_conn.execute(
+        "SELECT COUNT(*)::int AS cnt FROM public.snapshot_deals WHERE team_id = %s AND snapshot_id = %s",
+        (team_id, snap_id),
+    ).fetchone()["cnt"]
+    assert raw_copy_count == 0
+
     # Mutate and then delete the live deal completely
     pg_conn.execute("DELETE FROM public.deals WHERE team_id = %s AND hubspot_id = 'd_hist'", (team_id,))
 
-    row = pg_conn.execute(
-        """
-        SELECT pipeline_id, dealtype, primary_company_id, calibrated_amount
-        FROM public.snapshot_deals
-        WHERE team_id = %s AND snapshot_id = %s AND hubspot_id = 'd_hist'
-        """,
-        (team_id, snap_id),
-    ).fetchone()
+    # Both governed `forkops_query.v_snapshot_deals` and `Reader.rows("snapshot_deals", snap_id)`
+    # preserve exact point-in-time immutability from `public.deal_versions`.
+    from forkops_core.db.reader import Reader
+    from forkops_core.protocols.auth import ActorContext
+
+    with pg_conn.transaction(force_rollback=True):
+        pg_conn.execute("SELECT set_config('forkops.team_id', %s, true)", (str(team_id),))
+        pg_conn.execute("SET LOCAL ROLE forkops_package_reader")
+        row = pg_conn.execute(
+            """
+            SELECT pipeline_id, dealtype, primary_company_id, calibrated_amount, effective_amount
+            FROM forkops_query.v_snapshot_deals
+            WHERE snapshot_id = %s AND hubspot_id = 'd_hist'
+            """,
+            (snap_id,),
+        ).fetchone()
     assert row["pipeline_id"] == "pipe_ent"
     assert row["dealtype"] == "newbusiness"
     assert row["primary_company_id"] == "comp_1"
     assert row["calibrated_amount"] == Decimal("85000")
+    assert row["effective_amount"] == Decimal("85000")
+
+    reader = Reader(pg_conn, team_id, actor=ActorContext(team_id=team_id, actor_role="owner", actor_email="o@tz.test"))
+    py_rows = reader.rows("snapshot_deals", snap_id)
+    assert len(py_rows) == 1
+    assert py_rows[0]["pipeline_id"] == "pipe_ent"
+    assert py_rows[0]["dealtype"] == "newbusiness"
+    assert py_rows[0]["primary_company_id"] == "comp_1"
+    assert py_rows[0]["calibrated_amount"] == Decimal("85000")
 
 
 def test_zero_personal_contact_pii_ingestion(pg_conn):

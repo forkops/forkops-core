@@ -39,7 +39,7 @@ AUTHORING_GUIDE_MD = f"""# ForkOps Core Authoring Guide (ABI v{ABI_VERSION})
 1. **Zero business logic in view JS.** Compute every number in governed SQL (`queries`) or pure Python engines (`outputs`).
 2. **Read-only ABI v{ABI_VERSION} views (`forkops_query.*`):**
    `{", ".join(sorted(CANONICAL_VIEWS))}`
-   Use `v_goals` for all team, rep, and dimensional targets. Never query `public.*` directly.
+   Use `v_goals` for all team, rep, and dimensional targets, and `v_deal_timeline` (`WHERE valid_during @> :as_of::timestamptz AND NOT is_deleted`, checking `basis` and `inspect_workspace.live_tracking_since`) for fast point-in-time historical queries across quarters. Never query `public.*` directly.
 3. **Inspect before writing:** Call `inspect_workspace` to verify pipelines, fiscal calendar, and custom fields, then test SQL with `query_workspace`.
 4. **Atomic patching:** Prefer `patch_package` with `expected_spec_digest` (`set_config`, `patch_block`, `flip_look`, `reorder_blocks`, `upsert_view`, `add_recipe`, `set_theme`) over rewriting entire specs.
 5. **Official packages are immutable:** Patching an official package (e.g. `revenue_pulse`) automatically forks into a workspace package or requires `fork_package` first.

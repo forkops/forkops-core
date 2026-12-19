@@ -615,7 +615,7 @@ class SyncEngine:
                 )
 
             if take_snapshot:
-                snapshot_id = take_live_snapshot(self.store, now=lambda: started)
+                snapshot_id = take_live_snapshot(self.store, now=lambda: started, sync_deal_versions=False)
 
             # Optional fault-injection hook for Conformance Suite rollback tests.
             if on_before_commit is not None:

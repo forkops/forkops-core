@@ -1404,7 +1404,7 @@ def _reconstruct_day_book(
     if day >= as_of_day or history_syncing:
         return None
     if hasattr(reader, "has_deal_versions") and reader.has_deal_versions():
-        return _timeline_day_book(
+        tl_book = _timeline_day_book(
             reader,
             stage_map=stage_map,
             pipeline_id=pipeline_id,
@@ -1413,6 +1413,8 @@ def _reconstruct_day_book(
             tz_name=tz_name,
             history_syncing=history_syncing,
         )
+        if tl_book is not None:
+            return tl_book
     if not hasattr(reader, "deal_history"):
         return None
     qtd_floor = state.get("hubspot.history_qtd_floor")

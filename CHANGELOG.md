@@ -4,6 +4,16 @@ All notable changes to **ForkOps Core** (`forkops-core`) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.0] - 2026-12-18
+
+### Added & Changed
+
+- **Zero-Copy Daily Snapshots & Bitemporal Open-Core Completion (Slice 3 · `AC-PLT-42`)**
+  - Retired heavy daily full-table photocopies into `public.snapshot_deals` inside `take_live_snapshot` (default `write_snapshot_deals=False`), keeping lightweight 1-row daily checkpoints in `public.snapshots` + frozen `public.snapshot_goal_rows` and relying on change-only `public.deal_versions` for ~50× lower historical deal storage.
+  - Added idempotent vanilla PostgreSQL 16+ migration `sql/0006_bitemporal_slice3_trim_snapshots.sql` upgrading `forkops_query.v_snapshot_deals` (preserving its exact 23-column Read ABI v1.0 signature & `security_barrier` settings) so legacy/demo snapshots keep reading explicit `public.snapshot_deals` rows while zero-copy live snapshots project point-in-time deals seamlessly from `public.deal_versions` (`valid_during @> s.taken_at AND NOT is_deleted`) with identical tenant isolation, Viewer `row_scope`, and revenue calibration.
+  - Updated `Reader.rows("snapshot_deals", snapshot_id)` to project zero-copy snapshots from `deal_versions_as_of` automatically, and added seamless `deal_property_history` pre-timeline fallback in `pulse_adapter` and `ml_forecast` backtests for workspaces whose history predates `earliest_deal_version_at`.
+  - Updated `forkops export` (`cli/export_cmd.py`) to include `public.deal_versions` (excluding generated `valid_during` for clean SQL replay), and updated `AUTHORING_GUIDE_MD`, `packages/revenue_pulse/AGENT.md`, and `README.md` with bitemporal timeline guidance.
+
 ## [1.5.0] - 2026-12-18
 
 ### Added & Changed
