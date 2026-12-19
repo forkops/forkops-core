@@ -1171,6 +1171,222 @@ def _build_history_stage_map(reader: Reader, pipeline_id: str, state: Mapping[st
     return stage_map
 
 
+def _timeline_day_book(
+    reader: Reader,
+    *,
+    stage_map: Mapping[str, str],
+    pipeline_id: str,
+    day: date,
+    as_of_day: date,
+    tz_name: str,
+    history_syncing: bool,
+    allow_as_of_day: bool = False,
+    allowed_deal_ids: frozenset[str] | None = None,
+) -> dict[str, Any] | None:
+    """Fast point-in-time book via GiST range lookup on `public.deal_versions` (AC-PLT-41).
+
+    Preserves deals that existed on `day` even if later mutated or soft-deleted.
+    """
+    if (not allow_as_of_day and day >= as_of_day) or history_syncing:
+        return None
+    if not hasattr(reader, "has_deal_versions") or not reader.has_deal_versions():
+        return None
+
+    tz = resolve_zone(tz_name)
+    stamp = datetime.combine(day, time.max, tz)
+    raw_rows = reader.deal_versions_as_of(stamp, pipeline_id=pipeline_id, include_deleted=False)
+    live_since = reader.live_tracking_since() if hasattr(reader, "live_tracking_since") else None
+    earliest_dv = reader.earliest_deal_version_at(pipeline_id) if hasattr(reader, "earliest_deal_version_at") else None
+    earliest_inst = rp_history.instant(earliest_dv) if earliest_dv is not None else None
+    if not raw_rows and (earliest_inst is None or stamp < earliest_inst):
+        return None
+
+    profile = load_engine_semantic_profile(reader)
+    ex_types = {
+        str(t).strip().lower()
+        for t in (profile.get("excluded_deal_types") or ())
+        if isinstance(t, str) and t.strip()
+    }
+    ex_stages = {
+        str(s).strip()
+        for s in (profile.get("excluded_stage_ids") or ())
+        if isinstance(s, str) and s.strip()
+    }
+    ex_stages_lower = {s.lower() for s in ex_stages}
+    ex_owners = {
+        str(e).strip().lower()
+        for e in (profile.get("excluded_owner_emails") or ())
+        if isinstance(e, str) and e.strip()
+    }
+    scope_owners = _extract_scope_owners(reader)
+    raw_scope = getattr(reader, "row_scope", None)
+    scope_segment = (
+        str(raw_scope.get("segment") or "").strip().lower()
+        if isinstance(raw_scope, Mapping)
+        else ""
+    )
+    rev_field = str(profile.get("revenue_field") or DEFAULT_REVENUE_FIELD)
+    reps_by_id = {
+        str(r["hubspot_owner_id"]): str(r["email"]).lower()
+        for r in reader.rows("reps")
+        if r.get("hubspot_owner_id") and r.get("email")
+    }
+
+    deals: list[dict[str, Any]] = []
+    evaluated_ids: set[str] = set()
+    has_backfill = False
+    has_demo = False
+
+    for row in raw_rows:
+        ext_id = str(row.get("external_id") or row.get("hubspot_id") or "").strip()
+        if not ext_id:
+            continue
+        if allowed_deal_ids is not None and ext_id not in allowed_deal_ids:
+            continue
+        if ex_types and str(row.get("dealtype") or "").strip().lower() in ex_types:
+            continue
+        sid = str(row.get("dealstage_id") or "").strip() or None
+        raw_stage = row.get("dealstage")
+        stage = stage_map.get(sid) if sid and sid in stage_map else (str(raw_stage) if raw_stage else None)
+        if sid and stage is None:
+            stage = f"Unmapped stage · {sid}"
+        if ex_stages:
+            slabel_low = str(stage or "").strip().lower()
+            if (sid and sid in ex_stages) or (slabel_low and slabel_low in ex_stages_lower):
+                continue
+        owner_id = str(row.get("owner_id") or "").strip() or None
+        owner_email = (str(row.get("owner_email") or "").strip().lower() or None) or (
+            reps_by_id.get(owner_id) if owner_id else None
+        )
+        if ex_owners and owner_email and owner_email in ex_owners:
+            continue
+        if scope_owners is not None and (not owner_email or owner_email not in scope_owners):
+            continue
+        if scope_segment and str(row.get("segment") or "").strip().lower() != scope_segment:
+            continue
+
+        rf = dict(row.get("revenue_fields") or {}) if isinstance(row.get("revenue_fields"), Mapping) else {}
+        if rev_field == DEFAULT_REVENUE_FIELD:
+            amt = row.get("amount")
+        elif rf.get("calibrated_revenue_field") == rev_field:
+            amt = row.get("calibrated_amount")
+        elif rev_field == "amount_in_home_currency" and rf.get("amount_in_home_currency") not in (None, ""):
+            try:
+                amt = Decimal(str(rf["amount_in_home_currency"]).strip())
+            except Exception:
+                amt = None
+        else:
+            amt = row.get("calibrated_amount") if row.get("calibrated_amount") is not None else row.get("amount")
+
+        closed_raw = row.get("closedate")
+        closed_dt = rp_history.instant(closed_raw)
+        created_raw = row.get("createdate")
+        created_dt = rp_history.instant(created_raw)
+        row_basis = str(row.get("basis") or "live").strip().lower()
+        if row_basis == "backfill":
+            has_backfill = True
+        elif row_basis == "demo":
+            has_demo = True
+        evaluated_ids.add(ext_id)
+        deals.append(
+            {
+                "hubspot_id": ext_id,
+                "source_system": row.get("source_system") or "hubspot",
+                "dealname": row.get("dealname"),
+                "amount": amt,
+                "calibrated_amount": row.get("calibrated_amount"),
+                "closedate": closed_dt.astimezone(tz) if closed_dt is not None else None,
+                "createdate": created_dt,
+                "dealstage_id": sid,
+                "dealstage": stage,
+                "pipeline_id": row.get("pipeline_id") or pipeline_id,
+                "owner_id": owner_id,
+                "owner_email": owner_email,
+                "dealtype": row.get("dealtype"),
+                "forecast_category": row.get("forecast_category"),
+                "segment": row.get("segment"),
+                "primary_company_id": row.get("primary_company_id"),
+                "revenue_fields": rf,
+                "is_fixture": bool(row.get("is_fixture", False)),
+                "is_seed": False,
+                "source_basis": (
+                    "demo history" if row_basis == "demo" else ("live" if row_basis == "live" else "reconstructed")
+                ),
+                "truncated_properties": [],
+            }
+        )
+
+    if has_demo:
+        return {
+            "snapshot_id": None,
+            "taken_at": stamp,
+            "is_demo": True,
+            "label": "demo history",
+            "source_basis": "demo history",
+            "is_current_mirror": False,
+            "_deals": deals,
+            "_book": None,
+        }
+
+    live_inst = rp_history.instant(live_since) if live_since is not None else None
+    is_live_window = (
+        not has_backfill
+        and live_inst is not None
+        and stamp >= live_inst
+    )
+    if is_live_window:
+        return {
+            "snapshot_id": None,
+            "taken_at": stamp,
+            "is_demo": False,
+            "label": "bitemporal deal timeline",
+            "source_basis": "live",
+            "is_current_mirror": False,
+            "_deals": deals,
+            "_book": None,
+        }
+
+    # Pre-live backfill or pre-history window: check truncation metadata if available.
+    truncated_ids: set[str] = set()
+    if evaluated_ids and getattr(reader, "conn", None) is not None:
+        try:
+            with reader.rls_scope():
+                trunc_rows = reader.conn.execute(
+                    """
+                    SELECT DISTINCT hubspot_id
+                    FROM public.deal_history_meta
+                    WHERE team_id = %s
+                      AND hubspot_id = ANY(%s)
+                      AND hit_revision_cap = true
+                      AND oldest_observed_at IS NOT NULL
+                      AND oldest_observed_at > %s
+                    """,
+                    (reader.team_id, sorted(evaluated_ids), stamp),
+                ).fetchall()
+            truncated_ids = {str(r["hubspot_id"]) for r in trunc_rows}
+        except Exception:
+            truncated_ids = set()
+
+    book_payload = {
+        "deals": deals,
+        "history_disclosure": rp_history.disclosure(evaluated_ids, truncated_ids, set()),
+        "warnings": [],
+        "evaluated_ids": evaluated_ids,
+        "truncated_ids": truncated_ids,
+        "missing_createdate_ids": set(),
+    }
+    return {
+        "snapshot_id": None,
+        "taken_at": stamp,
+        "is_demo": False,
+        "label": rp_history.LABEL,
+        "source_basis": "reconstructed",
+        "is_current_mirror": False,
+        "_deals": deals,
+        "_book": book_payload,
+    }
+
+
 def _reconstruct_day_book(
     reader: Reader,
     *,
@@ -1184,8 +1400,20 @@ def _reconstruct_day_book(
     tz_name: str,
     history_syncing: bool,
 ) -> dict[str, Any] | None:
-    """Step 4 fallback: reconstruct a past point-in-time book from deal_property_history."""
-    if day >= as_of_day or history_syncing or not hasattr(reader, "deal_history"):
+    """Step 4 fallback: read bitemporal `deal_versions` first, else reconstruct from `deal_property_history`."""
+    if day >= as_of_day or history_syncing:
+        return None
+    if hasattr(reader, "has_deal_versions") and reader.has_deal_versions():
+        return _timeline_day_book(
+            reader,
+            stage_map=stage_map,
+            pipeline_id=pipeline_id,
+            day=day,
+            as_of_day=as_of_day,
+            tz_name=tz_name,
+            history_syncing=history_syncing,
+        )
+    if not hasattr(reader, "deal_history"):
         return None
     qtd_floor = state.get("hubspot.history_qtd_floor")
     qtd_ready = False
@@ -2512,9 +2740,69 @@ def run_revenue_pulse(
                 else:
                     goal_amt = None
                     goal_basis = "missing"
+            fc_hist_books: dict[date, dict[str, Any]] = {}
+            fc_history_available = bool(reader.deal_history_stream())
+            if hasattr(reader, "has_deal_versions") and reader.has_deal_versions():
+                fc_history_available = True
+                fc_stage_map = _build_history_stage_map(reader, pipe_id, state)
+                fc_hist_syncing = _is_history_syncing(state)
+                fc_validated = rp_forward.validate_forward_coverage_config(fc_cfg)
+                fc_horizon = rp_forward.horizon_offset(as_of_day, q_next, fy_start_month=fy_month)
+                fc_completed = rp_forward.trailing_completed_quarters(
+                    as_of_day,
+                    count=fc_validated["lookback_quarters"],
+                    fy_start_month=fy_month,
+                )
+                fc_dates: set[date] = set()
+                for cq in fc_completed:
+                    _, cq_end = period_bounds(cq, fy_start_month=fy_month)
+                    cq_h = rp_forward.horizon_date_for_quarter(
+                        cq, fc_horizon["signed_offset_days"], fy_start_month=fy_month
+                    )
+                    fc_dates.add(cq_h)
+                    fc_dates.add(cq_end)
+                closedate_stream = reader.deal_history_stream(properties=("closedate",))
+                for target_d in sorted(fc_dates):
+                    exact_s = _exact_snapshot_for_day(snaps, target_d, tz_name=tz_name)
+                    if exact_s is not None:
+                        snap_d_rows = _filter_deals_for_pipeline(
+                            _snapshot_deals(reader, exact_s["snapshot_id"]),
+                            selected_pipeline=pipe_id,
+                            default_pipeline=default_pipe_id,
+                        )
+                        fc_hist_books[target_d] = {
+                            "deals": rp_forward.attach_quarter_push_counts(
+                                snap_d_rows, closedate_stream, target_d, fy_start_month=fy_month
+                            ),
+                            "source_basis": "demo history" if exact_s.get("is_demo") else "snapshot",
+                            "warnings": [],
+                            "truncated_ids": set(),
+                        }
+                    else:
+                        tl_book = _timeline_day_book(
+                            reader,
+                            stage_map=fc_stage_map,
+                            pipeline_id=pipe_id,
+                            day=target_d,
+                            as_of_day=as_of_day,
+                            tz_name=tz_name,
+                            history_syncing=fc_hist_syncing,
+                            allow_as_of_day=True,
+                            allowed_deal_ids=allowed_deal_ids,
+                        )
+                        if tl_book is not None and tl_book.get("_deals"):
+                            tl_trunc = (tl_book.get("_book") or {}).get("truncated_ids", set())
+                            fc_hist_books[target_d] = {
+                                "deals": rp_forward.attach_quarter_push_counts(
+                                    tl_book["_deals"], closedate_stream, target_d, fy_start_month=fy_month
+                                ),
+                                "source_basis": tl_book.get("source_basis") or "live",
+                                "warnings": [],
+                                "truncated_ids": set(tl_trunc),
+                            }
             forward_block = rp_forward.compute_forward_coverage(
                 current_deals=deals,
-                historical_books={},
+                historical_books=fc_hist_books,
                 as_of=as_of_day,
                 target_period=q_next,
                 current_period=active_quarter,
@@ -2524,7 +2812,7 @@ def run_revenue_pulse(
                 portal_id=portal_id,
                 fy_start_month=fy_month,
                 config=fc_cfg,
-                history_available=bool(reader.deal_history_stream()),
+                history_available=fc_history_available,
             )
 
         outputs = [
