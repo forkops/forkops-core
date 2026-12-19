@@ -1003,6 +1003,29 @@ class DemoMemoryReader:
         del cutoff
         return [], []
 
+    def has_deal_versions(self) -> bool:
+        return False
+
+    def live_tracking_since(self) -> Any:
+        return None
+
+    def earliest_deal_version_at(self, pipeline_id: str | None = None) -> Any:
+        del pipeline_id
+        return None
+
+    def deal_versions_as_of(
+        self,
+        cutoff: Any,
+        *,
+        pipeline_id: str | None = None,
+        include_deleted: bool = False,
+    ) -> list[dict[str, Any]]:
+        del cutoff, pipeline_id, include_deleted
+        return []
+
+    def deal_versions_created_at_map(self) -> dict[str, Any]:
+        return {}
+
     def deal_created_at_map(self) -> dict[str, Any]:
         return {}
 
@@ -1013,10 +1036,15 @@ class DemoMemoryReader:
     def deal_history_meta(self) -> list[dict[str, Any]]:
         return []
 
-    def deal_history_stream(self, property_names: Any = None) -> list[dict[str, Any]]:
+    def deal_history_stream(
+        self,
+        properties: Any = None,
+        property_names: Any = None,
+    ) -> list[dict[str, Any]]:
         rows = list(self._tables.get("deal_property_history", []))
-        if property_names:
-            wanted = {str(p).strip().lower() for p in property_names if str(p).strip()}
+        selected = properties if properties is not None else property_names
+        if selected:
+            wanted = {str(p).strip().lower() for p in selected if str(p).strip()}
             rows = [r for r in rows if str(r.get("property_name") or "").strip().lower() in wanted]
         return rows
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 from forkops_core.packages.engine_helpers import (
@@ -180,6 +180,28 @@ def compute_model_backtest(
                 )
             ]
             basis = "snapshot"
+        elif hasattr(reader, "has_deal_versions") and reader.has_deal_versions():
+            cp_cutoff = datetime.combine(cp_date, time.max, tzinfo=UTC)
+            raw_vdeals = reader.deal_versions_as_of(cp_cutoff, include_deleted=False)
+            pit_deals = [
+                {
+                    **dict(d),
+                    "amount": (
+                        d["calibrated_amount"]
+                        if d.get("calibrated_amount") is not None
+                        else d.get("amount")
+                    ),
+                }
+                for d in raw_vdeals
+                if filter_deal_for_engine(
+                    d,
+                    selected_pipeline=selected_pipeline,
+                    config=config,
+                    row_scope=row_scope,
+                    allowed_deal_ids=allowed_deal_ids,
+                )
+            ]
+            basis = "deal_timeline"
         elif history_rows:
             pit_deals = _reconstruct_deals_from_history(
                 all_deals,

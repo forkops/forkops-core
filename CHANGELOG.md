@@ -4,6 +4,17 @@ All notable changes to **ForkOps Core** (`forkops-core`) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0] - 2026-12-18
+
+### Added & Changed
+
+- **Bitemporal Core Readers & Stage-History Upgrade (Slice 2 · `AC-PLT-41`)**
+  - Added idempotent vanilla PostgreSQL 16+ migration `sql/0005_bitemporal_slice2_readers.sql` upgrading `forkops_query.v_deal_stage_history` (preserving its exact 16-column Read ABI v1.0 signature and `security_barrier` settings) to read `public.deal_versions` first — collapsing consecutive non-stage edits and backfill-to-live handoffs into single contiguous stage visits, preserving soft-deleted deals' prior stage dwell, and falling back seamlessly to `public.deal_property_history` when `deal_versions` is empty.
+  - Added memoized bitemporal primitives on `Reader` (`has_deal_versions`, `live_tracking_since`, `earliest_deal_version_at`, `deal_versions_as_of`, `deal_versions_created_at_map`, `deal_versions_history_stream`) and upgraded `deal_created_at_map`, `earliest_history_at`, and `deal_history_stream` to read `public.deal_versions` first with automatic legacy fallback.
+  - Wired `revenue_pulse` (`run_pipeline_movement`, `run_coverage_dashboard_view`, and Q+1 `forward_coverage` historical books) and `ml_forecast` (`compute_model_backtest`, `basis = "deal_timeline"`) to resolve historical point-in-time books via direct GiST lookups on `public.deal_versions` when no daily snapshot exists — preserving later-deleted deals, reporting honest `live` vs `reconstructed` provenance, enforcing Viewer `row_scope`, and never fabricating `$0` before tracking began.
+- **RLS Hygiene on Migration Ledger**
+  - Enabled non-forced Row-Level Security on `forkops_internal.schema_migrations` in `db/migrate.py` and `sql/0005_bitemporal_slice2_readers.sql` (with explicit policy for `forkops_migrator` when present) so hosted PostgreSQL security advisors report zero RLS warnings across all ForkOps tables.
+
 ## [1.4.0] - 2026-12-18
 
 ### Added

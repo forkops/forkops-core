@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS forkops_internal.schema_migrations (
   applied_at timestamptz NOT NULL DEFAULT now()
 );
 REVOKE ALL ON TABLE forkops_internal.schema_migrations FROM PUBLIC;
+ALTER TABLE forkops_internal.schema_migrations ENABLE ROW LEVEL SECURITY;
 """
 
 
