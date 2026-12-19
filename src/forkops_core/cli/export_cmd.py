@@ -21,6 +21,7 @@ from forkops_core.packages.store import PackageStore
 from forkops_core.time import utcnow
 
 EXPORT_TABLES: tuple[str, ...] = (
+    "deal_versions",
     "snapshots",
     "snapshot_deals",
     "goal_versions",
@@ -29,6 +30,11 @@ EXPORT_TABLES: tuple[str, ...] = (
     "snapshot_goal_rows",
     "forecast_submissions",
 )
+
+# Postgres GENERATED ALWAYS columns cannot be supplied in SQL INSERT statements.
+_GENERATED_COLUMNS: dict[str, frozenset[str]] = {
+    "deal_versions": frozenset({"valid_during"}),
+}
 
 
 def _sql_literal(value: Any) -> str:
@@ -56,9 +62,10 @@ def _chmod_safe(path: Path, mode: int) -> None:
 
 
 def _write_sql_table(path: Path, table: str, rows: list[dict[str, Any]]) -> None:
+    skip_cols = _GENERATED_COLUMNS.get(table, frozenset())
     lines = [f"-- ForkOps Core zero-lock-in export: public.{table} ({len(rows)} rows)"]
     for row in rows:
-        cols = list(row.keys())
+        cols = [c for c in row.keys() if c not in skip_cols]
         col_sql = ", ".join(f'"{c}"' for c in cols)
         val_sql = ", ".join(_sql_literal(row[c]) for c in cols)
         lines.append(f'INSERT INTO public."{table}" ({col_sql}) VALUES ({val_sql}) ON CONFLICT DO NOTHING;')
@@ -81,7 +88,11 @@ def _write_parquet_table(path: Path, rows: list[dict[str, Any]]) -> None:
             k: (
                 json.dumps(v, default=str)
                 if isinstance(v, (dict, list))
-                else (str(v) if isinstance(v, (UUID, Decimal, datetime, date)) else v)
+                else (
+                    v
+                    if v is None or isinstance(v, (str, int, float, bool))
+                    else str(v)
+                )
             )
             for k, v in row.items()
         }

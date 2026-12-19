@@ -155,17 +155,57 @@ class Reader:
         if self._rows_cache is not None and cache_key in self._rows_cache:
             return list(self._rows_cache[cache_key])
 
+        snap_uuid: UUID | None = None
+        snap_taken_at: Any = None
         with self.rls_scope():
             if snapshot_id is not None:
                 if table not in SNAPSHOT_SCOPED_TABLES:
                     raise ValueError(f"Table {table!r} does not accept snapshot_id filtering")
+                snap_uuid = UUID(str(snapshot_id))
                 query = sql.SQL("SELECT * FROM public.{} WHERE team_id = %s AND snapshot_id = %s").format(
                     sql.Identifier(table)
                 )
-                result = list(self.conn.execute(query, (self.team_id, UUID(str(snapshot_id)))).fetchall())
+                result = list(self.conn.execute(query, (self.team_id, snap_uuid)).fetchall())
+                if table == "snapshot_deals" and not result:
+                    snap_row = self.conn.execute(
+                        "SELECT taken_at FROM public.snapshots WHERE team_id = %s AND snapshot_id = %s",
+                        (self.team_id, snap_uuid),
+                    ).fetchone()
+                    if snap_row is not None:
+                        snap_taken_at = snap_row.get("taken_at")
             else:
                 query = sql.SQL("SELECT * FROM public.{} WHERE team_id = %s").format(sql.Identifier(table))
                 result = list(self.conn.execute(query, (self.team_id,)).fetchall())
+
+        # Slice 3 (AC-PLT-42): zero-copy live snapshots store 0 rows in `public.snapshot_deals`
+        # and project point-in-time deals seamlessly from `public.deal_versions`.
+        if table == "snapshot_deals" and snap_uuid is not None and not result and snap_taken_at is not None:
+            dv_rows = self.deal_versions_as_of(snap_taken_at, include_deleted=False)
+            result = [
+                {
+                    "team_id": self.team_id,
+                    "snapshot_id": snap_uuid,
+                    "hubspot_id": r["external_id"],
+                    "dealname": r.get("dealname"),
+                    "amount": r.get("amount"),
+                    "closedate": r.get("closedate"),
+                    "dealstage_id": r.get("dealstage_id"),
+                    "dealstage": r.get("dealstage"),
+                    "owner_email": r.get("owner_email"),
+                    "forecast_category": r.get("forecast_category"),
+                    "segment": r.get("segment"),
+                    "forecast_category_captured": r.get("forecast_category") is not None,
+                    "segment_captured": r.get("segment") is not None,
+                    "pipeline_id": r.get("pipeline_id"),
+                    "dealtype": r.get("dealtype"),
+                    "createdate": r.get("createdate"),
+                    "primary_company_id": r.get("primary_company_id"),
+                    "revenue_fields": r.get("revenue_fields") or {},
+                    "calibrated_amount": r.get("calibrated_amount"),
+                    "is_fixture": bool(r.get("is_fixture", False)),
+                }
+                for r in dv_rows
+            ]
 
         if self._rows_cache is not None:
             self._rows_cache[cache_key] = result

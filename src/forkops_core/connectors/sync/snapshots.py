@@ -78,8 +78,16 @@ def take_live_snapshot(
     now: Callable[[], datetime] = utcnow,
     label: str = "live",
     definition_version: str = "core@v1",
+    sync_deal_versions: bool = True,
+    write_snapshot_deals: bool = False,
 ) -> UUID:
-    """Create or replace today's live snapshot in the workspace's canonical timezone.
+    """Create or replace today's lightweight live snapshot checkpoint in workspace timezone.
+
+    As of Slice 3 (`AC-PLT-42`), live snapshots record the daily checkpoint in
+    `public.snapshots` and freeze goals into `public.snapshot_goal_rows`, relying on
+    change-only `public.deal_versions` for point-in-time deal state instead of
+    photocopying every deal into `public.snapshot_deals` (pass `write_snapshot_deals=True`
+    only when explicitly requesting legacy materialization).
 
     Never overwrites or deletes `is_demo = true` historical snapshots.
     """
@@ -88,6 +96,16 @@ def take_live_snapshot(
     snap_day = local_date(taken_at, timezone_name=tz_name)
     start_ts, end_ts = day_bounds(snap_day, timezone_name=tz_name)
     revenue_field, fy_start_month = _load_profile_snapshot_settings(store)
+
+    if sync_deal_versions:
+        from forkops_core.connectors.sync.deal_versions import sync_live_deal_versions_from_mirror
+
+        sync_live_deal_versions_from_mirror(
+            store,
+            observed_at=taken_at,
+            full=True,
+            basis="live",
+        )
 
     # Replace any existing live snapshot on this workspace-local calendar day (keep is_demo=true intact).
     store.conn.execute(
@@ -110,61 +128,62 @@ def take_live_snapshot(
         (store.team_id, taken_at, snap_day, label, definition_version, fy_start_month),
     ).fetchone()["snapshot_id"]
 
-    deals = list(
-        store.conn.execute(
-            "SELECT * FROM public.deals WHERE team_id = %s ORDER BY hubspot_id",
-            (store.team_id,),
-        ).fetchall()
-    )
-    if deals:
-        with store.conn.cursor() as cur:
-            cur.executemany(
-                """
-                INSERT INTO public.snapshot_deals (
-                  team_id, snapshot_id, hubspot_id, dealname, amount, closedate,
-                  dealstage_id, dealstage, owner_email, forecast_category, segment,
-                  forecast_category_captured, segment_captured,
-                  pipeline_id, dealtype, createdate, primary_company_id,
-                  revenue_fields, calibrated_amount
-                )
-                VALUES (
-                  %s, %s, %s, %s, %s, %s,
-                  %s, %s, %s, %s, %s,
-                  %s, %s,
-                  %s, %s, %s, %s,
-                  %s, %s
-                )
-                """,
-                [
-                    (
-                        store.team_id,
-                        snapshot_id,
-                        d["hubspot_id"],
-                        d.get("dealname"),
-                        d.get("amount"),
-                        d.get("closedate"),
-                        d.get("dealstage_id"),
-                        d.get("dealstage"),
-                        d.get("owner_email"),
-                        d.get("forecast_category"),
-                        d.get("segment"),
-                        d.get("forecast_category") is not None,
-                        d.get("segment") is not None,
-                        d.get("pipeline_id"),
-                        d.get("dealtype"),
-                        d.get("createdate"),
-                        d.get("primary_company_id"),
-                        Jsonb(
-                            {
-                                **(d.get("revenue_fields") or {}),
-                                "calibrated_revenue_field": revenue_field,
-                            }
-                        ),
-                        compute_calibrated_amount(d, revenue_field),
+    if write_snapshot_deals:
+        deals = list(
+            store.conn.execute(
+                "SELECT * FROM public.deals WHERE team_id = %s ORDER BY hubspot_id",
+                (store.team_id,),
+            ).fetchall()
+        )
+        if deals:
+            with store.conn.cursor() as cur:
+                cur.executemany(
+                    """
+                    INSERT INTO public.snapshot_deals (
+                      team_id, snapshot_id, hubspot_id, dealname, amount, closedate,
+                      dealstage_id, dealstage, owner_email, forecast_category, segment,
+                      forecast_category_captured, segment_captured,
+                      pipeline_id, dealtype, createdate, primary_company_id,
+                      revenue_fields, calibrated_amount
                     )
-                    for d in deals
-                ],
-            )
+                    VALUES (
+                      %s, %s, %s, %s, %s, %s,
+                      %s, %s, %s, %s, %s,
+                      %s, %s,
+                      %s, %s, %s, %s,
+                      %s, %s
+                    )
+                    """,
+                    [
+                        (
+                            store.team_id,
+                            snapshot_id,
+                            d["hubspot_id"],
+                            d.get("dealname"),
+                            d.get("amount"),
+                            d.get("closedate"),
+                            d.get("dealstage_id"),
+                            d.get("dealstage"),
+                            d.get("owner_email"),
+                            d.get("forecast_category"),
+                            d.get("segment"),
+                            d.get("forecast_category") is not None,
+                            d.get("segment") is not None,
+                            d.get("pipeline_id"),
+                            d.get("dealtype"),
+                            d.get("createdate"),
+                            d.get("primary_company_id"),
+                            Jsonb(
+                                {
+                                    **(d.get("revenue_fields") or {}),
+                                    "calibrated_revenue_field": revenue_field,
+                                }
+                            ),
+                            compute_calibrated_amount(d, revenue_field),
+                        )
+                        for d in deals
+                    ],
+                )
 
     capture_snapshot_goals(store.conn, store.team_id, snapshot_id)
     return snapshot_id

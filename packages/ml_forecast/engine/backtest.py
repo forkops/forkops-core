@@ -202,7 +202,7 @@ def compute_model_backtest(
                 )
             ]
             basis = "deal_timeline"
-        elif history_rows:
+        if not pit_deals and history_rows:
             pit_deals = _reconstruct_deals_from_history(
                 all_deals,
                 history_rows,

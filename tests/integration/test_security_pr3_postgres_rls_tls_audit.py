@@ -64,7 +64,7 @@ def test_f07_f25_roles_schema_hardening_and_migration_version_tracking(pg_conn):
     assert pub_priv["q_usage"] is False
     assert pub_priv["int_usage"] is False
 
-    # schema_migrations tracks 0001..0005, has non-forced RLS enabled, and re-running apply_core_schema is a no-op
+    # schema_migrations tracks 0001..0006, has non-forced RLS enabled, and re-running apply_core_schema is a no-op
     versions = {
         r["version"]
         for r in pg_conn.execute("SELECT version FROM forkops_internal.schema_migrations").fetchall()
@@ -75,6 +75,7 @@ def test_f07_f25_roles_schema_hardening_and_migration_version_tracking(pg_conn):
         "0003_core_roles_rls_audit.sql",
         "0004_bitemporal_deal_versions.sql",
         "0005_bitemporal_slice2_readers.sql",
+        "0006_bitemporal_slice3_trim_snapshots.sql",
     }.issubset(versions)
     mig_rls = pg_conn.execute(
         """
