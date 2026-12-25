@@ -276,6 +276,7 @@ def test_oauth_proxy_fail_closed_dcr_consent_cap_and_rate_limit(pg_database_url:
             # Submitting consent with forged browser cookie fails closed (400)
             saved_cookie = client.cookies.get("__Host-forkops_oauth_consent")
             assert saved_cookie
+            client.cookies.clear()
             client.cookies.set("__Host-forkops_oauth_consent", "forged-cookie")
             bad_post = client.post(
                 "/oauth/authorize",
@@ -286,6 +287,7 @@ def test_oauth_proxy_fail_closed_dcr_consent_cap_and_rate_limit(pg_database_url:
             assert bad_post.status_code == 400
 
             # Restoring real cookie + decision=deny redirects access_denied to registered redirect_uri
+            client.cookies.clear()
             client.cookies.set("__Host-forkops_oauth_consent", saved_cookie)
             deny_post = client.post(
                 "/oauth/authorize",
@@ -298,6 +300,7 @@ def test_oauth_proxy_fail_closed_dcr_consent_cap_and_rate_limit(pg_database_url:
             assert "state=st-consent-1" in deny_post.headers["location"]
 
             # Replaying consumed consent_token fails closed (400)
+            client.cookies.clear()
             client.cookies.set("__Host-forkops_oauth_consent", saved_cookie)
             replay_post = client.post(
                 "/oauth/authorize",
