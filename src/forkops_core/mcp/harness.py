@@ -633,6 +633,33 @@ def build_custom_view_js_diffs(
     return diffs
 
 
+def ops_contain_high_impact_changes(ops: Sequence[Mapping[str, Any]] | None) -> bool:
+    """Return True if any patch op introduces or modifies workflow prompts or custom view JS."""
+    for op in ops or ():
+        if not isinstance(op, Mapping):
+            continue
+        if str(op.get("op") or "").strip().lower() == "upsert_workflow":
+            return True
+        if str(op.get("js") or "").strip():
+            return True
+        view_obj = op.get("view")
+        if isinstance(view_obj, Mapping):
+            if str(view_obj.get("js") or "").strip():
+                return True
+            if any(
+                isinstance(b, Mapping) and str(b.get("js") or "").strip()
+                for b in (view_obj.get("blocks") or ())
+            ):
+                return True
+        blk_obj = op.get("block")
+        if isinstance(blk_obj, Mapping) and str(blk_obj.get("js") or "").strip():
+            return True
+        patch_obj = op.get("patch")
+        if isinstance(patch_obj, Mapping) and str(patch_obj.get("js") or "").strip():
+            return True
+    return False
+
+
 def inspect_high_impact_spec_changes(
     before_spec: Mapping[str, Any] | None,
     after_spec: Mapping[str, Any],
@@ -887,6 +914,18 @@ def customize_package(
     )
 
 
+_ALLOWED_LAYOUT_CHANGE_KEYS: frozenset[str] = frozenset({
+    "hidden",
+    "span",
+    "display",
+    "title",
+    "subtitle",
+    "order",
+    "collapsed",
+    "width",
+})
+
+
 def update_package_layout(
     writer: Reader,
     *,
@@ -900,8 +939,14 @@ def update_package_layout(
         bid = str(ch.get("block_id") or ch.get("metric") or "")
         if not bid:
             continue
-        patch = {k: v for k, v in ch.items() if k not in {"view_id", "block_id", "metric"}}
-        ops.append({"op": "patch_block", "view_id": vid, "block_id": bid, "patch": patch})
+        raw_patch = {k: v for k, v in ch.items() if k not in {"view_id", "block_id", "metric"}}
+        disallowed = sorted(set(raw_patch.keys()) - _ALLOWED_LAYOUT_CHANGE_KEYS)
+        if disallowed:
+            raise PackageError(
+                f"update_package_layout only supports layout keys ({', '.join(sorted(_ALLOWED_LAYOUT_CHANGE_KEYS))}); "
+                f"rejected: {', '.join(disallowed)}."
+            )
+        ops.append({"op": "patch_block", "view_id": vid, "block_id": bid, "patch": raw_patch})
     if not ops:
         raise PackageError("No valid layout changes supplied.")
     return patch_package(writer, package=package, ops=ops, publish=True, note="Updated layout")

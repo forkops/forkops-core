@@ -7,7 +7,6 @@ import hmac
 import re
 import threading
 import time
-from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -17,12 +16,20 @@ from mcp.server.transport_security import TransportSecuritySettings
 from starlette.responses import JSONResponse
 
 from forkops_core.auth.local import LocalSingleTenantAuthProvider
+from forkops_core.auth.rate_limit import (
+    IPNetwork,
+    SlidingWindowRateLimiter,
+    extract_client_ip,
+    parse_trusted_proxy_cidrs,
+    parse_trusted_proxy_hops,
+)
+from forkops_core.mcp.confirm import WriteConfirmationStore
 from forkops_core.mcp.demo_memory import DemoMemoryAuthProvider
 from forkops_core.mcp.discovery import _base_url, _resource_path, discovery_response
 from forkops_core.mcp.executor import transport_mode_var
 from forkops_core.mcp.health import HealthProbe
 from forkops_core.mcp.server import actor_context_var, create_server
-from forkops_core.protocols.auth import AuthScopeProvider
+from forkops_core.protocols.auth import ActorContext, AuthScopeProvider
 from forkops_core.protocols.goals import GoalsProvider
 from forkops_core.protocols.notifications import NotificationChannelAdapter
 
@@ -107,10 +114,14 @@ def _append_unique(items: list[str], *values: str) -> None:
 DEFAULT_AUTH_RATE_LIMIT_MAX_FAILURES = 20
 DEFAULT_AUTH_RATE_LIMIT_WINDOW_SECONDS = 60.0
 DEFAULT_AUTH_RATE_LIMIT_MAX_TRACKED_IPS = 4096
+DEFAULT_REQUEST_RATE_LIMIT_MAX = 120
+DEFAULT_REQUEST_RATE_LIMIT_WINDOW_SECONDS = 60.0
+_VALID_CRED_CACHE_TTL_SECONDS = 60.0
+_VALID_CRED_CACHE_MAX_ENTRIES = 4096
 
 
 class _AuthFailureRateLimiter:
-    """In-memory per-IP sliding-window throttle on repeated HTTP 401 failures (F-06)."""
+    """In-memory per-key sliding-window throttle on repeated HTTP 401 failures (F-06)."""
 
     def __init__(
         self,
@@ -120,58 +131,100 @@ class _AuthFailureRateLimiter:
         max_tracked_ips: int = DEFAULT_AUTH_RATE_LIMIT_MAX_TRACKED_IPS,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        self._max_failures = max(0, int(max_failures))
-        self._window_seconds = max(1.0, float(window_seconds))
-        self._max_tracked_ips = max(64, int(max_tracked_ips))
+        self._limiter = SlidingWindowRateLimiter(
+            max_events=max_failures,
+            window_seconds=window_seconds,
+            max_tracked_keys=max_tracked_ips,
+            clock=clock,
+        )
+
+    def retry_after_seconds(self, key: str) -> int | None:
+        """Return Retry-After seconds if `key` is currently rate-limited, else None."""
+        return self._limiter.retry_after_seconds(key)
+
+    def record_failure(self, key: str) -> None:
+        self._limiter.record(key)
+
+
+class _ValidCredentialCache:
+    """Short-lived bounded cache of recently-authenticated credential hashes.
+
+    Prevents an attacker or misbehaving client on a shared corporate NAT / ALB
+    from locking out active authenticated users during an IP-level brute-force spray.
+    Stores ONLY SHA-256 hex digests (never raw tokens) and evicts immediately on 401.
+    """
+
+    def __init__(
+        self,
+        *,
+        ttl_seconds: float = _VALID_CRED_CACHE_TTL_SECONDS,
+        max_entries: int = _VALID_CRED_CACHE_MAX_ENTRIES,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._ttl = max(1.0, float(ttl_seconds))
+        self._max_entries = max(64, int(max_entries))
         self._clock = clock
         self._lock = threading.Lock()
-        self._failures: dict[str, deque[float]] = {}
+        self._entries: dict[str, float] = {}
 
-    def _prune_ip_locked(self, ip: str, now: float) -> deque[float] | None:
-        dq = self._failures.get(ip)
-        if dq is None:
-            return None
-        cutoff = now - self._window_seconds
-        while dq and dq[0] <= cutoff:
-            dq.popleft()
-        if not dq:
-            self._failures.pop(ip, None)
-            return None
-        return dq
-
-    def retry_after_seconds(self, ip: str) -> int | None:
-        """Return Retry-After seconds if `ip` is currently rate-limited, else None."""
-        if self._max_failures <= 0:
-            return None
+    def contains(self, cred_hash: str) -> bool:
         now = float(self._clock())
         with self._lock:
-            dq = self._prune_ip_locked(ip, now)
-            if dq is None or len(dq) < self._max_failures:
-                return None
-            wait = max(1, int(self._window_seconds - (now - dq[0])) + 1)
-            return wait
+            exp = self._entries.get(cred_hash)
+            if exp is None:
+                return False
+            if exp <= now:
+                self._entries.pop(cred_hash, None)
+                return False
+            return True
 
-    def record_failure(self, ip: str) -> None:
-        if self._max_failures <= 0:
-            return
+    def mark_valid(self, cred_hash: str) -> None:
         now = float(self._clock())
         with self._lock:
-            dq = self._prune_ip_locked(ip, now)
-            if dq is None:
-                if len(self._failures) >= self._max_tracked_ips:
-                    # Evict oldest tracked bucket to cap memory strictly.
-                    oldest_ip = min(self._failures, key=lambda k: self._failures[k][-1] if self._failures[k] else 0.0)
-                    self._failures.pop(oldest_ip, None)
-                dq = deque()
-                self._failures[ip] = dq
-            dq.append(now)
+            if len(self._entries) >= self._max_entries and cred_hash not in self._entries:
+                expired = [k for k, v in self._entries.items() if v <= now]
+                for k in expired:
+                    self._entries.pop(k, None)
+                if len(self._entries) >= self._max_entries:
+                    oldest = min(self._entries, key=self._entries.__getitem__)
+                    self._entries.pop(oldest, None)
+            self._entries[cred_hash] = now + self._ttl
+
+    def revoke(self, cred_hash: str) -> None:
+        with self._lock:
+            self._entries.pop(cred_hash, None)
 
 
-def _client_ip(scope: Mapping[str, Any]) -> str:
-    client = scope.get("client")
-    if isinstance(client, (tuple, list)) and client and client[0]:
-        return str(client[0]).strip()
-    return "unknown"
+def _client_ip(
+    scope: Mapping[str, Any],
+    *,
+    trusted_proxy_hops: int = 0,
+    trusted_proxy_networks: Sequence[IPNetwork] = (),
+) -> str:
+    return extract_client_ip(
+        scope,
+        trusted_proxy_hops=trusted_proxy_hops,
+        trusted_proxy_networks=trusted_proxy_networks,
+    )
+
+
+def _bearer_credential_hash(headers: Mapping[str, str]) -> str | None:
+    raw_auth = headers.get("authorization", "")
+    parts = raw_auth.split(" ", 1)
+    if len(parts) == 2 and parts[0].lower() == "bearer":
+        token = parts[1].strip()
+        if token:
+            return hashlib.sha256(token.encode("utf-8")).hexdigest()
+    return None
+
+
+def _principal_rate_limit_key(actor: ActorContext) -> str:
+    principal = (
+        str(actor.actor_user_id)
+        if actor.actor_user_id is not None
+        else ((actor.actor_email or "").strip().lower() or actor.actor_role)
+    )
+    return f"tenant:{actor.team_id}:principal:{principal}"
 
 
 def _rate_limited_response(retry_after: int) -> JSONResponse:
@@ -227,6 +280,11 @@ class CoreHttpMiddleware:
         oauth_proxy: Any | None = None,
         auth_rate_limit_max_failures: int = DEFAULT_AUTH_RATE_LIMIT_MAX_FAILURES,
         auth_rate_limit_window_seconds: float = DEFAULT_AUTH_RATE_LIMIT_WINDOW_SECONDS,
+        request_rate_limit_max: int = DEFAULT_REQUEST_RATE_LIMIT_MAX,
+        request_rate_limit_window_seconds: float = DEFAULT_REQUEST_RATE_LIMIT_WINDOW_SECONDS,
+        trusted_proxy_hops: int = 0,
+        trusted_proxy_cidrs: Sequence[str | IPNetwork] | str | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if demo and getattr(auth_provider, "provider_id", None) != "demo_memory":
             raise ValueError("Cannot combine demo=True with a non-demo auth_provider (fail-closed).")
@@ -251,10 +309,67 @@ class CoreHttpMiddleware:
         self._issuer = issuer
         self._metadata_url = metadata_url
         self._oauth_proxy = oauth_proxy
+        self._trusted_proxy_hops = parse_trusted_proxy_hops(trusted_proxy_hops)
+        if trusted_proxy_cidrs is None:
+            self._trusted_proxy_networks: tuple[IPNetwork, ...] = ()
+        elif isinstance(trusted_proxy_cidrs, str):
+            self._trusted_proxy_networks = parse_trusted_proxy_cidrs(trusted_proxy_cidrs)
+        else:
+            parsed_nets: list[IPNetwork] = []
+            for item in trusted_proxy_cidrs:
+                if isinstance(item, str):
+                    parsed_nets.extend(parse_trusted_proxy_cidrs(item))
+                else:
+                    parsed_nets.append(item)
+            self._trusted_proxy_networks = tuple(parsed_nets)
+        self._clock = clock
         self._auth_limiter = _AuthFailureRateLimiter(
             max_failures=auth_rate_limit_max_failures,
             window_seconds=auth_rate_limit_window_seconds,
+            clock=clock,
         )
+        self._cred_auth_limiter = _AuthFailureRateLimiter(
+            max_failures=auth_rate_limit_max_failures,
+            window_seconds=auth_rate_limit_window_seconds,
+            clock=clock,
+        )
+        self._request_limiter = SlidingWindowRateLimiter(
+            max_events=request_rate_limit_max,
+            window_seconds=request_rate_limit_window_seconds,
+            clock=clock,
+        )
+        self._valid_creds = _ValidCredentialCache(clock=clock)
+        self._distinct_fail_lock = threading.Lock()
+        self._distinct_fail_seen: dict[str, float] = {}
+        self._auth_window_seconds = max(1.0, float(auth_rate_limit_window_seconds))
+
+    def _record_auth_failure(self, client_ip: str, cred_hash: str | None) -> None:
+        if cred_hash is not None:
+            self._valid_creds.revoke(cred_hash)
+            cred_fp = cred_hash[:16]
+            self._cred_auth_limiter.record_failure(f"{client_ip}:cred:{cred_fp}")
+            # Count each distinct failing credential once per window toward the IP brute-force cap
+            # so a single client retrying one expired token behind corporate NAT cannot lock out others.
+            distinct_key = f"{client_ip}:{cred_fp}"
+            now = float(self._clock())
+            should_count_ip = False
+            with self._distinct_fail_lock:
+                exp = self._distinct_fail_seen.get(distinct_key)
+                if exp is None or exp <= now:
+                    if len(self._distinct_fail_seen) >= DEFAULT_AUTH_RATE_LIMIT_MAX_TRACKED_IPS:
+                        expired = [k for k, v in self._distinct_fail_seen.items() if v <= now]
+                        for k in expired:
+                            self._distinct_fail_seen.pop(k, None)
+                        if len(self._distinct_fail_seen) >= DEFAULT_AUTH_RATE_LIMIT_MAX_TRACKED_IPS:
+                            oldest = min(self._distinct_fail_seen, key=self._distinct_fail_seen.__getitem__)
+                            self._distinct_fail_seen.pop(oldest, None)
+                    self._distinct_fail_seen[distinct_key] = now + self._auth_window_seconds
+                    should_count_ip = True
+            if should_count_ip:
+                self._auth_limiter.record_failure(client_ip)
+        else:
+            self._cred_auth_limiter.record_failure(f"{client_ip}:anon")
+            self._auth_limiter.record_failure(client_ip)
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         if scope["type"] != "http":
@@ -288,18 +403,30 @@ class CoreHttpMiddleware:
             return
 
         # 2. Authenticate `/mcp` requests and bind ActorContext for the duration of the call.
-        client_ip = _client_ip(scope)
+        headers = _headers_dict(scope)
+        client_ip = _client_ip(
+            scope,
+            trusted_proxy_hops=self._trusted_proxy_hops,
+            trusted_proxy_networks=self._trusted_proxy_networks,
+        )
+        cred_hash = _bearer_credential_hash(headers)
+
         if not self._demo:
-            retry_after = self._auth_limiter.retry_after_seconds(client_ip)
+            cred_bucket = f"{client_ip}:cred:{cred_hash[:16]}" if cred_hash is not None else f"{client_ip}:anon"
+            retry_after = self._cred_auth_limiter.retry_after_seconds(cred_bucket)
             if retry_after is not None:
                 await _rate_limited_response(retry_after)(scope, receive, send)
                 return
+            if cred_hash is None or not self._valid_creds.contains(cred_hash):
+                ip_retry = self._auth_limiter.retry_after_seconds(client_ip)
+                if ip_retry is not None:
+                    await _rate_limited_response(ip_retry)(scope, receive, send)
+                    return
 
-        headers = _headers_dict(scope)
         query_keys = set(parse_qs((scope.get("query_string") or b"").decode("latin1")).keys())
         if _FORBIDDEN_QUERY_TOKEN_KEYS.intersection(query_keys):
             if not self._demo:
-                self._auth_limiter.record_failure(client_ip)
+                self._record_auth_failure(client_ip, cred_hash)
             await _unauthorized_response(metadata_url=self._metadata_url)(scope, receive, send)
             return
 
@@ -316,7 +443,7 @@ class CoreHttpMiddleware:
                     self._bearer_digest,
                 )
             ):
-                self._auth_limiter.record_failure(client_ip)
+                self._record_auth_failure(client_ip, cred_hash)
                 await _unauthorized_response(metadata_url=self._metadata_url)(scope, receive, send)
                 return
             actor = self._auth_provider.resolve_actor(headers=headers, transport="http")
@@ -326,8 +453,16 @@ class CoreHttpMiddleware:
             try:
                 actor = self._auth_provider.resolve_actor(headers=headers, transport="http")
             except (AuthenticationError, PermissionError, ValueError):
-                self._auth_limiter.record_failure(client_ip)
+                self._record_auth_failure(client_ip, cred_hash)
                 await _unauthorized_response(metadata_url=self._metadata_url)(scope, receive, send)
+                return
+
+        if not self._demo:
+            if cred_hash is not None:
+                self._valid_creds.mark_valid(cred_hash)
+            principal_retry = self._request_limiter.check_and_record(_principal_rate_limit_key(actor))
+            if principal_retry is not None:
+                await _rate_limited_response(principal_retry)(scope, receive, send)
                 return
 
         # Strip Authorization header before forwarding downstream.
@@ -351,6 +486,7 @@ def create_http_app(
     goals_providers: Sequence[GoalsProvider] | None = None,
     notification_adapters: Mapping[str, NotificationChannelAdapter] | None = None,
     on_refresh: Callable[..., Mapping[str, Any]] | None = None,
+    confirm_store: WriteConfirmationStore | None = None,
     demo: bool = False,
     bearer_token: str | None = None,
     allow_anonymous_local: bool = False,
@@ -363,6 +499,11 @@ def create_http_app(
     oauth_proxy: Any | None = None,
     auth_rate_limit_max_failures: int = DEFAULT_AUTH_RATE_LIMIT_MAX_FAILURES,
     auth_rate_limit_window_seconds: float = DEFAULT_AUTH_RATE_LIMIT_WINDOW_SECONDS,
+    request_rate_limit_max: int = DEFAULT_REQUEST_RATE_LIMIT_MAX,
+    request_rate_limit_window_seconds: float = DEFAULT_REQUEST_RATE_LIMIT_WINDOW_SECONDS,
+    trusted_proxy_hops: int = 0,
+    trusted_proxy_cidrs: Sequence[str | IPNetwork] | str | None = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> CoreHttpMiddleware:
     """Create the hardened Streamable HTTP ASGI app for ForkOps Core or Cloud."""
     if demo and auth_provider is not None and getattr(auth_provider, "provider_id", None) != "demo_memory":
@@ -400,6 +541,7 @@ def create_http_app(
         goals_providers=goals_providers,
         notification_adapters=notification_adapters,
         on_refresh=on_refresh,
+        confirm_store=confirm_store,
         demo=demo,
     )
 
@@ -463,6 +605,11 @@ def create_http_app(
         oauth_proxy=oauth_proxy,
         auth_rate_limit_max_failures=auth_rate_limit_max_failures,
         auth_rate_limit_window_seconds=auth_rate_limit_window_seconds,
+        request_rate_limit_max=request_rate_limit_max,
+        request_rate_limit_window_seconds=request_rate_limit_window_seconds,
+        trusted_proxy_hops=trusted_proxy_hops,
+        trusted_proxy_cidrs=trusted_proxy_cidrs,
+        clock=clock,
     )
 
 

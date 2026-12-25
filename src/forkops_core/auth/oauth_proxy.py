@@ -11,12 +11,14 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import html
 import json
 import logging
 import os
 import re
 import secrets
 import threading
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -27,13 +29,20 @@ from uuid import UUID, uuid4
 import httpx
 from psycopg.types.json import Jsonb
 from starlette.requests import Request
-from starlette.responses import JSONResponse, RedirectResponse, Response
+from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from forkops_core.auth.oidc import (
     OidcAuthenticationError,
     OidcAuthScopeProvider,
     _parse_csv,
     _validate_https_url,
+)
+from forkops_core.auth.rate_limit import (
+    IPNetwork,
+    SlidingWindowRateLimiter,
+    extract_client_ip,
+    parse_trusted_proxy_cidrs,
+    parse_trusted_proxy_hops,
 )
 from forkops_core.db.migrate import apply_core_schema
 from forkops_core.db.pool import ConnectionPool
@@ -49,6 +58,14 @@ AUTH_REQUEST_TTL_SECONDS = 600  # 10 minutes
 AUTH_CODE_TTL_SECONDS = 60  # 60 seconds
 MAX_OAUTH_BODY_BYTES = 16 * 1024  # 16 KB
 MAX_REDIRECT_URIS = 10
+DEFAULT_MAX_REGISTERED_CLIENTS = 256
+DEFAULT_OAUTH_REGISTER_RATE_LIMIT = 20
+DEFAULT_OAUTH_ENDPOINT_RATE_LIMIT = 60
+DEFAULT_OAUTH_RATE_LIMIT_WINDOW_SECONDS = 60.0
+
+
+class ClientRegistrationCapError(RuntimeError):
+    """Raised when a workspace reaches its bounded total OAuth DCR client cap."""
 
 SUPPORTED_SCOPES: tuple[str, ...] = ("mcp:tools", "packages:run", "packages:draft", "packages:publish")
 SUPPORTED_AUTH_METHODS: frozenset[str] = frozenset({"none", "client_secret_post", "client_secret_basic"})
@@ -63,6 +80,15 @@ _NO_STORE_HEADERS = {
     "Cache-Control": "no-store",
     "Pragma": "no-cache",
     "X-Content-Type-Options": "nosniff",
+}
+_CONSENT_PAGE_HEADERS = {
+    **_NO_STORE_HEADERS,
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": (
+        "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; "
+        "frame-ancestors 'none'; base-uri 'none'"
+    ),
 }
 _CORS_OAUTH_HEADERS = {
     **_NO_STORE_HEADERS,
@@ -121,10 +147,14 @@ def _validate_redirect_uri(
     if scheme != "https":
         raise ValueError("redirect_uri scheme must be https:// (or loopback http://)")
 
-    if allowed_redirect_domains:
-        matched = any(host == d or host.endswith(f".{d}") for d in allowed_redirect_domains)
-        if not matched:
-            raise ValueError(f"redirect_uri host {host!r} is not in FORKOPS_OAUTH_ALLOWED_REDIRECT_DOMAINS")
+    if not allowed_redirect_domains:
+        raise ValueError(
+            "FORKOPS_OAUTH_ALLOWED_REDIRECT_DOMAINS must be explicitly configured to allow https:// redirect_uris"
+        )
+
+    matched = any(host == d or host.endswith(f".{d}") for d in allowed_redirect_domains)
+    if not matched:
+        raise ValueError(f"redirect_uri host {host!r} is not in FORKOPS_OAUTH_ALLOWED_REDIRECT_DOMAINS")
 
     return cleaned
 
@@ -166,6 +196,12 @@ class OAuthProxyConfig:
     refresh_token_ttl_seconds: int = REFRESH_TOKEN_TTL_SECONDS
     auth_request_ttl_seconds: int = AUTH_REQUEST_TTL_SECONDS
     auth_code_ttl_seconds: int = AUTH_CODE_TTL_SECONDS
+    max_registered_clients: int = DEFAULT_MAX_REGISTERED_CLIENTS
+    register_rate_limit_max: int = DEFAULT_OAUTH_REGISTER_RATE_LIMIT
+    oauth_rate_limit_max: int = DEFAULT_OAUTH_ENDPOINT_RATE_LIMIT
+    rate_limit_window_seconds: float = DEFAULT_OAUTH_RATE_LIMIT_WINDOW_SECONDS
+    trusted_proxy_hops: int = 0
+    trusted_proxy_cidrs: tuple[IPNetwork, ...] = ()
     allow_insecure_http: bool = False
 
     def __post_init__(self) -> None:
@@ -176,6 +212,8 @@ class OAuthProxyConfig:
             raise ValueError("resource_url must be a valid http(s) URL")
         if parsed.scheme == "http" and (parsed.hostname or "").lower() not in _LOOPBACK_HOSTS and not self.allow_insecure_http:
             raise ValueError("OAuth proxy requires an https:// FORKOPS_MCP_RESOURCE_URL outside loopback")
+        if int(self.max_registered_clients) < 1 or int(self.max_registered_clients) > 10_000:
+            raise ValueError("FORKOPS_OAUTH_MAX_REGISTERED_CLIENTS must be between 1 and 10000")
 
     @property
     def base_url(self) -> str:
@@ -197,6 +235,10 @@ class OAuthProxyConfig:
     def state_cookie_name(self) -> str:
         return "__Host-forkops_oauth_state" if self.is_https else "forkops_oauth_state"
 
+    @property
+    def consent_cookie_name(self) -> str:
+        return "__Host-forkops_oauth_consent" if self.is_https else "forkops_oauth_consent"
+
     @classmethod
     def from_env(
         cls,
@@ -214,12 +256,19 @@ class OAuthProxyConfig:
         allowed_redirect_domains = frozenset(
             _parse_csv(environ.get("FORKOPS_OAUTH_ALLOWED_REDIRECT_DOMAINS"), lower=True)
         )
+        raw_cap = (environ.get("FORKOPS_OAUTH_MAX_REGISTERED_CLIENTS") or "").strip()
+        max_clients = int(raw_cap) if raw_cap else DEFAULT_MAX_REGISTERED_CLIENTS
+        trusted_hops = parse_trusted_proxy_hops(env=environ)
+        trusted_cidrs = parse_trusted_proxy_cidrs(env=environ)
         return cls(
             upstream_client_id=client_id,
             upstream_client_secret=client_secret,
             upstream_scopes=upstream_scopes,
             resource_url=resource_url,
             allowed_redirect_domains=allowed_redirect_domains,
+            max_registered_clients=max_clients,
+            trusted_proxy_hops=trusted_hops,
+            trusted_proxy_cidrs=trusted_cidrs,
             allow_insecure_http=allow_insecure_http,
         )
 
@@ -248,9 +297,12 @@ class OAuthProxyStore:
                 return
             with self._pool.transaction(read_only=False, team_id=self._team_id) as conn:
                 exists = conn.execute(
-                    "SELECT to_regclass('forkops_internal.oauth_proxy_tokens') AS tbl"
+                    """
+                    SELECT to_regclass('forkops_internal.oauth_proxy_tokens') AS tok_tbl,
+                           to_regclass('forkops_internal.oauth_proxy_consent_requests') AS consent_tbl
+                    """
                 ).fetchone()
-                if not exists or exists.get("tbl") is None:
+                if not exists or exists.get("tok_tbl") is None or exists.get("consent_tbl") is None:
                     apply_core_schema(conn)
             self._schema_ready = True
 
@@ -263,6 +315,7 @@ class OAuthProxyStore:
         response_types: Sequence[str],
         token_endpoint_auth_method: str,
         scope: str,
+        max_clients: int = DEFAULT_MAX_REGISTERED_CLIENTS,
     ) -> dict[str, Any]:
         self.ensure_schema()
         client_id = f"fko_{secrets.token_urlsafe(24)}"
@@ -273,7 +326,25 @@ class OAuthProxyStore:
             client_secret_hash = _sha256_hex(client_secret)
 
         now = self._now()
+        cap = max(1, int(max_clients))
         with self._pool.transaction(read_only=False, team_id=self._team_id) as conn:
+            # Serialize DCR count + insert per team to enforce the bounded cap atomically.
+            conn.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 23))",
+                (str(self._team_id),),
+            )
+            cnt_row = conn.execute(
+                """
+                SELECT COUNT(*)::int AS cnt
+                FROM forkops_internal.oauth_proxy_clients
+                WHERE team_id = %s AND revoked_at IS NULL
+                """,
+                (self._team_id,),
+            ).fetchone()
+            if int((cnt_row or {}).get("cnt", 0)) >= cap:
+                raise ClientRegistrationCapError(
+                    f"Workspace reached the maximum registered OAuth client cap ({cap})."
+                )
             conn.execute(
                 """
                 INSERT INTO forkops_internal.oauth_proxy_clients (
@@ -310,6 +381,87 @@ class OAuthProxyStore:
             payload["client_secret"] = client_secret
             payload["client_secret_expires_at"] = 0
         return payload
+
+    def create_consent_request(
+        self,
+        *,
+        client_id: str,
+        redirect_uri: str,
+        client_state: str | None,
+        code_challenge: str,
+        resource: str | None,
+        scope: str,
+        consent_token: str,
+        browser_binding: str,
+        ttl_seconds: int,
+    ) -> None:
+        self.ensure_schema()
+        now = self._now()
+        expires_at = now + timedelta(seconds=ttl_seconds)
+        with self._pool.transaction(read_only=False, team_id=self._team_id) as conn:
+            conn.execute(
+                "DELETE FROM forkops_internal.oauth_proxy_consent_requests WHERE team_id = %s AND expires_at < %s",
+                (self._team_id, now - timedelta(hours=1)),
+            )
+            conn.execute(
+                """
+                INSERT INTO forkops_internal.oauth_proxy_consent_requests (
+                  consent_hash, team_id, client_id, redirect_uri, client_state,
+                  code_challenge, code_challenge_method, resource, scope,
+                  browser_binding_hash, expires_at, created_at
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, 'S256', %s, %s, %s, %s, %s)
+                """,
+                (
+                    _sha256_hex(consent_token),
+                    self._team_id,
+                    client_id,
+                    redirect_uri,
+                    client_state,
+                    code_challenge,
+                    resource,
+                    scope,
+                    _sha256_hex(browser_binding),
+                    expires_at,
+                    now,
+                ),
+            )
+
+    def consume_consent_request(
+        self,
+        consent_token: str,
+        *,
+        browser_binding: str,
+    ) -> tuple[dict[str, Any] | None, str | None]:
+        """Atomically verify browser CSRF binding and consume a single-use consent challenge."""
+        self.ensure_schema()
+        now = self._now()
+        consent_hash = _sha256_hex(consent_token)
+        presented_binding_hash = _sha256_hex(browser_binding)
+        with self._pool.transaction(read_only=False, team_id=self._team_id) as conn:
+            row = conn.execute(
+                """
+                SELECT client_id, redirect_uri, client_state, code_challenge,
+                       resource, scope, browser_binding_hash, expires_at, consumed_at
+                FROM forkops_internal.oauth_proxy_consent_requests
+                WHERE consent_hash = %s AND team_id = %s
+                FOR UPDATE
+                """,
+                (consent_hash, self._team_id),
+            ).fetchone()
+            if row is None or row["consumed_at"] is not None or row["expires_at"] <= now:
+                return None, "Consent request expired or already consumed"
+            if not hmac.compare_digest(presented_binding_hash, str(row["browser_binding_hash"])):
+                return None, "Browser session mismatch on OAuth consent confirmation"
+            conn.execute(
+                """
+                UPDATE forkops_internal.oauth_proxy_consent_requests
+                SET consumed_at = %s
+                WHERE consent_hash = %s AND team_id = %s AND consumed_at IS NULL
+                """,
+                (now, consent_hash, self._team_id),
+            )
+            return dict(row), None
 
     def get_active_client(self, client_id: str) -> dict[str, Any] | None:
         self.ensure_schema()
@@ -758,6 +910,7 @@ class OAuthProxyApp:
         store: OAuthProxyStore | None = None,
         http_client: httpx.Client | None = None,
         now_fn: Callable[[], datetime] | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._oidc = oidc_provider
         self._config = config
@@ -766,6 +919,16 @@ class OAuthProxyApp:
             oidc_provider._get_pool(),
             team_id=oidc_provider.resolve_team_id(),
             now_fn=now_fn,
+        )
+        self._register_limiter = SlidingWindowRateLimiter(
+            max_events=config.register_rate_limit_max,
+            window_seconds=config.rate_limit_window_seconds,
+            clock=clock,
+        )
+        self._endpoint_limiter = SlidingWindowRateLimiter(
+            max_events=config.oauth_rate_limit_max,
+            window_seconds=config.rate_limit_window_seconds,
+            clock=clock,
         )
         # Bind opaque access token resolution directly onto the OIDC provider.
         self._oidc.set_opaque_token_resolver(self.resolve_access_token)
@@ -902,6 +1065,102 @@ class OAuthProxyApp:
     def _clear_state_cookie(self, response: Response) -> None:
         self._set_state_cookie(response, "", max_age=0)
 
+    def _set_consent_cookie(self, response: Response, value: str, *, max_age: int) -> None:
+        response.set_cookie(
+            key=self._config.consent_cookie_name,
+            value=value,
+            max_age=max_age,
+            path="/" if self._config.is_https else "/oauth/authorize",
+            secure=self._config.is_https,
+            httponly=True,
+            samesite="lax",
+        )
+
+    def _clear_consent_cookie(self, response: Response) -> None:
+        self._set_consent_cookie(response, "", max_age=0)
+
+    def _client_ip_for_scope(self, scope: Mapping[str, Any]) -> str:
+        return extract_client_ip(
+            scope,
+            trusted_proxy_hops=self._config.trusted_proxy_hops,
+            trusted_proxy_networks=self._config.trusted_proxy_cidrs,
+        )
+
+    def _check_oauth_rate_limit(self, scope: Mapping[str, Any], path: str, method: str) -> Response | None:
+        if method == "OPTIONS" or path == "/.well-known/oauth-authorization-server":
+            return None
+        client_ip = self._client_ip_for_scope(scope)
+        if path == "/oauth/register":
+            retry_after = self._register_limiter.check_and_record(f"oauth_register:{client_ip}")
+        else:
+            retry_after = self._endpoint_limiter.check_and_record(f"oauth:{path}:{client_ip}")
+        if retry_after is not None:
+            return _oauth_error(
+                "too_many_requests",
+                "OAuth rate limit exceeded. Retry later.",
+                status_code=429,
+                headers={"Retry-After": str(retry_after)},
+            )
+        return None
+
+    def _render_consent_page(
+        self,
+        *,
+        client_name: str,
+        redirect_uri: str,
+        scope: str,
+        resource: str,
+        consent_token: str,
+    ) -> HTMLResponse:
+        parsed_redir = urlsplit(redirect_uri)
+        redirect_origin = f"{parsed_redir.scheme}://{parsed_redir.netloc}"
+        esc_client = html.escape(client_name, quote=True)
+        esc_origin = html.escape(redirect_origin, quote=True)
+        esc_redirect = html.escape(redirect_uri, quote=True)
+        esc_resource = html.escape(resource, quote=True)
+        esc_token = html.escape(consent_token, quote=True)
+        scopes_html = "".join(
+            f"<li><code>{html.escape(s, quote=True)}</code></li>"
+            for s in scope.split()
+            if s
+        )
+        body = (
+            "<!doctype html><html lang=\"en\"><head>"
+            "<meta charset=\"utf-8\">"
+            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+            "<title>Authorize ForkOps Access</title>"
+            "<style>"
+            "body{font-family:system-ui,-apple-system,sans-serif;background:#f8f9fa;color:#111827;"
+            "margin:0;padding:24px;display:flex;justify-content:center;align-items:center;min-height:100vh}"
+            ".card{background:#fff;border:1px solid #e5e7eb;border-radius:12px;max-width:480px;width:100%;"
+            "padding:24px;box-shadow:0 4px 16px rgba(0,0,0,.06)}"
+            "h1{font-size:18px;margin:0 0 8px}p{font-size:14px;line-height:1.5;color:#374151}"
+            ".meta{background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:12px;margin:16px 0;"
+            "font-size:13px;word-break:break-all}"
+            "ul{margin:8px 0 0;padding-left:20px}li{margin:4px 0}"
+            ".actions{display:flex;gap:12px;margin-top:20px}"
+            "button{flex:1;padding:10px 16px;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer}"
+            ".approve{background:#111827;color:#fff;border:1px solid #111827}"
+            ".deny{background:#fff;color:#374151;border:1px solid #d1d5db}"
+            "</style></head><body><main class=\"card\">"
+            "<h1>Authorize MCP Client</h1>"
+            f"<p><strong>{esc_client}</strong> is requesting access to ForkOps on your behalf.</p>"
+            "<div class=\"meta\">"
+            f"<div><strong>Redirect destination:</strong> {esc_origin}</div>"
+            f"<div><strong>Callback URI:</strong> <code>{esc_redirect}</code></div>"
+            f"<div><strong>MCP Server:</strong> <code>{esc_resource}</code></div>"
+            f"<div><strong>Requested scopes:</strong><ul>{scopes_html}</ul></div>"
+            "</div>"
+            "<p>Verify the application name and redirect destination before continuing to your identity provider.</p>"
+            "<form method=\"POST\" action=\"/oauth/authorize\">"
+            f"<input type=\"hidden\" name=\"consent_token\" value=\"{esc_token}\">"
+            "<div class=\"actions\">"
+            "<button class=\"deny\" type=\"submit\" name=\"decision\" value=\"deny\">Deny</button>"
+            "<button class=\"approve\" type=\"submit\" name=\"decision\" value=\"approve\">Continue to Sign In</button>"
+            "</div></form></main></body></html>"
+        )
+        return HTMLResponse(content=body, status_code=200, headers=_CONSENT_PAGE_HEADERS)
+
     def _exchange_upstream_code(self, *, token_endpoint: str, code: str, code_verifier: str) -> dict[str, Any]:
         _validate_https_url(
             token_endpoint,
@@ -954,6 +1213,13 @@ class OAuthProxyApp:
             return Response(status_code=204, headers=_CORS_OAUTH_HEADERS)
         if method != "POST":
             return Response(status_code=405, headers={"Allow": "POST, OPTIONS", **_NO_STORE_HEADERS})
+
+        if not self._config.allowed_redirect_domains:
+            return _oauth_error(
+                "invalid_redirect_uri",
+                "Dynamic client registration is disabled until FORKOPS_OAUTH_ALLOWED_REDIRECT_DOMAINS is configured",
+                status_code=400,
+            )
 
         try:
             raw_body = await self._read_bounded_body(request)
@@ -1008,19 +1274,26 @@ class OAuthProxyApp:
         except ValueError as exc:
             return _oauth_error("invalid_client_metadata", str(exc))
 
-        registered = self._store.register_client(
-            client_name=client_name,
-            redirect_uris=redirect_uris,
-            grant_types=grant_types,
-            response_types=response_types,
-            token_endpoint_auth_method=auth_method,
-            scope=scope,
-        )
+        try:
+            registered = self._store.register_client(
+                client_name=client_name,
+                redirect_uris=redirect_uris,
+                grant_types=grant_types,
+                response_types=response_types,
+                token_endpoint_auth_method=auth_method,
+                scope=scope,
+                max_clients=self._config.max_registered_clients,
+            )
+        except ClientRegistrationCapError as exc:
+            return _oauth_error("too_many_clients", str(exc), status_code=429)
         return JSONResponse(registered, status_code=201, headers=_CORS_OAUTH_HEADERS)
 
     async def _handle_authorize(self, request: Request) -> Response:
-        if request.method.upper() != "GET":
-            return Response(status_code=405, headers={"Allow": "GET", **_NO_STORE_HEADERS})
+        method = request.method.upper()
+        if method == "POST":
+            return await self._handle_authorize_consent_submit(request)
+        if method != "GET":
+            return Response(status_code=405, headers={"Allow": "GET, POST", **_NO_STORE_HEADERS})
 
         qp = request.query_params
         client_id = (qp.get("client_id") or "").strip()
@@ -1061,6 +1334,79 @@ class OAuthProxyApp:
         except ValueError:
             return _redirect_err("invalid_scope", "Requested scope is not supported")
 
+        resolved_resource = resource or self._config.resource_url
+        consent_token = secrets.token_urlsafe(32)
+        consent_binding = secrets.token_urlsafe(32)
+
+        self._store.create_consent_request(
+            client_id=client_id,
+            redirect_uri=redirect_uri,
+            client_state=client_state,
+            code_challenge=code_challenge,
+            resource=resolved_resource,
+            scope=scope,
+            consent_token=consent_token,
+            browser_binding=consent_binding,
+            ttl_seconds=self._config.auth_request_ttl_seconds,
+        )
+
+        resp = self._render_consent_page(
+            client_name=str(client.get("client_name") or "MCP Client"),
+            redirect_uri=redirect_uri,
+            scope=scope,
+            resource=resolved_resource,
+            consent_token=consent_token,
+        )
+        self._set_consent_cookie(resp, consent_binding, max_age=self._config.auth_request_ttl_seconds)
+        return resp
+
+    async def _handle_authorize_consent_submit(self, request: Request) -> Response:
+        try:
+            raw_body = await self._read_bounded_body(request)
+            form = dict(parse_qsl(raw_body.decode("utf-8"), keep_blank_values=True))
+        except Exception:
+            resp = _oauth_error("invalid_request", "Malformed consent confirmation body")
+            self._clear_consent_cookie(resp)
+            return resp
+
+        consent_token = (form.get("consent_token") or "").strip()
+        decision = (form.get("decision") or "").strip().lower()
+        cookie_val = (request.cookies.get(self._config.consent_cookie_name) or "").strip()
+        if not consent_token or not cookie_val:
+            resp = _oauth_error("invalid_request", "Missing consent token or browser binding cookie")
+            self._clear_consent_cookie(resp)
+            return resp
+
+        pending, err_msg = self._store.consume_consent_request(
+            consent_token,
+            browser_binding=cookie_val,
+        )
+        if pending is None:
+            resp = _oauth_error("invalid_request", err_msg or "Invalid or expired consent request")
+            self._clear_consent_cookie(resp)
+            return resp
+
+        client_id = str(pending["client_id"])
+        redirect_uri = str(pending["redirect_uri"])
+        client_state = pending.get("client_state")
+
+        client = self._store.get_active_client(client_id)
+        if client is None or redirect_uri not in (client.get("redirect_uris") or []):
+            resp = _oauth_error("invalid_client", "Client is no longer active or redirect_uri is unregistered")
+            self._clear_consent_cookie(resp)
+            return resp
+
+        def _redirect_err(err_code: str, desc: str) -> RedirectResponse:
+            params: dict[str, str] = {"error": err_code, "error_description": desc}
+            if client_state:
+                params["state"] = str(client_state)
+            r = RedirectResponse(_append_query_params(redirect_uri, params), status_code=302, headers=_NO_STORE_HEADERS)
+            self._clear_consent_cookie(r)
+            return r
+
+        if decision != "approve":
+            return _redirect_err("access_denied", "User denied authorization")
+
         try:
             discovery = self._oidc.jwks_cache.get_discovery()
             auth_endpoint = str(discovery.get("authorization_endpoint") or "").strip()
@@ -1081,9 +1427,9 @@ class OAuthProxyApp:
             client_id=client_id,
             redirect_uri=redirect_uri,
             client_state=client_state,
-            code_challenge=code_challenge,
-            resource=resource or self._config.resource_url,
-            scope=scope,
+            code_challenge=str(pending["code_challenge"]),
+            resource=pending.get("resource") or self._config.resource_url,
+            scope=str(pending["scope"]),
             upstream_state=upstream_state,
             upstream_code_verifier=upstream_verifier,
             upstream_nonce=upstream_nonce,
@@ -1105,6 +1451,7 @@ class OAuthProxyApp:
             },
         )
         resp = RedirectResponse(upstream_url, status_code=302, headers=_NO_STORE_HEADERS)
+        self._clear_consent_cookie(resp)
         self._set_state_cookie(resp, browser_binding, max_age=self._config.auth_request_ttl_seconds)
         return resp
 
@@ -1318,6 +1665,11 @@ class OAuthProxyApp:
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         request = Request(scope, receive)
         path = scope.get("path", "")
+        method = str(scope.get("method") or "GET").upper()
+        limited = self._check_oauth_rate_limit(scope, path, method)
+        if limited is not None:
+            await limited(scope, receive, send)
+            return
         if path == "/.well-known/oauth-authorization-server":
             resp = await self._handle_metadata(request)
         elif path == "/oauth/register":

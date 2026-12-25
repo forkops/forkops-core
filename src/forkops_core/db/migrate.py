@@ -8,6 +8,8 @@ Uses a Postgres advisory lock + `forkops_internal.schema_migrations` version tab
 
 from __future__ import annotations
 
+import os
+import sys
 from hashlib import sha256
 from pathlib import Path
 
@@ -101,3 +103,20 @@ def migrate_database(database_url: str, *, force: bool = False) -> list[str]:
     """Connect to `database_url` and idempotently apply all Core SQL migrations."""
     with connect_postgres(database_url, autocommit=True, connect_timeout=15) as conn:
         return apply_core_schema(conn, force=force)
+
+
+def _cli_main() -> int:
+    db_url = (os.environ.get("DATABASE_URL") or "").strip()
+    if not db_url:
+        print("Error: DATABASE_URL is required to run Core schema migrations.", file=sys.stderr)
+        return 2
+    applied = migrate_database(db_url)
+    if applied:
+        print(f"Applied {len(applied)} Core SQL migration(s): {', '.join(applied)}")
+    else:
+        print("ForkOps Core schema is already up to date.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_cli_main())

@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 import secrets
 import time
 from decimal import Decimal
@@ -399,7 +400,7 @@ def test_oauth_21_dcr_pkce_refresh_replay_revocation_and_hashed_storage(pg_datab
                 wrong_cookie: bool = False,
             ) -> httpx.Response:
                 client.cookies.clear()
-                auth_resp = client.get(
+                consent_resp = client.get(
                     "/oauth/authorize",
                     params={
                         "response_type": "code",
@@ -411,6 +412,25 @@ def test_oauth_21_dcr_pkce_refresh_replay_revocation_and_hashed_storage(pg_datab
                         "resource": RESOURCE_URL,
                         "scope": "mcp:tools",
                     },
+                    follow_redirects=False,
+                )
+                assert consent_resp.status_code == 200
+                assert "text/html" in consent_resp.headers["content-type"]
+                assert consent_resp.headers["x-frame-options"] == "DENY"
+                assert "frame-ancestors 'none'" in consent_resp.headers["content-security-policy"]
+                assert "Claude Web" in consent_resp.text
+                consent_cookie = consent_resp.headers["set-cookie"]
+                assert "__Host-forkops_oauth_consent=" in consent_cookie
+                assert "HttpOnly" in consent_cookie
+                assert "Secure" in consent_cookie
+                assert "samesite=lax" in consent_cookie.lower()
+                m_tok = re.search(r'name="consent_token"\s+value="([^"]+)"', consent_resp.text)
+                assert m_tok is not None
+                consent_token = m_tok.group(1)
+
+                auth_resp = client.post(
+                    "/oauth/authorize",
+                    data={"consent_token": consent_token, "decision": "approve"},
                     follow_redirects=False,
                 )
                 assert auth_resp.status_code == 302

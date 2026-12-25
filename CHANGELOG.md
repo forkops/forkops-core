@@ -4,6 +4,24 @@ All notable changes to **ForkOps Core** (`forkops-core`) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.1] - 2026-12-25
+
+### Security & Hardening
+
+- **OAuth 2.1 DCR Proxy Lockdown (`src/forkops_core/auth/oauth_proxy.py`, `sql/0007_security_hardening.sql`)**
+  - Failed closed on `POST /oauth/register` whenever `FORKOPS_OAUTH_ALLOWED_REDIRECT_DOMAINS` is unset (requiring an explicit domain allowlist rather than permitting arbitrary `https://` redirect URIs).
+  - Replaced silent upstream IdP redirect in `GET /oauth/authorize` with an explicit user consent confirmation page (`200 OK`, strict `default-src 'none'; form-action 'self'; frame-ancestors 'none'` CSP, `X-Frame-Options: DENY`, HTML-escaped client/redirect/scope display, and single-use PostgreSQL + `HttpOnly` cookie CSRF challenge in `forkops_internal.oauth_proxy_consent_requests`) submitted via `POST /oauth/authorize`.
+  - Added proxy-aware sliding-window rate limiting across `/oauth/*` endpoints and an atomic per-workspace registered-client cap (`FORKOPS_OAUTH_MAX_REGISTERED_CLIENTS`, default `256`).
+- **Server-Side Confirmation on `apply_package_edit` & Multi-Replica Postgres Confirmation Store (`src/forkops_core/mcp/confirm.py`, `server.py`, `harness.py`, `sql/0007_security_hardening.sql`)**
+  - Enforced server-side single-use `confirmation_token` validation in `apply_package_edit` whenever `publish=True` (defaulting to draft-only `publish=False` and never relying on `visibility=["app"]` as an access boundary), and restricted `update_package_layout` strictly to allowlisted layout keys.
+  - Backed `WriteConfirmationStore` with PostgreSQL `forkops_internal.write_confirmations` (`ENABLE` + `FORCE ROW LEVEL SECURITY`, hashed-only tokens, atomic `FOR UPDATE` single-use consumption, automatic TTL cleanup) so confirmations work seamlessly across multi-replica deployments.
+- **Least-Privilege Non-Superuser Docker Stack & Full `NOBYPASSRLS` Parity (`docker/docker-compose.yml`, `docker/init-roles.sql`, `docker/init-role-passwords.sh`, `docker/.env.example`, `src/forkops_core/cli/`)**
+  - Dropped PostgreSQL superuser credentials and hardcoded `forkops` fallback passwords from Docker Compose; added dedicated `forkops-migrate` (`forkops_migrator`), `forkops-worker` (`forkops_worker`, `FORKOPS_WORKER_AUTO_MIGRATE=false`), and `forkops-mcp` (`forkops_mcp_server`) runtime roles — all `NOSUPERUSER NOBYPASSRLS` with `FORCE ROW LEVEL SECURITY` active end-to-end.
+  - Bound `SET LOCAL forkops.team_id` across `forkops export`, `forkops init`, `forkops pull`, `forkops push`, `read_store`, and notification ledger updates so every CLI and runtime code path operates cleanly under `NOBYPASSRLS`.
+  - Hardened `forkops export` (`_sql_literal`) against NUL bytes (`\x00`), non-finite `float`/`Decimal` values (`NaN`/`Infinity`), and backslash-escape breakout under `standard_conforming_strings = off` (`E'...'` escaping + `SET standard_conforming_strings = on;`).
+- **Proxy-Aware & Principal-Keyed HTTP Rate Limiting (`src/forkops_core/auth/rate_limit.py`, `src/forkops_core/mcp/transport.py`, `__main__.py`)**
+  - Keyed authenticated `/mcp` rate limiting on `(team_id, principal)` rather than raw IP, isolated per-credential auth failures so one misbehaving client behind a shared ALB or corporate NAT cannot lock out other authenticated users, and extracted client IPs strictly from configured `FORKOPS_TRUSTED_PROXY_HOPS` / `FORKOPS_TRUSTED_PROXY_CIDRS` (never trusting spoofable leftmost `X-Forwarded-For` values).
+
 ## [1.6.0] - 2026-12-18
 
 ### Added & Changed

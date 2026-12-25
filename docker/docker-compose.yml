@@ -4,18 +4,39 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-forkops}
-      POSTGRES_USER: ${POSTGRES_USER:-forkops}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-forkops}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a strong POSTGRES_PASSWORD in .env (e.g. openssl rand -hex 24)}
+      FORKOPS_MIGRATOR_PASSWORD: ${FORKOPS_MIGRATOR_PASSWORD:?Set a strong FORKOPS_MIGRATOR_PASSWORD in .env}
+      FORKOPS_WORKER_PASSWORD: ${FORKOPS_WORKER_PASSWORD:?Set a strong FORKOPS_WORKER_PASSWORD in .env}
+      FORKOPS_MCP_PASSWORD: ${FORKOPS_MCP_PASSWORD:?Set a strong FORKOPS_MCP_PASSWORD in .env}
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - forkops_pgdata:/var/lib/postgresql/data
       - ./init-roles.sql:/docker-entrypoint-initdb.d/01-init-roles.sql:ro
+      - ./init-role-passwords.sh:/docker-entrypoint-initdb.d/02-init-role-passwords.sh:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-forkops} -d ${POSTGRES_DB:-forkops}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-forkops}"]
       interval: 5s
       timeout: 5s
       retries: 10
+
+  forkops-migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # Dedicated deploy-time schema migrator role (NOSUPERUSER NOBYPASSRLS).
+      DATABASE_URL: postgresql://forkops_migrator:${FORKOPS_MIGRATOR_PASSWORD:?Set a strong FORKOPS_MIGRATOR_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-forkops}
+      FORKOPS_PG_SSLMODE: ${FORKOPS_PG_SSLMODE:-disable}
+      FORKOPS_ALLOW_INSECURE_LOCAL_DB: ${FORKOPS_ALLOW_INSECURE_LOCAL_DB:-true}
+      FORKOPS_PG_SSLROOTCERT: ${FORKOPS_PG_SSLROOTCERT:-}
+      FORKOPS_FEEDBACK: ${FORKOPS_FEEDBACK:-off}
+    command: ["python", "-m", "forkops_core.db.migrate"]
 
   forkops-worker:
     build:
@@ -25,8 +46,11 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      forkops-migrate:
+        condition: service_completed_successfully
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-forkops}:${POSTGRES_PASSWORD:-forkops}@postgres:5432/${POSTGRES_DB:-forkops}
+      # Least-privilege DML-only worker role (NOSUPERUSER NOBYPASSRLS; FORCE RLS active).
+      DATABASE_URL: postgresql://forkops_worker:${FORKOPS_WORKER_PASSWORD:?Set a strong FORKOPS_WORKER_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-forkops}
       FORKOPS_TEAM_ID: ${FORKOPS_TEAM_ID:-00000000-0000-0000-0000-000000000001}
       HUBSPOT_ACCESS_TOKEN: ${HUBSPOT_ACCESS_TOKEN:-}
       # Local Docker Compose bridge networking only; set sslmode=verify-full and
@@ -34,7 +58,7 @@ services:
       FORKOPS_PG_SSLMODE: ${FORKOPS_PG_SSLMODE:-disable}
       FORKOPS_ALLOW_INSECURE_LOCAL_DB: ${FORKOPS_ALLOW_INSECURE_LOCAL_DB:-true}
       FORKOPS_PG_SSLROOTCERT: ${FORKOPS_PG_SSLROOTCERT:-}
-      FORKOPS_WORKER_AUTO_MIGRATE: ${FORKOPS_WORKER_AUTO_MIGRATE:-true}
+      FORKOPS_WORKER_AUTO_MIGRATE: ${FORKOPS_WORKER_AUTO_MIGRATE:-false}
       FORKOPS_WORKER_HEALTH_PORT: ${FORKOPS_WORKER_HEALTH_PORT:-}
       FORKOPS_FEEDBACK: ${FORKOPS_FEEDBACK:-off}
     command: ["forkops-worker", "--interval-seconds", "${FORKOPS_SYNC_INTERVAL_SECONDS:-300}"]
@@ -47,12 +71,17 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      forkops-migrate:
+        condition: service_completed_successfully
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-forkops}:${POSTGRES_PASSWORD:-forkops}@postgres:5432/${POSTGRES_DB:-forkops}
+      # Least-privilege MCP runtime role (NOSUPERUSER NOBYPASSRLS; FORCE RLS active).
+      DATABASE_URL: postgresql://forkops_mcp_server:${FORKOPS_MCP_PASSWORD:?Set a strong FORKOPS_MCP_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-forkops}
       FORKOPS_TEAM_ID: ${FORKOPS_TEAM_ID:-00000000-0000-0000-0000-000000000001}
       FORKOPS_MCP_BEARER_TOKEN: ${FORKOPS_MCP_BEARER_TOKEN:?Set a strong (>= 32 char) FORKOPS_MCP_BEARER_TOKEN in .env (e.g. openssl rand -hex 32)}
       FORKOPS_PUBLIC_HOST: ${FORKOPS_PUBLIC_HOST:-}
       FORKOPS_MCP_RESOURCE_URL: ${FORKOPS_MCP_RESOURCE_URL:-}
+      FORKOPS_TRUSTED_PROXY_HOPS: ${FORKOPS_TRUSTED_PROXY_HOPS:-0}
+      FORKOPS_OAUTH_ALLOWED_REDIRECT_DOMAINS: ${FORKOPS_OAUTH_ALLOWED_REDIRECT_DOMAINS:-}
       # Local Docker Compose bridge networking only; set sslmode=verify-full and
       # FORKOPS_ALLOW_INSECURE_LOCAL_DB=false for remote RDS / Cloud SQL deployments.
       FORKOPS_PG_SSLMODE: ${FORKOPS_PG_SSLMODE:-disable}

@@ -17,6 +17,7 @@ from uuid import UUID
 
 import httpx
 import yaml
+from psycopg import sql
 from psycopg.rows import dict_row
 
 from forkops_core import ABI_VERSION
@@ -317,8 +318,11 @@ def run_pull(
 
     tid = team_id or UUID(os.environ.get("FORKOPS_TEAM_ID") or str(DEFAULT_LOCAL_TEAM_ID))
     with connect_postgres(db_url, autocommit=True, row_factory=dict_row, connect_timeout=15) as conn:
-        store = PackageStore(conn, tid)
-        row = store.get_version(slug, version)
+        with conn.transaction():
+            conn.execute("SET TRANSACTION READ ONLY")
+            conn.execute(sql.SQL("SET LOCAL forkops.team_id = {}").format(sql.Literal(str(UUID(str(tid))))))
+            store = PackageStore(conn, tid)
+            row = store.get_version(slug, version)
         if row is None:
             print(f"Error: package '{slug}' not found in workspace {tid}.", file=sys.stderr)
             return 1
@@ -588,6 +592,7 @@ def run_push(
 
     tid = team_id or UUID(os.environ.get("FORKOPS_TEAM_ID") or str(DEFAULT_LOCAL_TEAM_ID))
     with connect_postgres(db_url, autocommit=False, row_factory=dict_row, connect_timeout=15) as conn:
+        conn.execute(sql.SQL("SET LOCAL forkops.team_id = {}").format(sql.Literal(str(UUID(str(tid))))))
         store = PackageStore(conn, tid)
         actor_email = (os.environ.get("FORKOPS_ACTOR_EMAIL") or "owner@local").strip().lower()
         if draft:

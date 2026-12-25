@@ -640,4 +640,5 @@ def read_store(
         with conn.transaction():
             mode = "READ ONLY" if read_only else "READ WRITE"
             conn.execute(f"SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, {mode}")
+            conn.execute(sql.SQL("SET LOCAL forkops.team_id = {}").format(sql.Literal(str(UUID(str(team_id))))))
             yield Reader(conn, team_id, actor=actor)

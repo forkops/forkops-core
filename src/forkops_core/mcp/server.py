@@ -170,6 +170,7 @@ def create_server(
     notification_adapters: Mapping[str, NotificationChannelAdapter] | None = None,
     visual_audit_client: executor.VisualAuditClient | None = None,
     on_refresh: Callable[[UUID], Mapping[str, Any]] | None = None,
+    confirm_store: confirm.WriteConfirmationStore | None = None,
     demo: bool = False,
     name: str = "ForkOps Core",
 ) -> MCPServer:
@@ -187,7 +188,16 @@ def create_server(
     _goals_providers = tuple(goals_providers or ())
     _notif_adapters = dict(notification_adapters or {})
     _visual_client = visual_audit_client
-    _confirm_store = confirm.WriteConfirmationStore()
+    if confirm_store is not None:
+        _confirm_store = confirm_store
+    elif demo or getattr(provider, "provider_id", None) == "demo_memory":
+        _confirm_store = confirm.WriteConfirmationStore()
+    else:
+        pool_getter = getattr(provider, "_get_pool", None)
+        _confirm_store = confirm.WriteConfirmationStore(
+            pool_getter=pool_getter if callable(pool_getter) else None,
+            open_writer=provider.open_writer,
+        )
 
     apps = Apps()
     app_shell.register_view(apps)
@@ -504,7 +514,7 @@ def create_server(
     @apps.tool(
         name="apply_package_edit",
         title="Apply Package Edit",
-        description="Apply deterministic zero-LLM inspector edit operations and re-render (Owner-only).",
+        description="Apply deterministic inspector edit ops and re-render (Owner-only; publish=true requires confirmation_token).",
         resource_uri=app_shell.URI,
         visibility=["app"],
         annotations=WRITE,
@@ -513,12 +523,39 @@ def create_server(
         package: str,
         ops: list[dict[str, Any]],
         expected_spec_digest: str | None = None,
-        publish: bool = True,
+        publish: bool = False,
         selection: dict[str, Any] | None = None,
+        confirmation_token: str | None = None,
     ) -> CallToolResult:
         try:
             actor = _current_actor()
             _require_cap(actor, "publish" if publish else "draft")
+            require_writable(actor, action="patch packages")
+            if publish:
+                confirm_payload = {
+                    "package": package,
+                    "ops": ops,
+                    "expected_spec_digest": expected_spec_digest,
+                }
+                if confirmation_token is None:
+                    has_wf_or_js = harness.ops_contain_high_impact_changes(ops)
+                    detail = " including workflow prompt or custom view JS changes" if has_wf_or_js else ""
+                    return _ok_result(
+                        _confirm_store.issue(
+                            actor,
+                            action="apply_package_edit.publish",
+                            target=package,
+                            payload=confirm_payload,
+                            summary=f"Publish {len(ops)} inspector edit op(s) directly to '{package}'{detail}.",
+                        )
+                    )
+                _confirm_store.consume(
+                    actor,
+                    token=confirmation_token,
+                    action="apply_package_edit.publish",
+                    target=package,
+                    payload=confirm_payload,
+                )
             with provider.open_writer(actor) as writer:
                 res = harness.patch_package(
                     writer,
@@ -879,32 +916,8 @@ def create_server(
                     "note": note,
                     "auto_fork_name": auto_fork_name,
                 }
-                if not confirmation_token:
-                    def _op_has_wf_or_js(op: Any) -> bool:
-                        if not isinstance(op, Mapping):
-                            return False
-                        if str(op.get("op") or "").strip().lower() == "upsert_workflow":
-                            return True
-                        if str(op.get("js") or "").strip():
-                            return True
-                        view_obj = op.get("view")
-                        if isinstance(view_obj, Mapping):
-                            if str(view_obj.get("js") or "").strip():
-                                return True
-                            if any(
-                                isinstance(b, Mapping) and str(b.get("js") or "").strip()
-                                for b in (view_obj.get("blocks") or ())
-                            ):
-                                return True
-                        blk_obj = op.get("block")
-                        if isinstance(blk_obj, Mapping) and str(blk_obj.get("js") or "").strip():
-                            return True
-                        patch_obj = op.get("patch")
-                        if isinstance(patch_obj, Mapping) and str(patch_obj.get("js") or "").strip():
-                            return True
-                        return False
-
-                    has_wf_or_js = any(_op_has_wf_or_js(op) for op in (ops or ()))
+                if confirmation_token is None:
+                    has_wf_or_js = harness.ops_contain_high_impact_changes(ops)
                     detail = " including workflow prompt or custom view JS changes" if has_wf_or_js else ""
                     return _ok_result(
                         _confirm_store.issue(
@@ -978,37 +991,38 @@ def create_server(
             actor = _current_actor()
             _require_cap(actor, "publish")
             require_writable(actor, action="publish packages")
-            with provider.open_writer(actor) as writer:
-                high_impact = harness.inspect_draft_high_impact_changes(writer, package=package)
-                if high_impact.get("requires_confirmation"):
-                    confirm_payload = {
-                        "package": package,
-                        "note": note,
-                        "draft_spec_digest": high_impact.get("draft_spec_digest"),
-                    }
-                    if not confirmation_token:
-                        parts: list[str] = []
-                        if high_impact["changed_workflows"]:
-                            parts.append(f"workflow prompt(s): {', '.join(high_impact['changed_workflows'])}")
-                        if high_impact["changed_custom_js_views"]:
-                            parts.append(f"custom view JS: {', '.join(high_impact['changed_custom_js_views'])}")
-                        return _ok_result(
-                            _confirm_store.issue(
-                                actor,
-                                action="publish_package.high_impact",
-                                target=package,
-                                payload=confirm_payload,
-                                summary=f"Publish draft for '{package}' with {'; '.join(parts)}.",
-                                preview=high_impact,
-                            )
+            with provider.open_reader(actor) as reader:
+                high_impact = harness.inspect_draft_high_impact_changes(reader, package=package)
+            if high_impact.get("requires_confirmation"):
+                confirm_payload = {
+                    "package": package,
+                    "note": note,
+                    "draft_spec_digest": high_impact.get("draft_spec_digest"),
+                }
+                if confirmation_token is None:
+                    parts: list[str] = []
+                    if high_impact["changed_workflows"]:
+                        parts.append(f"workflow prompt(s): {', '.join(high_impact['changed_workflows'])}")
+                    if high_impact["changed_custom_js_views"]:
+                        parts.append(f"custom view JS: {', '.join(high_impact['changed_custom_js_views'])}")
+                    return _ok_result(
+                        _confirm_store.issue(
+                            actor,
+                            action="publish_package.high_impact",
+                            target=package,
+                            payload=confirm_payload,
+                            summary=f"Publish draft for '{package}' with {'; '.join(parts)}.",
+                            preview=high_impact,
                         )
-                    _confirm_store.consume(
-                        actor,
-                        token=confirmation_token,
-                        action="publish_package.high_impact",
-                        target=package,
-                        payload=confirm_payload,
                     )
+                _confirm_store.consume(
+                    actor,
+                    token=confirmation_token,
+                    action="publish_package.high_impact",
+                    target=package,
+                    payload=confirm_payload,
+                )
+            with provider.open_writer(actor) as writer:
                 res = harness.publish_package(writer, package=package, note=note)
             return _ok_result(res)
         except Exception as exc:
@@ -1325,11 +1339,13 @@ def create_server(
                 require_attributed_actor(actor, action=f"execute manage_forecast({act})")
 
             raw_payload = dict(payload) if isinstance(payload, Mapping) else {}
-            eff_token = confirmation_token or (
-                str(raw_payload.pop("confirmation_token")).strip()
-                if raw_payload.get("confirmation_token") is not None
-                else None
-            )
+            if confirmation_token is not None:
+                raw_payload.pop("confirmation_token", None)
+                eff_token: str | None = confirmation_token
+            elif raw_payload.get("confirmation_token") is not None:
+                eff_token = str(raw_payload.pop("confirmation_token")).strip()
+            else:
+                eff_token = None
 
             # F-02: High-impact forecast actions require a server-issued single-use confirmation token.
             needs_confirm = act in {"configure", "lock"} or (
@@ -1340,7 +1356,7 @@ def create_server(
             if needs_confirm:
                 confirm_action = f"manage_forecast.{act}"
                 confirm_payload = {"action": act, "program": program, "payload": raw_payload}
-                if not eff_token:
+                if eff_token is None:
                     preview_data: dict[str, Any] | None = None
                     if act == "nudge":
                         preview_payload = {**raw_payload, "dry_run": True}
@@ -1439,7 +1455,7 @@ def create_server(
                 "role": role if canonical_act == "add" else None,
                 "row_scope": row_scope if canonical_act == "add" else None,
             }
-            if not confirmation_token:
+            if confirmation_token is None:
                 summary = (
                     f"Grant '{role}' access on package '{package}' to {email.strip().lower()}"
                     f"{f' (row_scope={row_scope})' if row_scope else ''}."
