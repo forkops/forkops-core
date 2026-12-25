@@ -170,7 +170,9 @@ Google Workspace does not support OAuth 2.1 Dynamic Client Registration natively
 | `FORKOPS_OIDC_OWNER_GROUPS` | Comma-separated IdP group names mapped to `owner`. |
 | `FORKOPS_OIDC_MEMBER_GROUPS` | Optional comma-separated IdP groups mapped to `member` when `FORKOPS_OIDC_DEFAULT_ROLE=viewer`. |
 | `FORKOPS_OIDC_DEFAULT_ROLE` | Default role for authenticated users not in owner/member mappings: `member` (default) or `viewer` (never `owner`). |
-| `FORKOPS_OAUTH_ALLOWED_REDIRECT_DOMAINS` | Optional comma-separated HTTPS domain allowlist for DCR `redirect_uris` (e.g., `claude.ai,claude.com,chatgpt.com,openai.com`). RFC 8252 loopback `http://127.0.0.1` / `localhost` remains permitted for local CLIs. |
+| `FORKOPS_OAUTH_ALLOWED_REDIRECT_DOMAINS` | **Required** for `POST /oauth/register` (DCR fails closed when unset). Comma-separated HTTPS domain allowlist for DCR `redirect_uris` (e.g., `claude.ai,claude.com,chatgpt.com,openai.com`). RFC 8252 loopback `http://127.0.0.1` / `localhost` remains permitted alongside configured domains for local CLIs. |
+| `FORKOPS_OAUTH_MAX_REGISTERED_CLIENTS` | Optional bounded cap on active DCR clients per workspace (default `256`). |
+| `FORKOPS_TRUSTED_PROXY_HOPS` | Number of trusted reverse-proxy hops (e.g. `1` behind an AWS ALB) used to extract client IPs from the right of `X-Forwarded-For` (`0` default ignores `X-Forwarded-For`). |
 
 ---
 

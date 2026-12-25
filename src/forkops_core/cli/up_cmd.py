@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -35,16 +36,23 @@ def run_up(
     env_example_dst = root / ".env.example"
     dockerfile_dst = root / "Dockerfile"
     init_roles_dst = root / "init-roles.sql"
+    init_role_pw_dst = root / "init-role-passwords.sh"
 
     created: list[str] = []
-    for src_name, dst in (
-        ("docker-compose.yml", compose_dst),
-        (".env.example", env_example_dst),
-        ("Dockerfile", dockerfile_dst),
-        ("init-roles.sql", init_roles_dst),
+    for src_name, dst, mode in (
+        ("docker-compose.yml", compose_dst, None),
+        (".env.example", env_example_dst, None),
+        ("Dockerfile", dockerfile_dst, None),
+        ("init-roles.sql", init_roles_dst, None),
+        ("init-role-passwords.sh", init_role_pw_dst, 0o755),
     ):
         src = src_docker / src_name
         if src.is_file() and _copy_if_missing(src, dst):
+            if mode is not None:
+                try:
+                    os.chmod(dst, mode)
+                except OSError:
+                    pass
             created.append(dst.name)
 
     if created:

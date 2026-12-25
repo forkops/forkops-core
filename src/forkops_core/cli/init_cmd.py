@@ -11,6 +11,7 @@ from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID
 
 import yaml
+from psycopg import sql
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
@@ -104,6 +105,7 @@ def seed_fairharbor_into_postgres(database_url: str, *, team_id: UUID = DEMO_FAI
 
     with connect_postgres(database_url, autocommit=False, row_factory=dict_row, connect_timeout=15) as conn:
         apply_core_schema(conn)
+        conn.execute(sql.SQL("SET LOCAL forkops.team_id = {}").format(sql.Literal(str(UUID(str(team_id))))))
 
         conn.execute(
             """
@@ -596,10 +598,14 @@ def run_init(
         else:
             with connect_postgres(db_url, autocommit=True, row_factory=dict_row, connect_timeout=15) as conn:
                 apply_core_schema(conn)
-                conn.execute(
-                    "INSERT INTO public.workspaces (team_id, name) VALUES (%s, %s) ON CONFLICT (team_id) DO NOTHING",
-                    (resolved_team, "ForkOps Local Workspace"),
-                )
+                with conn.transaction():
+                    conn.execute(
+                        sql.SQL("SET LOCAL forkops.team_id = {}").format(sql.Literal(str(UUID(str(resolved_team)))))
+                    )
+                    conn.execute(
+                        "INSERT INTO public.workspaces (team_id, name) VALUES (%s, %s) ON CONFLICT (team_id) DO NOTHING",
+                        (resolved_team, "ForkOps Local Workspace"),
+                    )
 
     config = {
         "core_abi": ABI_VERSION,

@@ -7,8 +7,14 @@ from collections.abc import Mapping
 from typing import Literal
 
 from .local import DemoReadOnlyAuthProvider, LocalSingleTenantAuthProvider
-from .oauth_proxy import OAuthProxyApp, OAuthProxyConfig, OAuthProxyStore
+from .oauth_proxy import ClientRegistrationCapError, OAuthProxyApp, OAuthProxyConfig, OAuthProxyStore
 from .oidc import OidcAuthenticationError, OidcAuthScopeProvider, OidcConfig, OidcIdentity
+from .rate_limit import (
+    SlidingWindowRateLimiter,
+    extract_client_ip,
+    parse_trusted_proxy_cidrs,
+    parse_trusted_proxy_hops,
+)
 
 AuthMode = Literal["local", "oidc"]
 VALID_AUTH_MODES: frozenset[str] = frozenset({"local", "oidc"})
@@ -26,6 +32,7 @@ def resolve_auth_mode(env: Mapping[str, str] | None = None, *, override: str | N
 
 __all__ = [
     "AuthMode",
+    "ClientRegistrationCapError",
     "DemoReadOnlyAuthProvider",
     "LocalSingleTenantAuthProvider",
     "OAuthProxyApp",
@@ -35,6 +42,10 @@ __all__ = [
     "OidcAuthenticationError",
     "OidcConfig",
     "OidcIdentity",
+    "SlidingWindowRateLimiter",
     "VALID_AUTH_MODES",
+    "extract_client_ip",
+    "parse_trusted_proxy_cidrs",
+    "parse_trusted_proxy_hops",
     "resolve_auth_mode",
 ]

@@ -14,10 +14,17 @@ from forkops_core.auth import (
     OAuthProxyApp,
     OAuthProxyConfig,
     OidcAuthScopeProvider,
+    parse_trusted_proxy_cidrs,
+    parse_trusted_proxy_hops,
     resolve_auth_mode,
 )
 from forkops_core.auth.oauth_proxy import _parse_bool_env
-from forkops_core.mcp.transport import CoreHttpMiddleware, create_http_app, run_stdio
+from forkops_core.mcp.transport import (
+    DEFAULT_REQUEST_RATE_LIMIT_MAX,
+    CoreHttpMiddleware,
+    create_http_app,
+    run_stdio,
+)
 from forkops_core.observability import configure_logging
 
 
@@ -85,6 +92,11 @@ def build_http_app(
             public_host=resolved_public_host,
         )
 
+    trusted_hops = parse_trusted_proxy_hops(env=environ)
+    trusted_cidrs = parse_trusted_proxy_cidrs(env=environ)
+    raw_req_limit = (environ.get("FORKOPS_REQUEST_RATE_LIMIT_MAX") or "").strip()
+    req_limit = int(raw_req_limit) if raw_req_limit else DEFAULT_REQUEST_RATE_LIMIT_MAX
+
     mode = resolve_auth_mode(environ, override=auth_mode)
     proxy_enabled = (
         oauth_proxy
@@ -104,6 +116,9 @@ def build_http_app(
                 resource=resource,
                 public_host=resolved_public_host,
                 issuer=proxy_app.issuer,
+                trusted_proxy_hops=trusted_hops,
+                trusted_proxy_cidrs=trusted_cidrs,
+                request_rate_limit_max=req_limit,
             )
         return create_http_app(
             demo=False,
@@ -111,6 +126,9 @@ def build_http_app(
             resource=resource,
             public_host=resolved_public_host,
             issuer=oidc_provider.issuer,
+            trusted_proxy_hops=trusted_hops,
+            trusted_proxy_cidrs=trusted_cidrs,
+            request_rate_limit_max=req_limit,
         )
 
     if proxy_enabled:
@@ -122,6 +140,9 @@ def build_http_app(
         bearer_token=resolved_bearer,
         resource=resource,
         public_host=resolved_public_host,
+        trusted_proxy_hops=trusted_hops,
+        trusted_proxy_cidrs=trusted_cidrs,
+        request_rate_limit_max=req_limit,
     )
 
 

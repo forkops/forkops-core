@@ -11,6 +11,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID, uuid4
 
+from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from forkops_core.db.reader import QueryError
@@ -1797,12 +1798,16 @@ def _update_notification_status(
     if dsn:
         try:
             with connect_postgres(dsn, autocommit=True) as uconn:
-                uconn.execute(
-                    """UPDATE public.forecast_notifications_ledger
-                       SET status = %s, provider_message_id = %s, dispatched_at = %s
-                       WHERE team_id = %s AND notification_id = %s""",
-                    (status, provider_message_id, dispatched_at, team_id, notification_id),
-                )
+                with uconn.transaction():
+                    uconn.execute(
+                        sql.SQL("SET LOCAL forkops.team_id = {}").format(sql.Literal(str(UUID(str(team_id)))))
+                    )
+                    uconn.execute(
+                        """UPDATE public.forecast_notifications_ledger
+                           SET status = %s, provider_message_id = %s, dispatched_at = %s
+                           WHERE team_id = %s AND notification_id = %s""",
+                        (status, provider_message_id, dispatched_at, team_id, notification_id),
+                    )
         except Exception:
             pass
 

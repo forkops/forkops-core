@@ -2181,7 +2181,16 @@ def execute_queries(
             conn.execute(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT_MS}ms'")
             conn.execute("SET LOCAL standard_conforming_strings = on")
             conn.execute(f"SET LOCAL work_mem = '{WORK_MEM_LIMIT}'")
-            conn.execute(f"SET LOCAL temp_file_limit = '{TEMP_FILE_LIMIT}'")
+            # `temp_file_limit` is a PostgreSQL SUSET parameter (unless explicitly granted via
+            # `GRANT SET ON PARAMETER temp_file_limit` on PG 15+); apply when permitted without
+            # failing least-privilege NOSUPERUSER runtime roles (`forkops_mcp_server`).
+            conn.execute("SAVEPOINT forkops_temp_file_limit")
+            try:
+                conn.execute(f"SET LOCAL temp_file_limit = '{TEMP_FILE_LIMIT}'")
+            except psycopg.errors.InsufficientPrivilege:
+                conn.execute("ROLLBACK TO SAVEPOINT forkops_temp_file_limit")
+            finally:
+                conn.execute("RELEASE SAVEPOINT forkops_temp_file_limit")
             if getattr(reader, "enforce_user_rls", False):
                 conn.execute("RESET ROLE")
             conn.execute(sql.SQL("SET LOCAL search_path = {}").format(sql.Identifier(ALLOWED_SCHEMA)))
