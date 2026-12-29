@@ -4,6 +4,18 @@ All notable changes to **ForkOps Core** (`forkops-core`) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.0] - 2026-12-29
+
+### Added & Improved
+
+- **Point-in-Time Weekly Snapshots & Quarter Trajectory (`src/forkops_core/mcp/forecast_service.py`, `packages/sales_forecast/engine/orchestrator.py`, `packages/sales_forecast/engine/compute.py`)**
+  - Enhanced `lock_forecast_cycle()` to freeze a full point-in-time snapshot into existing JSONB `public.forecast_cycles.metadata["snapshot"]` (`closed_won_qtd`, `open_pipeline`, `quota`, `coverage_ratio`, `human_call`, `worst_case`, `best_case`, `model_p50`, `model_p10`, `model_p90`, `submitted_count`, `total_count`, `locked_at`) with zero SQL migrations and 100% Read ABI v1.0 compatibility.
+  - Added `build_weekly_trajectory()` in pure `Decimal` with bitemporal `deal_versions_as_of()` fallback for legacy locked cycles, emitting additive `weekly_trajectory` and same-time prior-quarter `prior_same_week` diagnostics.
+- **Compact `Week X` Masthead & Interactive `Quarter trajectory` UI (`ui/shared/forecast-surface.js`, `ui/design-system/forecast-surface.css`, `ui/dist/*`)**
+  - Slimmed the top masthead pill from `FY27 Q4 · Week 9 ⌄` to compact `Week 9 ⌄` on Home (`Week 9` on sub-screens; short `Q3 · Wk 11` only when viewing a non-current quarter).
+  - Upgraded the period picker into an interactive **Quarter trajectory** view featuring inline quarter tabs, a same-time prior-quarter comparison strip (`Won %`, `Coverage`, `Call %`), a hover/pointer/keyboard-scrubbable multi-series SVG trajectory chart (`Forecast`, `Model P50`, `Closed won` shaded area, dashed `Quota` reference line), an honest Day-1 single-week baseline card, and an expandable newest-first week table surfacing range, open pipeline, submissions, and per-leader calls + rationales.
+  - Updated self-imposed `forkops-app.js` bundle budget guardrail from `468 KB` → `478 KB` (`568 KB` → `578 KB` combined; built at `474,086 B`).
+
 ## [1.7.4] - 2026-12-29
 
 ### Fixed & Improved
