@@ -4,6 +4,15 @@ All notable changes to **ForkOps Core** (`forkops-core`) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.1] - 2026-12-29
+
+### Changed & Improved
+
+- **Step-After Deal & Call Trajectory + Synchronized Coverage Strip (`packages/sales_forecast/engine/*`, `ui/shared/forecast-surface.js`, `ui/design-system/forecast-surface.css`, `ui/dist/*`)**
+  - Replaced diagonal sloped lines in the **Quarter trajectory** SVG with pure 90° horizontal-then-vertical (`H`/`V`) step-after staircases across **Closed won**, **Forecast**, **Model P50**, and **Coverage**, plotted on a true proportional calendar X-axis (revealing skipped weeks honestly).
+  - Added `build_trajectory_steps()` and `_load_root_submission_history()` (zero SQL migrations) emitting pure-`Decimal` deal-by-deal Closed Won step-ups (`won_steps` grouped by exact close date with deal counts and top deal names) and discrete Forecast call puts & takes (`call_steps`, including mid-week call revisions from `public.forecast_submissions` version history) with emerald upward / amber downward vertical risers.
+  - Added a synchronized steel-blue **Coverage** step-after companion strip directly beneath the dollar trajectory inside the same SVG, sharing one X-axis, a `3×` dashed target guide, and one continuous vertical scrub hairline top-to-bottom across weekly snapshots, individual closed-won deal step-ups, and mid-week call edits.
+
 ## [1.8.0] - 2026-12-29
 
 ### Added & Improved
