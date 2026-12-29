@@ -4,6 +4,18 @@ All notable changes to **ForkOps Core** (`forkops-core`) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.1] - 2026-12-29
+
+### Changed & Improved
+
+- **Minimal Frameless `list_packages` Launcher (Option 3D · `ui/package-switcher.js`, `ui/forkops-app.css`, `ui/dist/*`)**
+  - Replaced the dense ~550px Package Library card view with a calm, frameless Forecast Surface launcher (~97px official-only, ~207px with workspace forks, light + dark host theme parity).
+  - Rendered every package as a full-tile clickable button (`Sales Analytics →`, `Sales Forecast →`) with `3px` tinted offset soft backplates, inset vertical accent bars, CSS alpha-masked `30×16` pacing/distribution micro-sparks, instant click-loading spinner + double-click lockout, minimal `Default · vN` / `vN` workspace fork rows aligned to the same left rail, and a quiet icon-only refresh button.
+- **Faster Package Launch & Switching (`src/forkops_core/mcp/server.py`, `executor.py`, `store.py`, `ui/package-v2-entry.js`)**
+  - Tightened `STAGE1_INSTRUCTIONS` and `list_packages` / `run_package` tool descriptions so generic `"run ForkOps"` and official package prompts invoke `run_package` directly in one tool call without chaining `list_packages` + `run_package`.
+  - Added `@lru_cache` for compiled official package specs (`_load_official_spec_cached`) and `include_definition=True` in `PackageStore.list_packages()` to eliminate per-fork `get_version()` N+1 queries.
+  - Added `listCache` + in-flight request deduplication (`listInFlight`, `inFlightSwitches`), cached unpacked payloads in `switchCache` for immediate back-and-forth switching, and Forecast Surface teardown (`renderPackageV2.cleanup`) when returning to the launcher.
+
 ## [1.7.0] - 2026-12-28
 
 ### Added & Changed
