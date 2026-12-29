@@ -64,7 +64,7 @@ Claude.ai / ChatGPT / Claude Code / Codex
 
 3. Set `FORKOPS_PG_SSLROOTCERT=/etc/ssl/certs/rds-global-bundle.pem` in both `forkops-mcp` and `forkops-worker`.
    - All non-local PostgreSQL hosts automatically default to **`sslmode=verify-full`** (using `FORKOPS_PG_SSLROOTCERT` or `sslrootcert=system`); insecure modes (`disable`, `allow`, `prefer`) on remote hosts are rejected fail-closed unless `FORKOPS_ALLOW_INSECURE_LOCAL_DB=true` is explicitly set (intended strictly for local Docker Compose bridge networks).
-4. Apply the idempotent vanilla PostgreSQL migrations (`sql/0001_core_v1.sql`, `sql/0002_core_oauth_proxy.sql`, and `sql/0003_core_roles_rls_audit.sql`, tracked in `forkops_internal.schema_migrations` under an advisory lock) as your deploy-time migrator role (`forkops_migrator`):
+4. Apply the idempotent vanilla PostgreSQL migrations (`sql/0001_core_v1.sql`–`sql/0008_worker_forecast_cadence.sql`, tracked in `forkops_internal.schema_migrations` under an advisory lock) as your deploy-time migrator role (`forkops_migrator`):
 
    ```sh
    export DATABASE_URL="postgresql://forkops_migrator:<STRONG_PASSWORD>@<rds-endpoint>:5432/forkops"
@@ -222,6 +222,7 @@ docker push <aws-account>.dkr.ecr.<region>.amazonaws.com/forkops-core:latest
   - `FORKOPS_TEAM_ID=<workspace-uuid>`
   - `HUBSPOT_ACCESS_TOKEN=<read-only-private-app-token>`
   - `FORKOPS_WORKER_HEALTH_PORT=8081` (optional lightweight `/healthz` + `/readyz` probe for ECS/EKS)
+  - `FORKOPS_CADENCE_ENABLED=true` (default `true`; runs the automated `sales_forecast` cycle-open & deadline-reminder pass every 15 minutes using least-privilege `forkops_worker` grants from `sql/0008_worker_forecast_cadence.sql`; set `false` to disable)
   - `FORKOPS_FEEDBACK=off`
 - **Resilience behavior:** Transient HubSpot or RDS errors are caught, logged as allowlisted JSON (`worker_sync_failed`, zero secrets/PII), and retried with bounded exponential backoff (`10s → 300s`). After 5 consecutive failures (or DB unreachability), `/readyz` flips to `503` while `/healthz` remains `200`.
 

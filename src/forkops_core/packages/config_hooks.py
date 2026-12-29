@@ -155,7 +155,7 @@ def extract_active_config_sql_hooks(
             )
         )
 
-    # 3. Scope deal filter SQL hook (revenue_pulse@v1, ml_forecast@v1, human_forecast@v1, forecast_call@v1)
+    # 3. Scope deal filter SQL hook (sales_analytics@v1, sales_forecast@v1)
     scope_sec = config.get("scope")
     if isinstance(scope_sec, Mapping) and isinstance(scope_sec.get("deal_filter_query"), str):
         df_ref = scope_sec["deal_filter_query"].strip()
@@ -169,7 +169,7 @@ def extract_active_config_sql_hooks(
                 )
             )
     elif isinstance(config.get("deal_filter_query"), str) and config["deal_filter_query"].strip():
-        if not ext_base or ext_base in {"revenue_pulse", "ml_forecast", "human_forecast", "forecast_call"}:
+        if not ext_base or ext_base in {"sales_analytics", "sales_forecast"}:
             out.append(
                 ConfigSqlHookBinding(
                     hook_kind=HOOK_KIND_DEAL_FILTER,
@@ -179,12 +179,12 @@ def extract_active_config_sql_hooks(
                 )
             )
 
-    # 4. Custom SQL inspection signal hooks (forecast_call@v1)
+    # 4. Custom SQL inspection signal hooks (sales_forecast@v1)
     raw_custom_plays = config.get("custom_play_queries")
     if (
         isinstance(raw_custom_plays, Sequence)
         and not isinstance(raw_custom_plays, (str, bytes))
-        and (not ext_base or ext_base in {"forecast_call"})
+        and (not ext_base or ext_base in {"sales_forecast"})
     ):
         for idx, raw_ref in enumerate(raw_custom_plays):
             if isinstance(raw_ref, str) and raw_ref.strip():
@@ -571,7 +571,7 @@ def validate_hook_gate2_schema(
             )
         if row_count == 0:
             warnings.append({
-                "view_id": "revenue_pulse",
+                "view_id": "sales_analytics",
                 "severity": "warning",
                 "code": "hook_empty_result",
                 "target": binding.target_label,
@@ -596,7 +596,7 @@ def validate_hook_gate2_schema(
         _check_numeric("weight")
         if row_count == 0:
             warnings.append({
-                "view_id": "revenue_pulse",
+                "view_id": "sales_analytics",
                 "severity": "warning",
                 "code": "hook_empty_result",
                 "target": binding.target_label,
@@ -619,7 +619,7 @@ def validate_hook_gate2_schema(
             )
         if row_count == 0:
             warnings.append({
-                "view_id": "revenue_pulse",
+                "view_id": "sales_analytics",
                 "severity": "warning",
                 "code": "hook_empty_result",
                 "target": binding.target_label,

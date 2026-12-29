@@ -45,7 +45,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     # pull
     p_pull = sub.add_parser("pull", help="Pull an official package or workspace fork into a Git directory.")
-    p_pull.add_argument("package", help="Package slug (e.g. revenue_pulse, ml_forecast, or fork slug).")
+    p_pull.add_argument("package", help="Package slug (e.g. sales_analytics, sales_forecast, or fork slug).")
     p_pull.add_argument("--version", default=None, help="Specific immutable version (e.g. v2).")
     p_pull.add_argument(
         "--fork",

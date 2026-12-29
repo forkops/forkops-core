@@ -196,7 +196,7 @@ export function mountEditInspector(doc, { root, topbarHost, workspaceHost, canva
   function renderPromptMode(body, st, v, b) {
     const busy = st.saving, es = st.editorState || {};
     const views = isArr(es.views) ? es.views : [];
-    const extendsRp = es.package?.extends === 'revenue_pulse@v1';
+    const extendsRp = es.package?.extends === 'sales_analytics@v1';
     const isScopedBlk = Boolean(st.blockScoped && b);
 
     // Quiet inline scope label (no pill box)
@@ -484,13 +484,13 @@ export function mountEditInspector(doc, { root, topbarHost, workspaceHost, canva
       return addClaudeFoot(body, st, null, null);
     }
     const visCount = views.filter(x => x && !x.hidden).length;
-    const isExtRp = st.editorState?.package?.extends === 'revenue_pulse@v1';
+    const isExtRp = st.editorState?.package?.extends === 'sales_analytics@v1';
     const curVid = st.selectedViewId || st.editorState?.active_view || '';
     const list = el(doc, 'div', '', 'edit-tab-list');
 
     views.forEach((v, idx) => {
       if (!v?.id) return;
-      const isCur = v.id === curVid, isBase = Boolean(v.is_virtual_overview || (isExtRp && v.id === 'revenue_pulse'));
+      const isCur = v.id === curVid, isBase = Boolean(v.is_virtual_overview || (isExtRp && v.id === 'sales_analytics'));
       const isLastVis = !v.hidden && visCount <= 1, confirming = pendingDeleteViewId === v.id;
       const card = el(doc, 'div', '', 'edit-tab-card' + (isCur ? ' is-current' : '') + (v.hidden ? ' is-hidden' : ''), { 'data-edit-view-card': v.id });
 
@@ -542,7 +542,7 @@ export function mountEditInspector(doc, { root, topbarHost, workspaceHost, canva
         if (!confirming) { pendingDeleteViewId = v.id; renderInspector(); return; }
         pendingDeleteViewId = '';
         void controller.applyOps([{ op: 'remove_view', id: v.id }], { undoLabel: `Delete ${v.title || v.id}` });
-      }, confirming ? ' is-confirm' : ' is-danger', isBase ? 'Hide the base Revenue Pulse tab instead of deleting it' : isLastVis ? 'Keep at least one visible tab' : (confirming ? `Click again to permanently delete ${v.title || v.id}` : `Delete ${v.title || v.id}`));
+      }, confirming ? ' is-confirm' : ' is-danger', isBase ? 'Hide the base Sales Analytics tab instead of deleting it' : isLastVis ? 'Keep at least one visible tab' : (confirming ? `Click again to permanently delete ${v.title || v.id}` : `Delete ${v.title || v.id}`));
 
       ap(card, top, meta, acts);
       ap(list, card);
@@ -653,7 +653,7 @@ export function mountStandaloneEditor(doc, root, { createController, displayMode
   ap(workspaceHost, canvasHost, inspectorHost); ap(root, topbarHost, workspaceHost);
 
   const controller = createController({
-    callServerTool, updateModelContext, sendMessage, getPackageName, getActiveViewId: () => 'revenue_pulse',
+    callServerTool, updateModelContext, sendMessage, getPackageName, getActiveViewId: () => 'sales_analytics',
     getParams: () => ({}), getSelection, onPayload, onStateChange: onEditStateChange,
   });
   const inspector = mountEditInspector(doc, {

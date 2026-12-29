@@ -1,7 +1,7 @@
 """Deterministic, server-side forward-looking RevOps & GTM Strategy Analyst engine.
 
 Computes forward-looking commercial outlooks, risk/opportunity diagnostics, and
-quantified executive levers over already-computed governed Revenue Pulse views,
+quantified executive levers over already-computed governed Sales Analytics views,
 overview summaries, attention signals, and projected workspace deals.
 
 Strict ForkOps 15 invariants:
@@ -24,7 +24,7 @@ from typing import Any
 
 from forkops_core.packages.official import import_official_engine
 
-fmt = import_official_engine("revenue_pulse", "formatters")
+fmt = import_official_engine("sales_analytics", "formatters")
 
 MIN_SAMPLE = 5
 HUNDRED = Decimal(100)
@@ -1205,7 +1205,7 @@ def _build_mix_adjusted_candidate(
             f"{_fmt_pct(res.drag_seg_wr_pct)}; {why_lever}"
         )
         prompt = (
-            f"Add a '{period_disp} Mix-Adjusted Path to Plan' tab to my Revenue Pulse showing closed-won to date, "
+            f"Add a '{period_disp} Mix-Adjusted Path to Plan' tab to my Sales Analytics showing closed-won to date, "
             f"mix-adjusted landing, and gap to quota, a waterfall bridging {dim_lbl.lower()} mix-weighted open yield "
             f"against flat implied landing and goal, interactive controls to model win-rate lift or mix shift by "
             f"{dim_lbl.lower()}, and a clickable HubSpot triage table of open {drag_lbl} deals."
@@ -1225,7 +1225,7 @@ def _build_mix_adjusted_candidate(
             f"{why_lever}"
         )
         prompt = (
-            f"Add a '{period_disp} Mix-Adjusted Open Yield' tab to my Revenue Pulse showing flat vs. mix-adjusted "
+            f"Add a '{period_disp} Mix-Adjusted Open Yield' tab to my Sales Analytics showing flat vs. mix-adjusted "
             f"open yield and mix drag, a waterfall comparing {dim_lbl.lower()} segment-weighted yield against overall "
             f"win rate, interactive controls to model win-rate lift or pipeline mix shift by {dim_lbl.lower()}, "
             f"and a clickable HubSpot triage table of open {drag_lbl} deals."
@@ -1631,7 +1631,7 @@ def _build_feasibility_rescue_candidate(
         impact_label = f"{fmt.money(res.cycle_at_risk_pipeline, currency_code=currency_code)} at risk"
 
     prompt = (
-        f"Add a '{period_disp} Feasibility & Deal Rescue' tab to my Revenue Pulse showing feasible open pipeline, "
+        f"Add a '{period_disp} Feasibility & Deal Rescue' tab to my Sales Analytics showing feasible open pipeline, "
         f"cycle-at-risk pipeline, and rescue pool coverage, a stage-velocity funnel compared to {cal.short_q} days "
         f"remaining, interactive controls to model rescue recovery scenarios, and a prioritized clickable HubSpot "
         f"triage table of pushed, past-due, and stalled deals."
@@ -1888,7 +1888,7 @@ def _build_q_plus_1_cliff_candidate(
         impact_label = f"{fmt.money(res.q_plus_1_shortfall, currency_code=currency_code)} gap"
 
     prompt = (
-        f"Add a '{res.q1_label} Pipeline Cliff & Creation Plan' tab to my Revenue Pulse showing {res.q1_short} open "
+        f"Add a '{res.q1_label} Pipeline Cliff & Creation Plan' tab to my Sales Analytics showing {res.q1_short} open "
         f"pipeline vs. required pipeline, shortfall, and weekly creation target, a combo chart of weekly new-pipeline "
         f"creation bars vs. required weekly pace through the cycle cutoff, interactive win-rate and coverage scenario "
         f"controls, and a clickable HubSpot table of open {res.q1_label} deals."
@@ -2161,14 +2161,14 @@ def _detect_rep_operating_leverage(
         score = min(94.0, 77.0 + min(12.0, float(wr_spread) * 0.35) + (4.0 if rebalance_material else 0.0))
         if goal_basis != "none":
             prompt = (
-                "Add a 'Rep Operating Leverage & Capacity' tab to my Revenue Pulse showing current expected yield, "
+                "Add a 'Rep Operating Leverage & Capacity' tab to my Sales Analytics showing current expected yield, "
                 "median-lift recoverable bookings, and rebalanceable pipeline, horizontal bar charts comparing rep "
                 "win rate against team median and coverage against a 3x target, interactive controls to model rep "
                 "conversion lift or inbound rebalancing, and a clickable HubSpot coaching table."
             )
         else:
             prompt = (
-                "Add a 'Rep Conversion Operating Leverage' tab to my Revenue Pulse showing current expected yield, "
+                "Add a 'Rep Conversion Operating Leverage' tab to my Sales Analytics showing current expected yield, "
                 "team median benchmark, and recoverable lift, a horizontal bar chart comparing rep win rate against "
                 "the team median weighted by open pipeline, interactive controls to model rep conversion lift, "
                 "and a clickable HubSpot coaching table."
@@ -2217,7 +2217,7 @@ def _detect_rep_operating_leverage(
         f"rebalancing {fmt.money(shift_pair, currency_code=currency_code)} lifts {lo_name} to {_fmt_mult(new_lo_cov)}{yield_bit}"
     )
     prompt = (
-        "Add a 'Rep Capacity Reallocation' tab to my Revenue Pulse showing over-covered excess, under-covered "
+        "Add a 'Rep Capacity Reallocation' tab to my Sales Analytics showing over-covered excess, under-covered "
         "deficit, and rebalanceable pipeline, a horizontal bar chart comparing each rep's coverage against a 3x "
         "target, interactive controls to model inbound and open pipeline rebalancing across reps, and a clickable "
         "HubSpot reassignment triage table."

@@ -900,7 +900,7 @@ th[aria-sort="descending"] button::after { content: " ↓"; }
 .edit-qb-btn:disabled { opacity: .4; cursor: not-allowed; }
 .edit-qb-hide { font-family: var(--font-sans); }
 
-/* Dark-theme outer shell & wordmark parity across all packages (revenue_pulse + Forecast Suite). */
+/* Dark-theme outer shell & wordmark parity across all packages (sales_analytics + sales_forecast). */
 @media (prefers-color-scheme: dark) {
   html:not([data-host-theme="light"]) { --surface: #191A1C; --bg: #191A1C; color-scheme: dark; }
   html:not([data-host-theme="light"]) .fo-wordmark { filter: invert(0.94) hue-rotate(180deg) brightness(1.06); }

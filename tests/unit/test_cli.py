@@ -41,9 +41,9 @@ def test_cli_up_write_only_scaffolds_docker_files(tmp_path: Path):
 
 def test_cli_pull_test_and_l3_push_blocked_locally(tmp_path: Path, capsys):
     # 1. Pull an official package (contains engine/*.py -> Tier L3)
-    rc_pull = main(["pull", "ml_forecast", "--dir", str(tmp_path)])
+    rc_pull = main(["pull", "sales_forecast", "--dir", str(tmp_path)])
     assert rc_pull == 0
-    pulled_dir = tmp_path / "ml_forecast"
+    pulled_dir = tmp_path / "sales_forecast"
     assert (pulled_dir / "forkops.yaml").is_file()
     assert (pulled_dir / "engine" / "compute.py").is_file()
 
@@ -65,8 +65,8 @@ def test_cli_upgrade_preview_on_l2_fork(tmp_path: Path):
             "schema_version": 2,
             "title": "My Forecast",
             "summary": "Custom L2 forecast fork",
-            "extends": "ml_forecast@v1",
-            "parent": "ml_forecast@v1",
+            "extends": "sales_forecast@v1",
+            "parent": "sales_forecast@v1",
             "queries": {
                 "owner_deals": {
                     "sql": "SELECT owner_email, COUNT(*)::int AS cnt FROM v_deals GROUP BY 1",
@@ -113,7 +113,7 @@ def test_cli_feedback_scrubber_and_show_before_send_gate():
     assert "[REDACTED_TOKEN]" in scrubbed
     assert "[REDACTED_SQL]" in scrubbed
 
-    payload = build_scrubbed_feedback(kind="crm_quirk", title="Stage mismatch", body=raw_text, package="revenue_pulse")
+    payload = build_scrubbed_feedback(kind="crm_quirk", title="Stage mismatch", body=raw_text, package="sales_analytics")
     assert payload["kind"] == "crm_quirk"
     assert "jane.doe@acme.com" not in json.dumps(payload)
 

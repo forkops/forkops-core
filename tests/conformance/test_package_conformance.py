@@ -1,14 +1,13 @@
-"""Suite B · Universal Package Conformance Suite across all 4 Official ForkOps Packages.
+"""Suite B · Universal Package Conformance Suite across Official ForkOps Packages.
 
-Verifies every official package (`revenue_pulse`, `ml_forecast`, `human_forecast`,
-`forecast_call`) against live vanilla
+Verifies every official package (`sales_analytics`, `sales_forecast`) against live vanilla
 PostgreSQL 16+ (`0001_core_v1.sql`) for:
   1. Canonical Git directory compilation, 4-Gate Verify, and byte-identical SHA-256 round-trip.
   2. Deterministic execution, non-empty structured outputs, and headless payload budget (<= 120 KB).
   3. Honest `cannot_compute` / empty-workspace degradation with zero fabricated zeroes.
   4. End-to-end stateful Human Forecasting (`forecast_service`), cycle locking, and
      `forecast_notifications_ledger` cadence/nudge idempotency.
-  5. Single-snapshot `forecast_call` reconciliation against `human_forecast` and `ml_forecast`.
+  5. Single-snapshot `sales_forecast` reconciliation across Human + ML forecasting engines.
   6. Strict `row_scope` and Member Quota Visibility isolation across non-owner callers.
 """
 
@@ -24,7 +23,7 @@ import httpx
 import pytest
 import yaml
 from fixtures.fairharbor.section9_reshape import MEMBERS, seed_section9_workspace
-from packages.revenue_pulse.engine.pulse_adapter import run_revenue_pulse
+from packages.sales_analytics.engine.pulse_adapter import run_revenue_pulse
 
 from forkops_core.db.reader import Reader
 from forkops_core.db.store import Store
@@ -246,40 +245,48 @@ def test_all_seven_packages_execute_reconcile_and_respect_headless_budget(pg_con
     team_id = uuid4()
     reader = _seed_rich_workspace(pg_conn, team_id)
 
-    # All 3 non-Pulse BaseEngines registered cleanly
-    assert {e.name for e in list_base_engines()} == OFFICIAL_PACKAGE_NAMES - {"revenue_pulse"}
+    # Single non-Analytics BaseEngine (`sales_forecast`) registered cleanly
+    assert {e.name for e in list_base_engines()} == OFFICIAL_PACKAGE_NAMES - {"sales_analytics"}
 
-    # Package #1: revenue_pulse
+    # Package #1: sales_analytics
     rp_res = run_revenue_pulse(reader, quarter="FY27 Q4", as_of=AS_OF_STR, scope="all")
-    assert rp_res["citation"] == "revenue_pulse@v1"
+    assert rp_res["citation"] == "sales_analytics@v1"
     assert rp_res["sections"]["quota_pacing"]["team"]["quota_total"] == Decimal(1_250_000)
 
-    # Packages #2-#4: execute every BaseEngine deterministically
-    results: dict[str, dict] = {}
-    for slug in ("ml_forecast", "human_forecast", "forecast_call"):
-        eng = get_base_engine(slug)
-        assert eng is not None
-        out = eng.compute_fn(reader, as_of=AS_OF_STR, params={"period": "FY27 Q4", "fiscal_period": "FY27 Q4"})
-        assert isinstance(out, dict)
-        assert out.get("headline")
-        assert isinstance(out.get("outputs"), list) and len(out["outputs"]) >= 1
-        # Enforce deterministic repeatability
-        out_repeat = eng.compute_fn(reader, as_of=AS_OF_STR, params={"period": "FY27 Q4", "fiscal_period": "FY27 Q4"})
-        assert out["headline"] == out_repeat["headline"]
-        # Enforce headless serialized budget <= 120 KB
-        encoded_bytes = len(json.dumps(out, default=str).encode("utf-8"))
-        assert encoded_bytes <= HEADLESS_BUDGET_BYTES, (
-            f"{slug} headless payload {encoded_bytes} B exceeds {HEADLESS_BUDGET_BYTES} B budget"
-        )
-        results[slug] = out
+    # Package #2: sales_forecast executes deterministically
+    eng = get_base_engine("sales_forecast")
+    assert eng is not None
+    out = eng.compute_fn(reader, as_of=AS_OF_STR, params={"period": "FY27 Q4", "fiscal_period": "FY27 Q4"})
+    assert isinstance(out, dict)
+    assert out.get("headline")
+    assert isinstance(out.get("outputs"), list) and len(out["outputs"]) >= 1
+    # Enforce deterministic repeatability
+    out_repeat = eng.compute_fn(reader, as_of=AS_OF_STR, params={"period": "FY27 Q4", "fiscal_period": "FY27 Q4"})
+    assert out["headline"] == out_repeat["headline"]
+    # Enforce headless serialized budget <= 120 KB
+    encoded_bytes = len(json.dumps(out, default=str).encode("utf-8"))
+    assert encoded_bytes <= HEADLESS_BUDGET_BYTES, (
+        f"sales_forecast headless payload {encoded_bytes} B exceeds {HEADLESS_BUDGET_BYTES} B budget"
+    )
 
-    # Single-snapshot reconciliation: forecast_call closed_won & forecast totals match human_forecast & ml_forecast
-    fc_diag = results["forecast_call"]["diagnostics"]
-    hf_diag = results["human_forecast"]["diagnostics"]
-    ml_diag = results["ml_forecast"]["diagnostics"]
-    assert fc_diag.get("fiscal_period") == "FY27 Q4"
-    assert float(hf_diag.get("closed_won_qtd", 0)) == pytest.approx(float(ml_diag.get("closed_won_qtd", 0)), abs=1.0)
-    assert fc_diag.get("human_call_primary") == pytest.approx(hf_diag.get("top_primary_call"), abs=1.0)
+    # Single-snapshot reconciliation inside sales_forecast: call_brief matches internal Human & ML sub-engines to $0.00
+    from packages.sales_forecast.engine.human import compute_human_forecast
+    from packages.sales_forecast.engine.ml import compute_ml_forecast
+
+    hf_out = compute_human_forecast(reader, as_of=AS_OF_STR, params={"period": "FY27 Q4"})
+    ml_out = compute_ml_forecast(reader, as_of=AS_OF_STR, params={"period": "FY27 Q4"})
+    hf_sum = next(o for o in hf_out["outputs"] if o["id"] == "rollup_summary")["rows"][0]
+    ml_sum = next(o for o in ml_out["outputs"] if o["id"] == "forecast_summary")["rows"][0]
+
+    sf_diag = out["diagnostics"]
+    sf_brief = next(o for o in out["outputs"] if o["id"] == "call_brief")["rows"][0]
+    assert sf_diag.get("fiscal_period") == "FY27 Q4"
+    assert sf_brief.get("closed_won_qtd") == hf_sum["closed_won_qtd"]
+    assert sf_brief.get("human_call") == hf_sum["headline_call"]
+    assert sf_brief.get("model_p50") == hf_sum["model_p50"]
+    assert sf_brief.get("model_p10") == hf_sum["model_p10"]
+    assert sf_brief.get("model_p90") == hf_sum["model_p90"]
+    assert sf_brief.get("model_composite_p50") == ml_sum["composite_p50"]
 
     # Offline notification nudge & cadence idempotency against forecast_notifications_ledger
     sent_payloads: list[dict] = []
@@ -404,16 +411,16 @@ def test_row_scope_and_member_quota_visibility_isolation(pg_conn):
     )
 
     for non_owner_reader in (maya_viewer, maya_member):
-        hf = get_base_engine("human_forecast")
-        assert hf is not None
-        out = hf.compute_fn(
+        sf = get_base_engine("sales_forecast")
+        assert sf is not None
+        out = sf.compute_fn(
             non_owner_reader,
             as_of=AS_OF_STR,
             row_scope=non_owner_reader.row_scope,
             params={"fiscal_period": "FY27 Q4"},
         )
         # Ensure Sam's quota ($220,000) is NOT leaked to Maya's member quota map
-        summary_out = next(o for o in out["outputs"] if o["id"] == "hierarchy_rollup")
+        summary_out = next(o for o in out["outputs"] if o["id"] == "agenda_queue")
         for row in summary_out["rows"]:
             if row.get("owner_email") == MEMBERS[1]:
                 assert not row.get("quota") or float(row["quota"]) == 0.0

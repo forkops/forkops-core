@@ -80,8 +80,10 @@ jobs:
           /tmp/smoke_venv/bin/forkops --version
           /tmp/smoke_venv/bin/forkops init --demo --dir /tmp/work
           /tmp/smoke_venv/bin/forkops up --write-only --dir /tmp/work
-          /tmp/smoke_venv/bin/forkops pull revenue_pulse --dir /tmp/work
-          /tmp/smoke_venv/bin/forkops test /tmp/work/revenue_pulse --no-pytest
+          /tmp/smoke_venv/bin/forkops pull sales_analytics --dir /tmp/work
+          /tmp/smoke_venv/bin/forkops test /tmp/work/sales_analytics --no-pytest
+          /tmp/smoke_venv/bin/forkops pull sales_forecast --dir /tmp/work
+          /tmp/smoke_venv/bin/forkops test /tmp/work/sales_forecast --no-pytest
           /tmp/smoke_venv/bin/python -c "
           import anyio
           from mcp import ClientSession, StdioServerParameters
@@ -94,11 +96,13 @@ jobs:
                       await s.initialize()
                       tools = await s.list_tools()
                       lp = await s.call_tool('list_packages', {})
-                      rp = await s.call_tool('run_package', {'package': 'revenue_pulse', 'include_ui': False})
+                      sa = await s.call_tool('run_package', {'package': 'sales_analytics', 'include_ui': False})
+                      sf = await s.call_tool('run_package', {'package': 'sales_forecast', 'include_ui': False})
                       assert len(tools.tools) == 30
-                      assert lp.structured_content['count'] == 4
-                      assert {p['name'] for p in lp.structured_content['packages']} == {'revenue_pulse', 'ml_forecast', 'human_forecast', 'forecast_call'}
-                      assert rp.structured_content['package']['citation'] == 'revenue_pulse@v1'
+                      assert lp.structured_content['count'] == 2
+                      assert {p['name'] for p in lp.structured_content['packages']} == {'sales_analytics', 'sales_forecast'}
+                      assert sa.structured_content['package']['citation'] == 'sales_analytics@v1'
+                      assert sf.structured_content['package']['citation'] == 'sales_forecast@v1'
 
           anyio.run(smoke)
           "

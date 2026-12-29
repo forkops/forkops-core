@@ -1,7 +1,7 @@
-"""Assemble canonical Revenue Pulse `dash_result`, `base_dashboard`, `base:*` datasets, and movement ranges.
+"""Assemble canonical Sales Analytics `dash_result`, `base_dashboard`, `base:*` datasets, and movement ranges.
 
 Pure server-side presentation assembly (zero SQL/Cloud/LLM/Sheets imports). Delegates
-numerical calculations to `packages/revenue_pulse/engine` and chart/story geometry to
+numerical calculations to `packages/sales_analytics/engine` and chart/story geometry to
 `revenue_interactive` + `revenue_overview_display` + `insight_recommendations`.
 """
 
@@ -34,9 +34,9 @@ from . import (
     revenue_interactive,
 )
 
-fmt = import_official_engine("revenue_pulse", "formatters")
-rp_overview = import_official_engine("revenue_pulse", "overview")
-rp_adapter = import_official_engine("revenue_pulse", "pulse_adapter")
+fmt = import_official_engine("sales_analytics", "formatters")
+rp_overview = import_official_engine("sales_analytics", "overview")
+rp_adapter = import_official_engine("sales_analytics", "pulse_adapter")
 
 
 def _json_native(value: Any) -> Any:
@@ -124,8 +124,8 @@ def build_revenue_pulse_bundle(
     *,
     config: Mapping[str, Any] | None = None,
     resolved_theme: Mapping[str, Any] | None = None,
-    effective_title: str = "Revenue Pulse",
-    citation: str = "revenue_pulse@v1",
+    effective_title: str = "Sales Analytics",
+    citation: str = "sales_analytics@v1",
     parent: str | None = None,
     metrics: Sequence[str] | None = None,
     base_views: Mapping[str, Any] | None = None,
@@ -202,7 +202,7 @@ def build_revenue_pulse_bundle(
         vdata.setdefault("view", vkey)
         vdata.setdefault(
             "citation",
-            "revenue_pulse@v1:historical_pacing"
+            "sales_analytics@v1:historical_pacing"
             if vkey == "pacing" and vdata.get("metric_kind") == "historical_pacing"
             else f"{citation}:{vkey}",
         )
@@ -308,7 +308,7 @@ def build_revenue_pulse_bundle(
                 "horizon": "next_quarter",
                 "impact_label": f"{fmt.money(proj)} proj"[:32],
                 "cta_label": "Plan Q+1",
-                "prompt": f"Inspect the {q_next} forward_coverage output in revenue_pulse and help me build a {q_next} pipeline creation plan.",
+                "prompt": f"Inspect the {q_next} forward_coverage output in sales_analytics and help me build a {q_next} pipeline creation plan.",
             }
             recommended_views = [*recommended_views[:2], rec_item]
 

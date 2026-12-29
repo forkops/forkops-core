@@ -1,4 +1,4 @@
-"""Unified Package v2 execution engine for all 4 Official Packages and workspace forks.
+"""Unified Package v2 execution engine for both Official Packages and workspace forks.
 
 Supports both interactive SEP-1865 MCP App rendering (`include_ui=True`, gzip+base64
 `_meta.package_v2_payload`) and compact headless JSON (`include_ui=False`, `<= 120 KB`)
@@ -298,18 +298,18 @@ def resolve_package_record(
 
 
 def list_workspace_and_official_packages(reader: Reader) -> list[dict[str, Any]]:
-    """List all 4 official packages plus accessible workspace forks."""
+    """List both official packages (`sales_analytics`, `sales_forecast`) plus accessible workspace forks."""
     items: list[dict[str, Any]] = []
 
-    # 1. Official Revenue Pulse
-    rp_spec = load_official_spec("revenue_pulse")
+    # 1. Official Sales Analytics
+    rp_spec = load_official_spec("sales_analytics")
     items.append(
         {
-            "name": "revenue_pulse",
+            "name": "sales_analytics",
             "version": "v1",
             "active_version": "v1",
-            "citation": "revenue_pulse@v1",
-            "title": str(rp_spec.get("title") or "Revenue Pulse"),
+            "citation": "sales_analytics@v1",
+            "title": str(rp_spec.get("title") or "Sales Analytics"),
             "summary": str(rp_spec.get("summary") or ""),
             "when_to_use": str(rp_spec.get("when_to_use") or ""),
             "source": "repo",
@@ -321,7 +321,7 @@ def list_workspace_and_official_packages(reader: Reader) -> list[dict[str, Any]]
         }
     )
 
-    # 2. Official Base Engines (#2-#7)
+    # 2. Official Base Engines (Sales Forecast)
     for eng in list_base_engines():
         items.append(
             {
@@ -491,7 +491,7 @@ def _resolve_active_scenario(
 
 
 def _default_revenue_pulse_views(spec: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
-    """Build the default 3-card composable Revenue Pulse view (`story`, `kpis`, `pacing`, `pipeline_movement`, `where_we_win`)."""
+    """Build the default 3-card composable Sales Analytics view (`story`, `kpis`, `pacing`, `pipeline_movement`, `where_we_win`)."""
     return [materialize_default_pulse_view(spec or {})]
 
 
@@ -510,7 +510,7 @@ def _engine_outputs_to_datasets(
     base_engine: Any,
     engine_outputs: Sequence[Mapping[str, Any]],
 ) -> dict[str, dict[str, Any]]:
-    """Expose base-engine outputs (ml_forecast, human_forecast, etc.) as Tier-1 block datasets."""
+    """Expose base-engine outputs (sales_forecast) as Tier-1 block datasets."""
     by_id: dict[str, dict[str, Any]] = {}
     schema_by_id = {
         str(o["id"]): o
@@ -551,7 +551,7 @@ def _engine_outputs_to_datasets(
 
 
 def _collect_requested_native_metrics(spec: Mapping[str, Any], views: Sequence[Mapping[str, Any]]) -> tuple[list[str], bool]:
-    """Return `(requested_starter_metrics, needs_native_overview)` for Revenue Pulse & forks."""
+    """Return `(requested_starter_metrics, needs_native_overview)` for Sales Analytics & forks."""
     metrics: list[str] = []
     needs_overview = False
     for m in spec.get("starter_metrics") or ():
@@ -568,7 +568,7 @@ def _collect_requested_native_metrics(spec: Mapping[str, Any], views: Sequence[M
                 needs_overview = True
             elif kind == "native_card":
                 raw_id = str(blk.get("card") or blk.get("metric") or "").strip()
-                mid = raw_id[14:] if raw_id.startswith("revenue_pulse:") else raw_id
+                mid = raw_id[len("sales_analytics:"):] if raw_id.startswith("sales_analytics:") else raw_id
                 if mid and mid not in metrics:
                     metrics.append(mid)
             ds_ref = blk.get("dataset")
@@ -660,7 +660,7 @@ def _resolve_sql_hooks(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Resolve Layer-3 SQL compute hooks (`config_hooks.py`) from executed `sql_datasets`.
 
-    Returns `(resolved_hooks, effective_config_overrides)` for both `revenue_pulse` and `BASE_ENGINE_NAMES`.
+    Returns `(resolved_hooks, effective_config_overrides)` for both `sales_analytics` and `BASE_ENGINE_NAMES`.
     """
     if not isinstance(config, Mapping) or not sql_datasets:
         return {}, {}
@@ -1046,7 +1046,7 @@ def execute_package(
     writer: Reader | None = None,
     on_refresh: Callable[[UUID], Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Execute any of the 4 official packages or workspace forks deterministically."""
+    """Execute either official package (`sales_analytics`, `sales_forecast`) or any workspace fork deterministically."""
     t0 = perf_counter()
     rec = resolve_package_record(reader, package, version=version, draft=draft)
     slug = rec["name"]
@@ -1111,11 +1111,11 @@ def execute_package(
     freshness = sync_refresh.check_refresh_status(reader)
 
     views = list(spec.get("views") or [])
-    if not views and engine_target == "revenue_pulse":
+    if not views and engine_target == "sales_analytics":
         views = _default_revenue_pulse_views(spec)
     requested_native_metrics, needs_native_overview = _collect_requested_native_metrics(spec, views)
     needs_revenue_pulse = (
-        engine_target == "revenue_pulse"
+        engine_target == "sales_analytics"
         or bool(requested_native_metrics)
         or needs_native_overview
     )
@@ -1134,7 +1134,7 @@ def execute_package(
     compare_arg = str(sel_dict.get("compare") or params_dict.get("compare") or "quarter")
 
     if needs_revenue_pulse:
-        rp_adapter = import_official_engine("revenue_pulse", "pulse_adapter")
+        rp_adapter = import_official_engine("sales_analytics", "pulse_adapter")
         if as_of_arg is None and reader.actor.is_demo:
             snaps = reader.rows("snapshots")
             if snaps:
@@ -1151,7 +1151,7 @@ def execute_package(
         as_of_str = str(rp_res.get("as_of") or as_of_str)
         pipeline_id_val = rp_res.get("pipeline_id") or pipeline_id_val
         pipeline_label_val = str(rp_res.get("pipeline_label") or pipeline_label_val)
-        if engine_target == "revenue_pulse":
+        if engine_target == "sales_analytics":
             outputs = list(rp_res.get("outputs") or [])
 
         if include_ui:
@@ -1197,10 +1197,15 @@ def execute_package(
             if snaps:
                 latest_snap = max(snaps, key=lambda s: s["taken_at"])
                 as_of_arg = local_date(latest_snap["taken_at"], timezone_name=tz_name).isoformat()
+        eng_params = {
+            **params_dict,
+            **({"period": period_arg} if period_arg else {}),
+            **({"cycle_key": sel_dict["cycle_key"]} if sel_dict.get("cycle_key") and not params_dict.get("cycle_key") else {}),
+        }
         eng_res = eng.compute_fn(
             reader,
             config=effective_config,
-            params={**params_dict, **({"period": period_arg} if period_arg else {})},
+            params=eng_params,
             row_scope=row_scope,
             as_of=str(as_of_arg) if as_of_arg else None,
             sql_hook_results=resolved_sql_hooks or None,
@@ -1320,11 +1325,11 @@ def execute_package(
     loaded_geo = geo_packs.collect_view_geo_packs(active_view_obj)
 
     # Deduplicate redundant payload blobs (`queries` aliases `datasets` in package-v2-payload.js;
-    # native Revenue Pulse renders strictly from `base_dashboard` when no sandbox/editorial view exists).
+    # native Sales Analytics renders strictly from `base_dashboard` when no sandbox/editorial view exists).
     has_custom_sandbox = any(view_mode(v) in {"sandbox", "editorial"} for v in views)
     native_rp_only = (
         base_dashboard_data is not None
-        and engine_target == "revenue_pulse"
+        and engine_target == "sales_analytics"
         and not has_custom_sandbox
     )
     if base_dashboard_data is not None and isinstance(base_dashboard_data.get("cards"), Mapping):
@@ -1582,7 +1587,7 @@ def get_pipeline_movement_range(
     start_date: str,
     end_date: str,
     period: str | None = None,
-    package: str = "revenue_pulse",
+    package: str = "sales_analytics",
 ) -> dict[str, Any]:
     """Compute a custom date-range What Moved bridge over bitemporal snapshots."""
     resolve_package_record(reader, package)

@@ -1,7 +1,7 @@
 """Overview presentation: Story Block, 4-tile KPI strip, bookings pace chart, and Story drill-down.
 
-Formats numbers already computed by ``packages.revenue_pulse.overview`` and the
-governed views using ``packages.revenue_pulse.formatters`` (design-system/02-type.md).
+Formats numbers already computed by ``packages.sales_analytics.overview`` and the
+governed views using ``packages.sales_analytics.formatters`` (design-system/02-type.md).
 Nothing in this module derives a business metric.
 """
 
@@ -27,9 +27,9 @@ from .revenue_interactive import (
     scrub_band,
 )
 
-fmt = import_official_engine("revenue_pulse", "formatters")
-to_decimal = import_official_engine("revenue_pulse", "compute").decimal
-_rp_overview = import_official_engine("revenue_pulse", "overview")
+fmt = import_official_engine("sales_analytics", "formatters")
+to_decimal = import_official_engine("sales_analytics", "compute").decimal
+_rp_overview = import_official_engine("sales_analytics", "overview")
 DEFAULT_COVERAGE_THRESHOLDS = _rp_overview.DEFAULT_COVERAGE_THRESHOLDS
 DEFAULT_STATUS_THRESHOLDS = _rp_overview.DEFAULT_STATUS_THRESHOLDS
 is_material_pacing = _rp_overview.is_material_pacing

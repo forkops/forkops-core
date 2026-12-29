@@ -1,0 +1,66 @@
+id: model_forecast
+title: Model Forecast
+mode: blocks
+blocks:
+- id: model_kpis
+  kind: kpi_strip
+  span: 12
+  dataset: call_brief
+  items:
+  - label: Model P50
+    field: model_p50
+    format: money
+  - label: Composite (+C&C)
+    field: model_composite_p50
+    format: money
+  - label: P10 Floor
+    field: model_p10
+    format: money
+  - label: P90 Upside
+    field: model_p90
+    format: money
+  - label: Closed Won QTD
+    field: closed_won_qtd
+    format: money
+  - label: Win Rate
+    field: overall_win_rate_pct
+    format: pct
+- id: model_deals_table
+  kind: table
+  span: 12
+  title: Scored Open Deals
+  subtitle: Empirical Bayes stage + slip win probability and risk classification
+  dataset: deal_inspection_docket
+  search: true
+  page_size: 20
+  columns:
+  - field: dealname
+    label: Deal
+    format: deal_link
+  - field: owner_name
+    label: Owner
+  - field: dealstage
+    label: Stage
+  - field: amount
+    label: Amount
+    format: money
+    align: right
+  - field: win_probability_pct
+    label: Win Prob
+    format: pct
+    align: right
+  - field: expected_value
+    label: Expected
+    format: money
+    align: right
+  - field: slip_count
+    label: Slips
+    format: integer
+    align: right
+  - field: days_in_stage
+    label: Dwell
+    format: days
+    align: right
+  - field: risk_flag
+    label: Risk
+    format: badge

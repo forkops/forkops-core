@@ -69,7 +69,7 @@ function makeEditorState(overrides = {}) {
       has_draft: false,
       is_official: false,
       is_shared: false,
-      extends: 'revenue_pulse@v1',
+      extends: 'sales_analytics@v1',
       ...(overrides.package || {}),
     },
     active_view: overrides.active_view || 'overview',
@@ -107,7 +107,7 @@ function makeEditorState(overrides = {}) {
     recipes: overrides.recipes || [
       { id: 'us_state_heatmap', title: 'US State Heatmap (Closed-Won)', description: 'US choropleth map by state.', category: 'Pipeline & Deals (SQL)', kind: 'geo_map', span: 6, dataset_id: 'us_state_bookings' },
       { id: 'stage_funnel', title: 'Open Pipeline by Stage Funnel', description: 'Ordered stage funnel.', category: 'Pipeline & Deals (SQL)', kind: 'funnel', span: 6, dataset_id: 'open_by_stage' },
-      { id: 'rep_coverage', title: 'Rep Coverage vs. 3.0x Target', description: 'Bullet bars from base:coverage.', category: 'Revenue Pulse (Base)', kind: 'bar', span: 6, dataset_id: 'base:coverage' },
+      { id: 'rep_coverage', title: 'Rep Coverage vs. 3.0x Target', description: 'Bullet bars from base:coverage.', category: 'Sales Analytics (Base)', kind: 'bar', span: 6, dataset_id: 'base:coverage' },
     ],
   };
 }
@@ -121,14 +121,14 @@ function makePayload(editorState, pkgOverrides = {}) {
       summary: editorState.package.summary,
       version: editorState.package.version,
       citation: `${editorState.package.name}@${editorState.package.version}`,
-      parent: 'revenue_pulse@v1',
+      parent: 'sales_analytics@v1',
       role: 'owner',
       preview: false,
       manage_enabled: true,
       active_view: editorState.active_view,
       ...pkgOverrides,
     },
-    extends: 'revenue_pulse@v1',
+    extends: 'sales_analytics@v1',
     as_of: '2026-11-20',
     freshness: { hubspot_last_poll_at: '2026-11-20T12:00:00Z', stale: false },
     is_demo: false,
@@ -140,9 +140,9 @@ function makePayload(editorState, pkgOverrides = {}) {
     starter_cards: {},
     base_dashboard: {
       schema_version: 1,
-      contract: { schema_version: 1, metrics: { pacing: { definition_version: 'revenue_pulse@v1:pacing' } } },
+      contract: { schema_version: 1, metrics: { pacing: { definition_version: 'sales_analytics@v1:pacing' } } },
       template: { language: 'forkops-slots@v1', layout: 'pulse-grid', slots: [{ metric: 'pacing', display: 'both' }], html: '<main class="pulse-grid"><section data-metric="pacing" data-display="both"></section></main>' },
-      header: { title: 'Revenue Pulse', pipeline: 'Enterprise Sales', as_of: '20 Nov 2026', source: 'HubSpot · read-only' },
+      header: { title: 'Sales Analytics', pipeline: 'Enterprise Sales', as_of: '20 Nov 2026', source: 'HubSpot · read-only' },
       hero: { eyebrow: 'FY27 Q4', label_role: 'Story', label_subject: 'Quarter pacing', value: '52%', context: 'of goal', ledger: [] },
       executive_kpis: [{ id: 'open_pipeline', label_role: 'Open Pipeline', value: '$1.2M' }],
       cards: {
@@ -224,7 +224,7 @@ test('AC-PLT-32: Edit button is strictly owner-only, omitted for Viewers/Preview
   // 4. Owner with embedded base Tab 1 -> EXACTLY ONE Edit button (zero duplicates inside Tab 1 dashboard-core!)
   {
     const { document, root } = makeDoc();
-    renderPackageV2(document, root, makePayload(es, { role: 'owner', active_view: 'revenue_pulse' }), {
+    renderPackageV2(document, root, makePayload(es, { role: 'owner', active_view: 'sales_analytics' }), {
       callServerTool: async () => ({ isError: false, structuredContent: {} }),
     });
     assert.equal(root.querySelectorAll('.edit-mode-button').length, 1);
@@ -661,11 +661,11 @@ test('AC-PLT-32: Adaptive layout switches between slide-over drawer (inline) wit
 test('AC-PLT-32: Standalone run_revenue_pulse Edit opens Inspector and seamlessly hands off on auto-fork', async () => {
   const { document, root } = makeDoc();
   const virtualEs = makeEditorState({
-    package: { name: 'revenue_pulse', title: 'Revenue Pulse', version: 'v1', active_version: 'v1', is_official: true, has_draft: false },
-    active_view: 'revenue_pulse',
+    package: { name: 'sales_analytics', title: 'Sales Analytics', version: 'v1', active_version: 'v1', is_official: true, has_draft: false },
+    active_view: 'sales_analytics',
     views: [{
-      id: 'revenue_pulse',
-      title: 'Revenue Pulse',
+      id: 'sales_analytics',
+      title: 'Sales Analytics',
       mode: 'blocks',
       hidden: false,
       is_virtual_overview: true,
@@ -678,8 +678,8 @@ test('AC-PLT-32: Standalone run_revenue_pulse Edit opens Inspector and seamlessl
     }],
   });
   const forkedEs = makeEditorState({
-    package: { name: 'my_revenue_pulse', title: 'My Revenue Pulse', version: 'v1', active_version: 'v1', is_official: false, has_draft: false },
-    active_view: 'revenue_pulse',
+    package: { name: 'my_sales_analytics', title: 'My Sales Analytics', version: 'v1', active_version: 'v1', is_official: false, has_draft: false },
+    active_view: 'sales_analytics',
     views: [{
       ...virtualEs.views[0],
       is_virtual_overview: false,
@@ -702,7 +702,7 @@ test('AC-PLT-32: Standalone run_revenue_pulse Edit opens Inspector and seamlessl
   const standalone = mountStandaloneEditor(document, root, {
     createController: createEditController,
     canvasHost: dashCol,
-    getPackageName: () => 'revenue_pulse',
+    getPackageName: () => 'sales_analytics',
     getSelection: () => ({}),
     callServerTool: async (req) => {
       calls.push(req);
@@ -713,7 +713,7 @@ test('AC-PLT-32: Standalone run_revenue_pulse Edit opens Inspector and seamlessl
           _meta: packMeta(makePayload(forkedEs)),
           structuredContent: {
             ok: true, saved: true, saved_to: 'published', auto_forked: true, version: 'v1',
-            has_draft: false, package: 'my_revenue_pulse', edit_summary: 'Renamed pacing card', editor_state: forkedEs,
+            has_draft: false, package: 'my_sales_analytics', edit_summary: 'Renamed pacing card', editor_state: forkedEs,
           },
         };
       }
@@ -747,7 +747,7 @@ test('AC-PLT-32: Standalone run_revenue_pulse Edit opens Inspector and seamlessl
   root.querySelector('.edit-inspector [data-edit-span="6"]').click();
   await flush();
   assert.equal(calls[1].name, 'apply_package_edit');
-  assert.equal(handoffPayload?.package?.name, 'my_revenue_pulse');
+  assert.equal(handoffPayload?.package?.name, 'my_sales_analytics');
   assert.equal(handoffMeta?.editorHandoff?.active, true);
   assert.equal(ctxUpdates.length, 1);
 
@@ -779,7 +779,7 @@ test('AC-PLT-32: sales_trends native_card exposes Chart layout control (auto / s
   const root = document.getElementById('root');
   const applied = [];
   const es = makeEditorState();
-  es.views[0].blocks.unshift({ id: 'sales_trends', kind: 'native_card', card: 'revenue_pulse:sales_trends', metric: 'sales_trends', span: 12, display: 'both' });
+  es.views[0].blocks.unshift({ id: 'sales_trends', kind: 'native_card', card: 'sales_analytics:sales_trends', metric: 'sales_trends', span: 12, display: 'both' });
 
   const calls = [];
   const callServerTool = async ({ name, arguments: args }) => {
@@ -845,7 +845,7 @@ test('AC-PLT-32: sales_trends native_card exposes Chart layout control (auto / s
     const dashHost = document.createElement('div');
     renderDashboardCore(document, dashHost, {
       schema_version: 1,
-      contract: { schema_version: 1, metrics: { sales_trends: { definition_version: 'revenue_pulse@v1:sales_trends' } } },
+      contract: { schema_version: 1, metrics: { sales_trends: { definition_version: 'sales_analytics@v1:sales_trends' } } },
       template: { language: 'forkops-slots@v1', layout: 'pulse-grid', slots: [{ metric: 'sales_trends', display: 'both', ...(lay ? { layout: lay } : {}) }], html: '<main class="pulse-grid"><section data-metric="sales_trends" data-display="both"></section></main>' },
       cards: {
         sales_trends: {
@@ -880,7 +880,7 @@ test('AC-PLT-32: Inline Edit drawer anchors to selected card in tall auto-sized 
       is_virtual_overview: false,
       blocks: [
         { id: 'rep_bar', kind: 'bar', title: 'Won by Rep', span: 12, dataset: 'rep_ds', x: 'rep', y: 'won' },
-        { id: 'sales_trends', kind: 'native_card', card: 'revenue_pulse:sales_trends', metric: 'sales_trends', span: 12 },
+        { id: 'sales_trends', kind: 'native_card', card: 'sales_analytics:sales_trends', metric: 'sales_trends', span: 12 },
         { id: 'ed_memo', kind: 'editorial_html', title: 'Footer Memo', span: 12, html: '<p>Memo</p>', css: '', js: '' },
       ],
       datasets_meta: {},
@@ -992,9 +992,9 @@ test('AC-PLT-32: Inline Edit drawer anchors to selected card in tall auto-sized 
 test('AC-PLT-32: Edit Mode Tabs tab supports rename, reorder, hide/show with Undo, 2-click delete confirm, and base/last-tab guards', async () => {
   const { document, window, root } = makeDoc();
   let curState = makeEditorState({
-    active_view: 'revenue_pulse',
+    active_view: 'sales_analytics',
     views: [
-      { id: 'revenue_pulse', title: 'Revenue Pulse', mode: 'blocks', hidden: false, is_virtual_overview: true, blocks: [{ id: 'story', kind: 'native_story', span: 12 }], datasets_meta: {} },
+      { id: 'sales_analytics', title: 'Sales Analytics', mode: 'blocks', hidden: false, is_virtual_overview: true, blocks: [{ id: 'story', kind: 'native_story', span: 12 }], datasets_meta: {} },
       { id: 'win_matrix', title: 'Win Matrix', mode: 'blocks', hidden: false, is_virtual_overview: false, blocks: [{ id: 'rep_bar', kind: 'bar', title: 'Won by Rep', span: 12, dataset: 'rep_ds', x: 'rep', y: 'won' }], datasets_meta: {} },
       { id: 'path_to_plan', title: 'Path to Plan', mode: 'editorial', hidden: false, is_virtual_overview: false, blocks: [], datasets_meta: {} },
     ],
@@ -1028,7 +1028,7 @@ test('AC-PLT-32: Edit Mode Tabs tab supports rename, reorder, hide/show with Und
       return { isError: false, structuredContent: {} };
     },
     getPackageName: () => 'exec_pulse',
-    getActiveViewId: () => 'revenue_pulse',
+    getActiveViewId: () => 'sales_analytics',
   });
 
   const topHost = document.createElement('div');
@@ -1053,9 +1053,9 @@ test('AC-PLT-32: Edit Mode Tabs tab supports rename, reorder, hide/show with Und
   await flush();
   assert.equal(insHost.querySelectorAll('[data-edit-view-card]').length, 3);
 
-  // Base Revenue Pulse tab disables Delete (can still hide/rename/reorder)
-  assert.equal(insHost.querySelector('[data-tab-action="delete"][data-tab-id="revenue_pulse"]').disabled, true);
-  assert.equal(insHost.querySelector('[data-tab-action="toggle-hidden"][data-tab-id="revenue_pulse"]').disabled, false);
+  // Base Sales Analytics tab disables Delete (can still hide/rename/reorder)
+  assert.equal(insHost.querySelector('[data-tab-action="delete"][data-tab-id="sales_analytics"]').disabled, true);
+  assert.equal(insHost.querySelector('[data-tab-action="toggle-hidden"][data-tab-id="sales_analytics"]').disabled, false);
 
   // Open button switches active view
   insHost.querySelector('[data-tab-action="open"][data-tab-id="win_matrix"]').click();
@@ -1074,10 +1074,10 @@ test('AC-PLT-32: Edit Mode Tabs tab supports rename, reorder, hide/show with Und
   // Reorder Path to Plan up -> emits reorder_views and Undo restores order
   insHost.querySelector('[data-tab-action="move-up"][data-tab-id="path_to_plan"]').click();
   await flush();
-  assert.deepEqual(opsLog.at(-1), [{ op: 'reorder_views', order: ['revenue_pulse', 'path_to_plan', 'win_matrix'] }]);
+  assert.deepEqual(opsLog.at(-1), [{ op: 'reorder_views', order: ['sales_analytics', 'path_to_plan', 'win_matrix'] }]);
   await ctl.undo();
   await flush();
-  assert.deepEqual(opsLog.at(-1), [{ op: 'reorder_views', order: ['revenue_pulse', 'win_matrix', 'path_to_plan'] }]);
+  assert.deepEqual(opsLog.at(-1), [{ op: 'reorder_views', order: ['sales_analytics', 'win_matrix', 'path_to_plan'] }]);
 
   // Hide Win Matrix -> emits upsert_view { hidden: true }, card gets .is-hidden, Undo restores hidden: false
   insHost.querySelector('[data-tab-action="toggle-hidden"][data-tab-id="win_matrix"]').click();
@@ -1103,13 +1103,13 @@ test('AC-PLT-32: Edit Mode Tabs tab supports rename, reorder, hide/show with Und
   assert.deepEqual(opsLog.at(-1), [{ op: 'remove_view', id: 'win_matrix' }]);
   assert.equal(insHost.querySelector('[data-edit-view-card="win_matrix"]'), null);
 
-  // Delete Path to Plan too -> Revenue Pulse is now the last visible tab, so its Hide button disables!
+  // Delete Path to Plan too -> Sales Analytics is now the last visible tab, so its Hide button disables!
   insHost.querySelector('[data-tab-action="delete"][data-tab-id="path_to_plan"]').click();
   insHost.querySelector('[data-tab-action="delete"][data-tab-id="path_to_plan"]').click();
   await flush();
   assert.deepEqual(opsLog.at(-1), [{ op: 'remove_view', id: 'path_to_plan' }]);
   assert.equal(insHost.querySelectorAll('[data-edit-view-card]').length, 1);
-  assert.equal(insHost.querySelector('[data-tab-action="toggle-hidden"][data-tab-id="revenue_pulse"]').disabled, true);
+  assert.equal(insHost.querySelector('[data-tab-action="toggle-hidden"][data-tab-id="sales_analytics"]').disabled, true);
 
   view.destroy();
 });
@@ -1117,9 +1117,9 @@ test('AC-PLT-32: Edit Mode Tabs tab supports rename, reorder, hide/show with Und
 test('AC-PLT-32: Prompt-First Edit Mode uses zero server-side LLM calls and hands off directly to host assistant (BYO-token)', async () => {
   const { document, window, root } = makeDoc();
   const curState = makeEditorState({
-    active_view: 'revenue_pulse',
+    active_view: 'sales_analytics',
     views: [
-      { id: 'revenue_pulse', title: 'Revenue Pulse', mode: 'blocks', hidden: false, is_virtual_overview: true, blocks: [{ id: 'story', kind: 'native_story', span: 12 }, { id: 'sales_trends', kind: 'native_card', card: 'revenue_pulse:sales_trends', metric: 'sales_trends', span: 12 }], datasets_meta: {} },
+      { id: 'sales_analytics', title: 'Sales Analytics', mode: 'blocks', hidden: false, is_virtual_overview: true, blocks: [{ id: 'story', kind: 'native_story', span: 12 }, { id: 'sales_trends', kind: 'native_card', card: 'sales_analytics:sales_trends', metric: 'sales_trends', span: 12 }], datasets_meta: {} },
       { id: 'win_matrix', title: 'Win Matrix', mode: 'blocks', hidden: false, is_virtual_overview: false, blocks: [{ id: 'rep_bar', kind: 'bar', title: 'Won by Rep', span: 12, dataset: 'rep_ds', x: 'rep', y: 'won' }], datasets_meta: {} },
       { id: 'path_to_plan', title: 'Path to Plan', mode: 'editorial', hidden: false, is_virtual_overview: false, blocks: [], datasets_meta: {} },
     ],

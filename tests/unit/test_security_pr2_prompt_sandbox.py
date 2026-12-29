@@ -43,26 +43,26 @@ def test_f03_stage1_instructions_and_tool_outputs_carry_untrusted_data_boundary(
         assert insp["_untrusted_data_notice"] == UNTRUSTED_DATA_NOTICE
         assert "sample_deals[].name" in insp["_untrusted_fields"]
 
-        deals = executor.get_package_deals(reader, package="revenue_pulse", limit=5)
+        deals = executor.get_package_deals(reader, package="sales_analytics", limit=5)
         assert deals["_untrusted_data_notice"] == UNTRUSTED_DATA_NOTICE
         assert "deals[].name" in deals["_untrusted_fields"]
 
-        for pkg in ("revenue_pulse", "ml_forecast", "human_forecast", "forecast_call"):
+        for pkg in ("sales_analytics", "sales_forecast"):
             res = executor.execute_package(reader, package=pkg, include_ui=True)
             assert res["structured_content"]["_untrusted_data_notice"] == UNTRUSTED_DATA_NOTICE
             narrative = json.loads(res["texts"][1])
             assert narrative["_untrusted_data_notice"] == UNTRUSTED_DATA_NOTICE
             assert len(res["texts"][1].encode("utf-8")) <= executor.NARRATIVE_MAX_BYTES
 
-        hf = executor.execute_package(reader, package="human_forecast", include_ui=False)
-        diag = hf["structured_content"]["diagnostics"]
+        sf = executor.execute_package(reader, package="sales_forecast", include_ui=False)
+        diag = sf["structured_content"]["diagnostics"]
         assert diag["_untrusted_data_notice"] == UNTRUSTED_DATA_NOTICE
         assert "field_insights_rollup[].note" in diag["_untrusted_fields"]
 
-        fc_spec = executor.load_official_spec("forecast_call")
+        fc_spec = executor.load_official_spec("sales_forecast")
         fc_wfs = fc_spec.get("workflows") or []
         if fc_wfs:
-            wf = executor.execute_workflow(reader, package="forecast_call", workflow=fc_wfs[0]["id"])
+            wf = executor.execute_workflow(reader, package="sales_forecast", workflow=fc_wfs[0]["id"])
             assert wf["_untrusted_data_notice"] == UNTRUSTED_DATA_NOTICE
             assert "workflow.prompt" in wf["_untrusted_fields"]
 
@@ -169,9 +169,9 @@ def test_f04_kill_switch_strips_custom_js_and_keeps_official_packages_working(mo
     assert cleaned[1]["blocks"][0]["custom_view_js_disabled"] is True
     assert cleaned[1]["blocks"][1]["template"] == "Safe declarative callout"
 
-    # All 4 official packages run 100% cleanly with FORKOPS_ALLOW_CUSTOM_VIEW_JS=false
+    # Both official packages run 100% cleanly with FORKOPS_ALLOW_CUSTOM_VIEW_JS=false
     with _demo_reader() as reader:
-        for pkg in ("revenue_pulse", "ml_forecast", "human_forecast", "forecast_call"):
+        for pkg in ("sales_analytics", "sales_forecast"):
             res = executor.execute_package(reader, package=pkg, include_ui=True)
             assert res["structured_content"]["package"]["name"] == pkg
             ui_payload = _unpack_ui(res["meta"])
@@ -197,7 +197,7 @@ def test_f04_patch_package_rejects_custom_js_when_disabled_and_diff_package_work
     )
     writer = Reader(conn=pg_conn, team_id=team_id, actor=actor)
     try:
-        forked = harness.fork_package(writer, source_package="revenue_pulse", new_name="sec_pr2_fork")
+        forked = harness.fork_package(writer, source_package="sales_analytics", new_name="sec_pr2_fork")
         assert forked["package"] == "sec_pr2_fork"
 
         # When FORKOPS_ALLOW_CUSTOM_VIEW_JS=false, authoring custom view JS is rejected.

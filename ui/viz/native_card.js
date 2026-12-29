@@ -1,4 +1,4 @@
-// Native Revenue Pulse delegation primitives — zero coupling to dashboard.js internals.
+// Native Sales Analytics delegation primitives — zero coupling to dashboard.js internals.
 
 import { clear, el, resolveBlockAndContext } from './dom.js';
 

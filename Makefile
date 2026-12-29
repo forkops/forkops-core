@@ -34,10 +34,12 @@ smoke:
 		"            await s.initialize()" \
 		"            tools = await s.list_tools()" \
 		"            lp = await s.call_tool('list_packages', {})" \
-		"            rp = await s.call_tool('run_package', {'package': 'revenue_pulse', 'include_ui': False})" \
+		"            rp = await s.call_tool('run_package', {'package': 'sales_analytics', 'include_ui': False})" \
+		"            sf = await s.call_tool('run_package', {'package': 'sales_forecast', 'include_ui': False})" \
 		"            assert len(tools.tools) == 30, f'Expected 30 tools, got {len(tools.tools)}'" \
-		"            assert lp.structured_content['count'] == 4" \
-		"            assert rp.structured_content['package']['citation'] == 'revenue_pulse@v1'" \
-		"            print(f'smoke ok: {len(tools.tools)} tools, {lp.structured_content[\"count\"]} packages, revenue_pulse@v1')" \
+		"            assert lp.structured_content['count'] == 2" \
+		"            assert rp.structured_content['package']['citation'] == 'sales_analytics@v1'" \
+		"            assert sf.structured_content['package']['citation'] == 'sales_forecast@v1'" \
+		"            print(f'smoke ok: {len(tools.tools)} tools, {lp.structured_content[\"count\"]} packages, sales_analytics@v1 + sales_forecast@v1')" \
 		"anyio.run(smoke)" \
 		| $(PYTHON) -

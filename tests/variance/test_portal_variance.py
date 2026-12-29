@@ -16,16 +16,16 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from packages.revenue_pulse.engine import (
+from packages.sales_analytics.engine import (
     compute as rp_compute,
 )
-from packages.revenue_pulse.engine import (
+from packages.sales_analytics.engine import (
     historical_pacing,
     movement,
     overview,
     sample_goals,
 )
-from packages.revenue_pulse.engine.pulse_adapter import load_package_config, run_revenue_pulse
+from packages.sales_analytics.engine.pulse_adapter import load_package_config, run_revenue_pulse
 from tests.variance.portal_zoo import (
     ALL_ARCHETYPE_NAMES,
     AS_OF_DATE,
@@ -292,9 +292,9 @@ def test_full_stack_connector_sync_profiler_and_engines_across_archetypes(pg_con
 
     reader = Reader(pg_conn, team_id)
     rp = run_revenue_pulse(reader, as_of=AS_OF_DATE)
-    assert rp["citation"] == "revenue_pulse@v1"
+    assert rp["citation"] == "sales_analytics@v1"
 
-    for slug in ("ml_forecast", "human_forecast", "forecast_call"):
+    for slug in ("sales_forecast",):
         eng = get_base_engine(slug)
         assert eng is not None
         out = eng.compute_fn(reader, as_of=AS_OF_DATE.isoformat())

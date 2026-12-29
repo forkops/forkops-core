@@ -1,4 +1,4 @@
-"""Contract tests for Wave 1B Forecast Suite Visual Polish (human_forecast, ml_forecast, forecast_call)."""
+"""Contract tests for Unified Sales Forecast Visual & Engine Contracts (sales_forecast@v1)."""
 
 from __future__ import annotations
 
@@ -9,8 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from packages.human_forecast.engine import compute_human_forecast
-from packages.ml_forecast.engine import compute_ml_forecast
+from packages.sales_forecast.engine import compute_human_forecast, compute_ml_forecast
 
 from forkops_core.mcp.demo_memory import DEMO_FAIRHARBOR_TEAM_ID, DemoMemoryReader
 from forkops_core.mcp.executor import execute_package
@@ -86,8 +85,8 @@ def _outputs_map(structured: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
 
 def test_human_forecast_emits_open_pipeline_and_open_deals_matching_ml_forecast():
     reader = _demo_reader(role="owner")
-    hf_sc = execute_package(reader, package="human_forecast", include_ui=False)["structured_content"]
-    ml_sc = execute_package(reader, package="ml_forecast", include_ui=False)["structured_content"]
+    hf_sc = compute_human_forecast(reader, as_of="2026-11-18")
+    ml_sc = compute_ml_forecast(reader, as_of="2026-11-18")
 
     hf_outs = _outputs_map(hf_sc)
     ml_outs = _outputs_map(ml_sc)
@@ -127,7 +126,7 @@ def test_human_forecast_emits_open_pipeline_and_open_deals_matching_ml_forecast(
 def test_human_forecast_open_deals_respects_row_scope_isolation():
     maya_email = "maya@fairharbor.example"
     scoped_reader = _demo_reader(role="viewer", row_scope={"owner_email": maya_email})
-    hf_sc = execute_package(scoped_reader, package="human_forecast", include_ui=False)["structured_content"]
+    hf_sc = compute_human_forecast(scoped_reader, as_of="2026-11-18")
     hf_outs = _outputs_map(hf_sc)
 
     open_deals = hf_outs["open_deals"]
@@ -184,43 +183,41 @@ def test_human_forecast_open_deals_caps_at_50_and_survives_ml_cannot_compute():
 # ── 2. Viewer RBAC, Diagnostics & Workflow Restrictions ──────────────────────
 
 
-@pytest.mark.parametrize("slug", ("human_forecast", "forecast_call"))
-def test_org_viewer_never_receives_owner_setup_or_can_write(slug: str):
-    owner_sc = execute_package(_demo_reader(role="owner"), package=slug, include_ui=False)["structured_content"]
-    viewer_sc = execute_package(_demo_reader(role="viewer"), package=slug, include_ui=False)["structured_content"]
+def test_org_viewer_never_receives_owner_setup_or_can_write():
+    owner_sc = execute_package(_demo_reader(role="owner"), package="sales_forecast", include_ui=False)["structured_content"]
+    viewer_sc = execute_package(_demo_reader(role="viewer"), package="sales_forecast", include_ui=False)["structured_content"]
 
     owner_diag = owner_sc["diagnostics"]
     viewer_diag = viewer_sc["diagnostics"]
 
     assert owner_diag["actor_role"] == "owner"
     assert owner_diag["can_write"] is True
+    assert owner_diag["can_submit"] is True
+    assert owner_diag["can_nudge"] is True
     assert "program_setup" in owner_diag
     assert "roster_drift" in owner_diag
 
     assert viewer_diag["actor_role"] == "viewer"
     assert viewer_diag["can_write"] is False
+    assert viewer_diag["can_submit"] is False
+    assert viewer_diag["can_nudge"] is False
     assert "program_setup" not in viewer_diag
     assert "roster_drift" not in viewer_diag
 
 
 def test_write_workflows_restricted_to_owner_role():
-    hf_spec = dir_to_spec(PACKAGES_DIR / "human_forecast").spec
-    hf_wfs = {w["id"]: w["allowed_roles"] for w in hf_spec["workflows"]}
-    assert hf_wfs["chase_overdue_submissions"] == ["owner"]
-    assert "viewer" in hf_wfs["manager_override_review"]
-
-    fc_spec = dir_to_spec(PACKAGES_DIR / "forecast_call").spec
-    fc_wfs = {w["id"]: w["allowed_roles"] for w in fc_spec["workflows"]}
-    assert fc_wfs["forecast_call_run"] == ["owner"]
-    assert fc_wfs["forecast_call_followup"] == ["owner"]
-    assert "viewer" in fc_wfs["forecast_call_prepare"]
+    sf_spec = dir_to_spec(PACKAGES_DIR / "sales_forecast").spec
+    sf_wfs = {w["id"]: w["allowed_roles"] for w in sf_spec["workflows"]}
+    assert sf_wfs["forecast_run"] == ["owner"]
+    assert sf_wfs["forecast_followup"] == ["owner"]
+    assert "viewer" in sf_wfs["forecast_prepare"]
 
 
 # ── 3. Payload Budgets (Owner & Viewer, Headless <= 120 KB, Narrative <= 16 KB)
 
 
 @pytest.mark.parametrize("role", ("owner", "viewer"))
-@pytest.mark.parametrize("slug", ("human_forecast", "ml_forecast", "forecast_call"))
+@pytest.mark.parametrize("slug", ("sales_analytics", "sales_forecast"))
 def test_forecast_suite_payload_budgets_owner_and_viewer(role: str, slug: str):
     reader = _demo_reader(role=role)
     hl = execute_package(reader, package=slug, include_ui=False)
@@ -273,14 +270,14 @@ def test_ml_forecast_cannot_compute_with_fewer_than_five_closed_deals():
 
 
 def test_ml_forecast_overview_kpis_omit_misleading_static_tones_and_emit_hubspot_urls():
-    ml_spec = dir_to_spec(PACKAGES_DIR / "ml_forecast").spec
-    overview = next(v for v in ml_spec["views"] if v["id"] == "forecast_overview")
-    kpi_block = next(b for b in overview["blocks"] if b["id"] == "forecast_kpis")
+    sf_spec = dir_to_spec(PACKAGES_DIR / "sales_forecast").spec
+    model_view = next(v for v in sf_spec["views"] if v["id"] == "model_forecast")
+    kpi_block = next(b for b in model_view["blocks"] if b["id"] == "model_kpis")
     by_field = {item["field"]: item for item in kpi_block["items"]}
-    assert "tone" not in by_field["p50_landing"]
-    assert "tone" not in by_field["composite_p50"]
+    assert "tone" not in by_field["model_p50"]
+    assert "tone" not in by_field["model_composite_p50"]
 
-    ml_sc = execute_package(_demo_reader(role="owner"), package="ml_forecast", include_ui=False)["structured_content"]
+    ml_sc = compute_ml_forecast(_demo_reader(role="owner"), as_of="2026-11-18")
     preds = _outputs_map(ml_sc)["deal_predictions"]
     assert len(preds) == 11
     for row in preds:
@@ -288,11 +285,11 @@ def test_ml_forecast_overview_kpis_omit_misleading_static_tones_and_emit_hubspot
         assert str(row.get("hubspot_url") or "").startswith("https://app.hubspot.com/contacts/999000001/record/0-3/")
 
 
-# ── 5. forecast_call Ledger, Trailing Accuracy, Agenda & Docket Contracts ────
+# ── 5. sales_forecast Ledger, Trailing Accuracy, Agenda & Docket Contracts ────
 
 
 def test_forecast_call_subscreen_contracts_and_movement_identity():
-    fc_sc = execute_package(_demo_reader(role="owner"), package="forecast_call", include_ui=False)["structured_content"]
+    fc_sc = execute_package(_demo_reader(role="owner"), package="sales_forecast", include_ui=False)["structured_content"]
     outs = _outputs_map(fc_sc)
 
     ledger = outs["call_decisions_ledger"]
@@ -337,17 +334,16 @@ def test_forecast_call_subscreen_contracts_and_movement_identity():
 # ── 6. v1.1.3 Configurable Forecast Category Labels & Worst Case Alias ───────
 
 
-@pytest.mark.parametrize("slug", ("human_forecast", "forecast_call"))
 @pytest.mark.parametrize("role", ("owner", "viewer"))
-def test_default_category_labels_are_worst_case_most_likely_best_case(slug: str, role: str):
-    sc = execute_package(_demo_reader(role=role), package=slug, include_ui=False)["structured_content"]
+def test_default_category_labels_are_worst_case_most_likely_best_case(role: str):
+    sc = execute_package(_demo_reader(role=role), package="sales_forecast", include_ui=False)["structured_content"]
     assert sc["diagnostics"]["category_labels"] == ["Worst Case", "Most Likely", "Best Case"]
     if role == "owner":
         assert sc["diagnostics"]["program_setup"]["category_labels"] == ["Worst Case", "Most Likely", "Best Case"]
 
 
 def test_category_labels_validation_presets_and_primary_normalization():
-    from packages.human_forecast.engine.rollup import (
+    from packages.sales_forecast.engine.rollup import (
         CATEGORY_LABEL_PRESETS,
         DEFAULT_CATEGORY_LABELS,
         normalize_primary_category,

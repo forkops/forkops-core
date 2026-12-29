@@ -109,7 +109,7 @@ test('promoteNativeCardToBlock matches Python base_datasets.py 1:1 for all 5 nat
   };
 
   for (const [metric, exp] of Object.entries(expectedDefaults)) {
-    const nativeBlk = { id: `nc_${metric}`, kind: 'native_card', card: `revenue_pulse:${metric}`, span: 6, density: 'compact' };
+    const nativeBlk = { id: `nc_${metric}`, kind: 'native_card', card: `sales_analytics:${metric}`, span: 6, density: 'compact' };
     const promoted = promoteNativeCardToBlock(nativeBlk);
     assert.equal(promoted.id, `nc_${metric}`);
     assert.equal(promoted.span, 6);
@@ -128,7 +128,7 @@ test('promoteNativeCardToBlock matches Python base_datasets.py 1:1 for all 5 nat
     assert.ok(Array.isArray(tbl.columns) && tbl.columns.length >= 4);
   }
 
-  assert.throws(() => promoteNativeCardToBlock({ id: 'bad', kind: 'native_card', card: 'revenue_pulse:nonexistent' }));
+  assert.throws(() => promoteNativeCardToBlock({ id: 'bad', kind: 'native_card', card: 'sales_analytics:nonexistent' }));
 });
 
 test('getAdjacentLooks filters visual options strictly by dataset column types', () => {
@@ -169,7 +169,7 @@ test('getAdjacentLooks filters visual options strictly by dataset column types',
   assert.equal(richKinds.has('dumbbell'), true);
 
   // 3. native_card offers editorial display modes AND 1-click promoted base:* looks
-  const nativeLooks = getAdjacentLooks({ id: 'cov', kind: 'native_card', card: 'revenue_pulse:coverage' });
+  const nativeLooks = getAdjacentLooks({ id: 'cov', kind: 'native_card', card: 'sales_analytics:coverage' });
   assert.ok(nativeLooks.visual.some((v) => v.isNative && v.patch?.display === 'both'));
   assert.ok(nativeLooks.visual.some((v) => v.promoteFromNative && v.kind === 'bar' && v.dataset === 'base:coverage'));
   assert.ok(nativeLooks.visual.some((v) => v.promoteFromNative && v.kind === 'dumbbell'));
@@ -186,7 +186,7 @@ test('applyAdjacentLook is pure, cleans obsolete fields, and every compatible lo
   // Test across ALL 5 base:* datasets: every visual look produced by getAdjacentLooks renders via viz/index.js with zero crash!
   for (const dsId of EXPECTED_BASE_IDS) {
     const schema = BASE_DATASET_SCHEMAS[dsId];
-    const startBlock = promoteNativeCardToBlock({ id: `blk_${schema.metric}`, kind: 'native_card', card: `revenue_pulse:${schema.metric}`, span: 12 });
+    const startBlock = promoteNativeCardToBlock({ id: `blk_${schema.metric}`, kind: 'native_card', card: `sales_analytics:${schema.metric}`, span: 12 });
     const snapshot = JSON.stringify(startBlock);
     const looks = getAdjacentLooks(startBlock, schema);
     assert.ok(looks.visual.length >= 5, `Expected >=5 adjacent looks for ${dsId}`);
@@ -215,7 +215,7 @@ test('applyAdjacentLook is pure, cleans obsolete fields, and every compatible lo
   }
 
   // Test native_card promotion through applyAdjacentLook
-  const nc = { id: 'nc_cov', kind: 'native_card', card: 'revenue_pulse:coverage', span: 12 };
+  const nc = { id: 'nc_cov', kind: 'native_card', card: 'sales_analytics:coverage', span: 12 };
   const promoted = applyAdjacentLook(nc, { kind: 'bar', variant: 'bullet', promoteFromNative: true });
   assert.equal(promoted.kind, 'bar');
   assert.equal(promoted.dataset, 'base:coverage');

@@ -1,5 +1,5 @@
 /* ForkOps Native Goals Drawer (canonical design handoff tokens & geometry).
-   Scoped cleanly under .fo-gd, .fo-gd-split, and .fo-gd-toast-host so Revenue Pulse
+   Scoped cleanly under .fo-gd, .fo-gd-split, and .fo-gd-toast-host so Sales Analytics
    and Five-Primitive Forecast surfaces have zero style cascade collisions. */
 
 .fo-gd,

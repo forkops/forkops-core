@@ -1,6 +1,6 @@
 // ForkOps Wave 7 — Zero-dependency Adjacent Looks Engine & RevOps Starter Recipes.
 // Used exclusively by forkops.ai Web Studio (NOT imported by MCP App bundles — 0 B MCP cost).
-// Maintains 1:1 parity with Python packages/revenue_pulse/base_datasets.py & packages/package_v2.py.
+// Maintains 1:1 parity with Python packages/sales_analytics/base_datasets.py & packages/package_v2.py.
 
 const LINEAGE_COLS = new Set(['deal_ids', 'lineage', 'hubspot_id', 'deal_id']);
 const NUMERIC_TYPE_RE = /int|num|dec|double|real|float/i;
@@ -219,11 +219,11 @@ export const BASE_DATASET_SCHEMAS = /* @__PURE__ */ (() => Object.freeze({
 }))();
 
 export const STARTER_RECIPES = /* @__PURE__ */ (() => Object.freeze([
-  // Zero-SQL canonical Revenue Pulse base:* blocks
+  // Zero-SQL canonical Sales Analytics base:* blocks
   Object.freeze({
     id: 'base_pacing_area',
     scope: 'block',
-    category: 'Revenue Pulse (Base)',
+    category: 'Sales Analytics (Base)',
     title: 'Bookings Pacing Curve',
     description: 'Cumulative bookings vs. prior quarter benchmark from base:pacing (zero SQL).',
     kind: 'area',
@@ -244,7 +244,7 @@ export const STARTER_RECIPES = /* @__PURE__ */ (() => Object.freeze([
   Object.freeze({
     id: 'base_pipeline_bridge',
     scope: 'block',
-    category: 'Revenue Pulse (Base)',
+    category: 'Sales Analytics (Base)',
     title: 'Pipeline Movement Bridge',
     description: 'Waterfall bridge of starting, created, won, lost, and ending pipeline.',
     kind: 'waterfall',
@@ -266,7 +266,7 @@ export const STARTER_RECIPES = /* @__PURE__ */ (() => Object.freeze([
   Object.freeze({
     id: 'base_rep_coverage',
     scope: 'block',
-    category: 'Revenue Pulse (Base)',
+    category: 'Sales Analytics (Base)',
     title: 'Rep Coverage vs. 3.0x Target',
     description: 'Ranked horizontal bullet bars comparing each rep against the 3.0x coverage mark.',
     kind: 'bar',
@@ -291,7 +291,7 @@ export const STARTER_RECIPES = /* @__PURE__ */ (() => Object.freeze([
   Object.freeze({
     id: 'base_sales_trends_combo',
     scope: 'block',
-    category: 'Revenue Pulse (Base)',
+    category: 'Sales Analytics (Base)',
     title: 'Deal Size & Sales Cycle Trend',
     description: 'Dual-axis combo chart of average deal size and median cycle days by quarter.',
     kind: 'combo',
@@ -314,7 +314,7 @@ export const STARTER_RECIPES = /* @__PURE__ */ (() => Object.freeze([
   Object.freeze({
     id: 'base_where_we_win_ranked',
     scope: 'block',
-    category: 'Revenue Pulse (Base)',
+    category: 'Sales Analytics (Base)',
     title: 'Win Rate by Segment',
     description: 'Ranked horizontal bars with deal counts and full HubSpot drill-down.',
     kind: 'bar',
@@ -663,7 +663,7 @@ function resolveNativeMetric(block) {
     || (typeof block?.metric === 'string' && block.metric)
     || (typeof block?.id === 'string' && block.id)
     || '';
-  return raw.startsWith('revenue_pulse:') ? raw.slice('revenue_pulse:'.length) : raw;
+  return raw.startsWith('sales_analytics:') ? raw.slice('sales_analytics:'.length) : raw;
 }
 
 const _BT = { i: 'integer', d: 'date', n: 'numeric', t: 'text', b: 'boolean', a: 'text[]' };
@@ -832,8 +832,8 @@ const PROMOTION_ALTERNATIVES = {
 };
 
 /**
- * Promote a Revenue Pulse `native_card` block to a canonical Tier-1 block bound to `base:<metric>`.
- * Matches Python `packages/revenue_pulse/base_datasets.py:promote_native_card_block` 1:1.
+ * Promote a Sales Analytics `native_card` block to a canonical Tier-1 block bound to `base:<metric>`.
+ * Matches Python `packages/sales_analytics/base_datasets.py:promote_native_card_block` 1:1.
  */
 export function promoteNativeCardToBlock(block, targetKind = null, overrides = {}) {
   if (!block || typeof block !== 'object') {
@@ -1085,9 +1085,9 @@ export function getAdjacentLooks(block, datasetSchema = null) {
     const dsId = `base:${metric}`;
     const baseMeta = _BASE_META[dsId];
     for (const [dp, lbl, desc] of [
-      ['both', 'Editorial Card (Chart + Table)', 'Default Revenue Pulse bespoke SVG chart and table.'],
-      ['chart', 'Editorial Card (Chart Only)', 'Bespoke Revenue Pulse chart without detail table.'],
-      ['table', 'Editorial Card (Table Only)', 'Bespoke Revenue Pulse detail table only.'],
+      ['both', 'Editorial Card (Chart + Table)', 'Default Sales Analytics bespoke SVG chart and table.'],
+      ['chart', 'Editorial Card (Chart Only)', 'Bespoke Sales Analytics chart without detail table.'],
+      ['table', 'Editorial Card (Table Only)', 'Bespoke Sales Analytics detail table only.'],
     ]) {
       addVis({ id: `native_${dp}`, kind: 'native_card', label: lbl, description: desc, category: 'Native Editorial', isNative: true, patch: { display: dp } });
     }

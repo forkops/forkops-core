@@ -39,7 +39,7 @@ from forkops_core.packages.official import import_official_engine
 from forkops_core.protocols.notifications import NotificationDraft
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-_hf_hierarchy = import_official_engine("human_forecast", "hierarchy")
+_hf_hierarchy = import_official_engine("sales_forecast", "hierarchy")
 
 
 def _sample_draft(recipient: str = "rep@example.com") -> NotificationDraft:
@@ -69,13 +69,13 @@ def test_f20_get_package_deals_enforces_id_and_offset_caps():
         with pytest.raises(QueryError, match="at most 500"):
             executor.get_package_deals(
                 reader,
-                package="revenue_pulse",
+                package="sales_analytics",
                 hubspot_ids=[f"id-{i}" for i in range(501)],
             )
         with pytest.raises(QueryError, match="offset must be between 0 and 10000"):
-            executor.get_package_deals(reader, package="revenue_pulse", offset=10_001)
+            executor.get_package_deals(reader, package="sales_analytics", offset=10_001)
         with pytest.raises(QueryError, match="offset must be between 0 and 10000"):
-            executor.get_package_deals(reader, package="revenue_pulse", offset=-1)
+            executor.get_package_deals(reader, package="sales_analytics", offset=-1)
 
 
 # ---------------------------------------------------------------------------
@@ -149,7 +149,7 @@ def test_f22_run_package_annotations_not_read_only_and_logs_writer_failure(caplo
                 try:
                     res = executor.execute_package(
                         reader,
-                        package="revenue_pulse",
+                        package="sales_analytics",
                         include_ui=False,
                         writer=_WriterStub(),
                     )
@@ -413,16 +413,16 @@ def test_f30_f34_init_redacts_password_and_sets_restrictive_permissions(tmp_path
 
 
 def test_f31_pull_requires_force_to_overwrite_existing_dir(tmp_path: Path):
-    assert run_pull(package="revenue_pulse", out_dir=tmp_path, stream=io.StringIO()) == 0
-    sentinel = tmp_path / "revenue_pulse" / "LOCAL_USER_FILE.txt"
+    assert run_pull(package="sales_analytics", out_dir=tmp_path, stream=io.StringIO()) == 0
+    sentinel = tmp_path / "sales_analytics" / "LOCAL_USER_FILE.txt"
     sentinel.write_text("keep me", encoding="utf-8")
 
     # Second pull without --force MUST fail closed and preserve user files
-    assert run_pull(package="revenue_pulse", out_dir=tmp_path, stream=io.StringIO()) == 2
+    assert run_pull(package="sales_analytics", out_dir=tmp_path, stream=io.StringIO()) == 2
     assert sentinel.is_file()
 
     # With force=True, overwrite proceeds cleanly
-    assert run_pull(package="revenue_pulse", out_dir=tmp_path, force=True, stream=io.StringIO()) == 0
+    assert run_pull(package="sales_analytics", out_dir=tmp_path, force=True, stream=io.StringIO()) == 0
     assert not sentinel.exists()
 
 
@@ -465,8 +465,8 @@ def test_f32_verify_lock_detects_tampering_and_drift(tmp_path: Path):
 
 
 def test_f35_upgrade_uses_true_three_way_merge_baseline(tmp_path: Path):
-    # Fork revenue_pulse cleanly (writes .forkops/upstream_base.yaml + upstream.spec_sha256)
-    assert run_pull(package="revenue_pulse", fork="my_rev_fork", out_dir=tmp_path, stream=io.StringIO()) == 0
+    # Fork sales_analytics cleanly (writes .forkops/upstream_base.yaml + upstream.spec_sha256)
+    assert run_pull(package="sales_analytics", fork="my_rev_fork", out_dir=tmp_path, stream=io.StringIO()) == 0
     fork_dir = tmp_path / "my_rev_fork"
     assert (fork_dir / ".forkops" / "upstream_base.yaml").is_file()
 
@@ -511,7 +511,7 @@ def test_f35_upgrade_uses_true_three_way_merge_baseline(tmp_path: Path):
 
 
 def test_f33_and_docs_truthfulness_pins():
-    for pkg in ("revenue_pulse", "ml_forecast", "human_forecast", "forecast_call"):
+    for pkg in ("sales_analytics", "sales_forecast"):
         agent_md = (REPO_ROOT / "packages" / pkg / "AGENT.md").read_text(encoding="utf-8")
         assert "--draft" not in agent_md, f"packages/{pkg}/AGENT.md still references broken --draft flag"
         assert "FORKOPS_FEEDBACK=interactive" in agent_md
@@ -527,6 +527,7 @@ def test_f33_and_docs_truthfulness_pins():
 
     readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     assert "all 7 official packages" not in readme
+    assert "all 4 official packages" not in readme
     assert "7 app-only tools" not in readme
     assert "21 model-visible + 9 app-only tools" in readme
-    assert "all 4 official packages" in readme
+    assert "sales_analytics" in readme and "sales_forecast" in readme

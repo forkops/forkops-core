@@ -1,4 +1,4 @@
-"""Pure Decimal pacing curve math for Revenue Pulse forks.
+"""Pure Decimal pacing curve math for Sales Analytics forks.
 
 Zero database or network I/O. Computes expected cumulative plan fractions across
 a fiscal quarter for linear pace (default, bit-for-bit compatible with ForkOps

@@ -1,6 +1,6 @@
 /* ForkOps Five-Primitive Forecast Surface (Phase 1A — exact design handoff tokens & geometry).
-   Scoped cleanly under body.is-forecast-surface and .fo-fc so revenue_pulse@v1 and other
-   analytics packages have 0 visual changes and 0 B added to revenue-pulse.css. */
+   Scoped cleanly under body.is-forecast-surface and .fo-fc so sales_analytics@v1 and other
+   analytics packages have 0 visual changes and 0 B added to sales-analytics.css. */
 
 html:has(body.is-forecast-surface),
 body.is-forecast-surface,
@@ -109,6 +109,25 @@ body.is-forecast-surface :is(.pkg-header, .workflows-bar, .scenarios-bar, .pkg-t
   & .flag-btn { display: inline-flex; align-items: center; gap: 4px; font: inherit; color: var(--ink); padding: 2px 5px 2px 2px; border-radius: 5px; margin: -2px 0 -2px -2px; }
   & .flag-btn:hover { background: var(--stone); }
   & .flag-btn .ic { width: 14px; height: 14px; color: var(--muted); }
+  & .period-btn { display: inline-flex; align-items: center; gap: 3px; font: 400 12px/18px var(--mono); letter-spacing: -.02em; color: var(--muted); padding: 2px 6px; border-radius: 5px; }
+  & .period-btn:hover { background: var(--stone); color: var(--ink); }
+  & .period-btn .ic { width: 12px; height: 12px; }
+  & .mode-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
+  & .mode-seg { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: 8px; background: var(--stone); border: 1px solid var(--grid); }
+  & .mode-pill { font: 500 13px/18px var(--sans); padding: 5px 12px; border-radius: 6px; color: var(--muted); min-height: 28px; }
+  & .mode-pill:hover { color: var(--ink); }
+  & .mode-pill.is-active { background: var(--paper); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(12,14,18,.08); }
+  & .confirm-card { margin: 14px 0 8px; padding: 12px 14px; border-radius: 8px; border: 1px solid var(--watch); background: color-mix(in srgb, var(--stone) 78%, transparent); display: flex; flex-direction: column; gap: 10px; }
+  & .confirm-body p { margin-top: 3px; font-size: 13.5px; color: var(--muted); }
+  & .confirm-acts { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+  & .setup-cta-card { margin: 12px 0 4px; padding: 12px 14px; border-radius: 8px; border: 1px solid var(--grid); background: var(--stone); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  & .setup-cta-card p { margin-top: 2px; font-size: 13px; color: var(--muted); }
+  & .act-chk { display: inline-flex; align-items: center; gap: 5px; font: 500 11.5px/16px var(--mono); padding: 3px 8px; border-radius: 5px; border: 1px solid var(--grid); background: var(--paper); color: var(--ink); }
+  & .act-chk:hover { border-color: var(--action); color: var(--action); }
+  & .act-chk.is-done { border-color: var(--won); color: var(--won); background: color-mix(in srgb, var(--won-soft) 55%, transparent); }
+  & .led-row.is-done b { text-decoration: line-through; color: var(--muted); }
+  & .act-add-row { display: grid; grid-template-columns: minmax(160px, 1.8fr) minmax(110px, .9fr) 114px auto; gap: 8px; align-items: center; margin: 14px 0 8px; padding-top: 12px; border-top: 1px solid var(--grid); }
+  @container (max-width: 560px) { & .act-add-row { grid-template-columns: 1fr 1fr; } & .act-add-row input[name="act_text"] { grid-column: 1 / -1; } }
   & .stamp { display: inline-block; width: 16px; height: 21px; flex-shrink: 0; }
   & .deadline { color: var(--muted); font-size: 13px; gap: 6px; }
   & .deadline .ic { width: 14px; height: 14px; }

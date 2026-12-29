@@ -42,7 +42,7 @@ AUTHORING_GUIDE_MD = f"""# ForkOps Core Authoring Guide (ABI v{ABI_VERSION})
    Use `v_goals` for all team, rep, and dimensional targets, and `v_deal_timeline` (`WHERE valid_during @> :as_of::timestamptz AND NOT is_deleted`, checking `basis` and `inspect_workspace.live_tracking_since`) for fast point-in-time historical queries across quarters. Never query `public.*` directly.
 3. **Inspect before writing:** Call `inspect_workspace` to verify pipelines, fiscal calendar, and custom fields, then test SQL with `query_workspace`.
 4. **Atomic patching:** Prefer `patch_package` with `expected_spec_digest` (`set_config`, `patch_block`, `flip_look`, `reorder_blocks`, `upsert_view`, `add_recipe`, `set_theme`) over rewriting entire specs.
-5. **Official packages are immutable:** Patching an official package (e.g. `revenue_pulse`) automatically forks into a workspace package or requires `fork_package` first.
+5. **Official packages are immutable:** Patching an official package (e.g. `sales_analytics`) automatically forks into a workspace package or requires `fork_package` first.
 6. **4-Gate Compile-Verify:** Every `fork_package`, `patch_package`, and `publish_package` runs Schema -> SQL AST & `EXPLAIN` (`forkops_package_reader`) -> View/CSP Lint -> Health Contract verification before saving.
 7. **BYO-Token Workflows:** Workflows return governed outputs + prompt templates directly to the caller; ForkOps Core makes zero server-side LLM calls.
 """
@@ -80,7 +80,7 @@ def describe_package(
 
     config_schema: dict[str, Any] = {}
     outputs_schema: list[dict[str, Any]] = []
-    if slug == "revenue_pulse" or extends_slug == "revenue_pulse":
+    if slug == "sales_analytics" or extends_slug == "sales_analytics":
         config_schema = deepcopy(REVENUE_PULSE_CONFIG_SCHEMA)
     elif eng is not None:
         config_schema = deepcopy(eng.config_schema)
@@ -891,8 +891,8 @@ def customize_package(
     subtitle: str | None = None,
     logo_data_uri: str | None = None,
 ) -> dict[str, Any]:
-    """Update branding/theme on a workspace fork (auto-forking `revenue_pulse` if omitted)."""
-    target = package or "revenue_pulse"
+    """Update branding/theme on a workspace fork (auto-forking `sales_analytics` if omitted)."""
+    target = package or "sales_analytics"
     theme_payload: dict[str, Any] = {}
     if preset is not None:
         theme_payload["preset"] = preset

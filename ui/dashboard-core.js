@@ -161,9 +161,10 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     });
   };
 
+  const SA_LBL = 'Sales Analytics';
   const themeStateObj = {
     activeTheme: resolveThemeState(data.theme),
-    customTitle: data.header?.title || 'Revenue Pulse',
+    customTitle: data.header?.title || SA_LBL,
     hasThemeApplied: Boolean(data.theme),
   };
   let headerBrandRow, headerTitleEl, headerSubtitleEl, activeDrawerClose = null, pkgSwitcher = null, storyDrillCtrl = null;
@@ -364,7 +365,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     headerBrandRow = el('div', '', 'fo-masthead__left brand-row');
     if (!actions.embedded && typeof actions.listPackages === 'function' && typeof actions.selectPackage === 'function') {
       pkgSwitcher = mountPackageSwitcher(document, {
-        currentSlug: actions.currentSlug || 'revenue_pulse', listPackages: actions.listPackages, onSelect: actions.selectPackage,
+        currentSlug: actions.currentSlug || 'sales_analytics', listPackages: actions.listPackages, onSelect: actions.selectPackage,
         onOpenLibrary: actions.openLibrary, buttonLabel: themeStateObj.customTitle,
         onError: (msg) => { refreshError.textContent = msg; refreshError.hidden = false; },
         registerCleanup: (fn) => extraCleanups.push(fn),
@@ -379,7 +380,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
     ap(root, header);
   }
 
-  const toolbar = el('div', '', 'dashboard-toolbar'), nav = el('nav', '', 'view-nav', { [AL]: actions.hasParentTabs ? 'Revenue Pulse views' : 'Dashboard views' });
+  const toolbar = el('div', '', 'dashboard-toolbar'), nav = el('nav', '', 'view-nav', { [AL]: actions.hasParentTabs ? `${SA_LBL} views` : 'Dashboard views' });
   const overview = button('Overview', 'view-button', { [AP]: 'true' }); ap(nav, overview);
   const reset = button('Reset view', 'reset-button');
   const controls = mastRight || el('div', '', 'view-actions');
@@ -406,7 +407,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
       refreshInFlight = true;
       refreshBtn.disabled = true; sa(refreshBtn, 'aria-busy', 'true'); sa(refreshBtn, AL, 'Refreshing…');
       refreshError.hidden = true; refreshError.textContent = '';
-      announce.textContent = 'Refreshing Revenue Pulse with latest synced data…';
+      announce.textContent = `Refreshing ${SA_LBL} with latest synced data…`;
       try {
         const res = await actions.refresh();
         refreshInFlight = false;
@@ -415,11 +416,11 @@ export function renderDashboardCore(document, root, data, actions = {}) {
           const outcome = res && typeof res === 'object' ? (res.refresh_outcome ?? (typeof res.status === 'string' ? res : null)) : null;
           if (outcome) {
             syncPoller.startFromOutcome(outcome);
-            if (!formatRefreshNotice(outcome)) announce.textContent = 'Revenue Pulse refreshed.';
+            if (!formatRefreshNotice(outcome)) announce.textContent = `${SA_LBL} refreshed.`;
           } else if (typeof res === 'string' && res) {
             syncPoller.showInfo(res);
           } else {
-            announce.textContent = 'Revenue Pulse refreshed.';
+            announce.textContent = `${SA_LBL} refreshed.`;
           }
         }
       }
@@ -427,7 +428,7 @@ export function renderDashboardCore(document, root, data, actions = {}) {
         refreshInFlight = false;
         if (refreshBtn.isConnected) {
           refreshBtn.disabled = false; refreshBtn.removeAttribute('aria-busy'); sa(refreshBtn, AL, 'Refresh');
-          const msg = typeof err?.message === 'string' && err.message ? err.message : 'Could not refresh Revenue Pulse. Ask Claude to run it again.';
+          const msg = typeof err?.message === 'string' && err.message ? err.message : `Could not refresh ${SA_LBL}. Ask Claude to run it again.`;
           refreshError.textContent = msg; refreshError.hidden = false; announce.textContent = msg;
         }
       }

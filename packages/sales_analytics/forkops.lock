@@ -1,0 +1,7 @@
+lock_version: 1
+package: sales_analytics
+upstream: null
+core_abi: '1.0'
+tier: L3
+compiled_spec_sha256: 27bfdfbc34e58e9c71d9503e7adf87a8ce34f5985b63f21088d54054899d367f
+health_contract_sha256: a59cea63788bc1a075ed8f046931ca6347b7a524b1457803c583e3698ca62151

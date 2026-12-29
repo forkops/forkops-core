@@ -1,4 +1,4 @@
-"""Uniform official package registry for all 4 Apache-2.0 GTM packages and local L3 engines."""
+"""Uniform official package registry for the 2 Apache-2.0 GTM packages and local L3 engines."""
 
 from __future__ import annotations
 
@@ -8,16 +8,12 @@ from dataclasses import dataclass
 from typing import Any
 
 OFFICIAL_PACKAGE_NAMES: frozenset[str] = frozenset({
-    "revenue_pulse",
-    "ml_forecast",
-    "human_forecast",
-    "forecast_call",
+    "sales_analytics",
+    "sales_forecast",
 })
 
 BASE_ENGINE_NAMES: frozenset[str] = frozenset({
-    "ml_forecast",
-    "human_forecast",
-    "forecast_call",
+    "sales_forecast",
 })
 
 

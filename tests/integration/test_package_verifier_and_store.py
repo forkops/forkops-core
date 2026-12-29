@@ -31,7 +31,7 @@ def test_four_gate_compile_verify_live_postgres(pg_conn):
         "schema_version": 2,
         "title": "Verified L2 Package",
         "summary": "Clean governed SQL query over v_deals and v_goals.",
-        "extends": "revenue_pulse@v1",
+        "extends": "sales_analytics@v1",
         "queries": {
             "open_by_owner": {
                 "sql": (
@@ -83,7 +83,7 @@ def test_four_gate_compile_verify_live_postgres(pg_conn):
         "schema_version": 2,
         "title": "Bad Sandbox",
         "summary": "Tries network fetch.",
-        "extends": "revenue_pulse@v1",
+        "extends": "sales_analytics@v1",
         "views": [
             {
                 "id": "evil",
@@ -104,7 +104,7 @@ def test_package_store_versions_private_drafts_and_scoped_runs(pg_conn):
     Store(pg_conn, team_id).ensure_workspace(name="Store Co")
     pstore = PackageStore(pg_conn, team_id)
 
-    spec_v1 = {"schema_version": 2, "title": "Board Pulse", "summary": "v1", "extends": "revenue_pulse@v1"}
+    spec_v1 = {"schema_version": 2, "title": "Board Pulse", "summary": "v1", "extends": "sales_analytics@v1"}
     saved_v1 = pstore.save_version(
         name="board_pulse",
         definition=spec_v1,
@@ -182,8 +182,9 @@ def test_package_access_store_roles_and_row_scope(pg_conn):
     access = PackageAccessStore(pg_conn, team_id)
 
     # Reserved official names rejected
-    with pytest.raises(PackageError):
-        validate_package_title("Revenue Pulse")
+    for reserved in ("Sales Analytics", "Sales Forecast"):
+        with pytest.raises(PackageError):
+            validate_package_title(reserved)
     assert validate_package_title("Enterprise Board Pulse") == "Enterprise Board Pulse"
 
     owner = ActorContext(team_id=team_id, actor_role="owner", actor_email="owner@co.test")
@@ -194,7 +195,7 @@ def test_package_access_store_roles_and_row_scope(pg_conn):
 
     assert access.can_view_package(package_name="board_pulse", actor=owner) is True
     assert access.can_view_package(package_name="board_pulse", actor=viewer) is False
-    assert access.can_view_package(package_name="revenue_pulse", actor=viewer) is True
+    assert access.can_view_package(package_name="sales_analytics", actor=viewer) is True
 
     granted = access.grant_member(
         package_name="board_pulse",

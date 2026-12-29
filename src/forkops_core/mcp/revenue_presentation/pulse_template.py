@@ -15,28 +15,28 @@ from forkops_core.packages.errors import PackageError
 DEFAULT_CARDS = ("pacing", "pipeline_movement", "where_we_win")
 METRICS = {
     "pacing": {"view": "pacing", "fields": ["closed_won", "quota", "attainment_pct", "pace_pct", "elapsed_fraction"],
-               "dimensions": ["rep", "team"], "definition_version": "revenue_pulse@v1:pacing"},
+               "dimensions": ["rep", "team"], "definition_version": "sales_analytics@v1:pacing"},
     "pipeline_movement": {
         "view": "pipeline_movement",
         "fields": ["start_open", "new", "pulled_in", "upsized", "closed_won", "slipped", "closed_lost", "downsized", "end_open", "net_change"],
         "dimensions": ["window", "bucket"],
-        "definition_version": "revenue_pulse@v1:pipeline_movement",
+        "definition_version": "sales_analytics@v1:pipeline_movement",
     },
     "sales_trends": {"view": "sales_trends", "fields": ["won_count", "average_deal_size", "median_cycle_days", "amount_sample_count", "cycle_sample_count"],
-                     "dimensions": ["quarter"], "definition_version": "revenue_pulse@v1:sales_trends"},
+                     "dimensions": ["quarter"], "definition_version": "sales_analytics@v1:sales_trends"},
     "coverage": {"view": "coverage", "fields": ["coverage", "comparison_coverage", "open_pipeline", "remaining_quota", "closed_won_to_date", "quota"],
-                 "dimensions": ["rep", "team"], "definition_version": "revenue_pulse@v1:coverage"},
+                 "dimensions": ["rep", "team"], "definition_version": "sales_analytics@v1:coverage"},
     "where_we_win": {"view": "where_we_win", "fields": ["win_rate_pct", "won_count", "closed_count", "won_amount", "average_deal_size", "median_cycle_days"],
                      "dimensions": ["deal_size_band", "deal_type", "original_source", "owner", "company_industry", "company_size", "use_case", "sales_motion"],
-                     "definition_version": "revenue_pulse@v1:where_we_win"},
+                     "definition_version": "sales_analytics@v1:where_we_win"},
     "win_rate_by_rep": {"view": "where_we_win", "fields": ["win_rate_pct", "won_count", "closed_count", "won_amount"],
-                        "dimensions": ["owner"], "definition_version": "revenue_pulse@v1:where_we_win"},
+                        "dimensions": ["owner"], "definition_version": "sales_analytics@v1:where_we_win"},
     "median_deal_size": {"view": "sales_trends", "fields": ["median_deal_size", "won_count", "amount_sample_count"],
-                         "dimensions": ["quarter"], "definition_version": "revenue_pulse@v1:sales_trends"},
+                         "dimensions": ["quarter"], "definition_version": "sales_analytics@v1:sales_trends"},
 }
 
 HISTORICAL_PACING = {"view": "pacing", "fields": ["bookings", "won_count", "day", "days_remaining"],
-                     "dimensions": ["quarter", "alignment"], "definition_version": "revenue_pulse@v1:historical_pacing"}
+                     "dimensions": ["quarter", "alignment"], "definition_version": "sales_analytics@v1:historical_pacing"}
 
 
 def metric_catalog(result):

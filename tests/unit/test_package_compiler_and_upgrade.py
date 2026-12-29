@@ -24,7 +24,7 @@ def _sample_l2_spec() -> dict:
         "schema_version": 2,
         "title": "Enterprise Revenue Pulse",
         "summary": "Custom Enterprise pacing and state bookings breakdown.",
-        "extends": "revenue_pulse@v1",
+        "extends": "sales_analytics@v1",
         "params": [{"name": "min_amount", "label": "Min Deal Amount", "type": "number", "default": 10000, "scope": "global"}],
         "config": {
             "pacing": {
@@ -135,7 +135,7 @@ def test_lossless_git_db_roundtrip_for_l1_and_l2(tmp_path: Path):
         "schema_version": 2,
         "title": "Back-End Loaded Pulse",
         "summary": "Uses 20/30/50 pacing curve.",
-        "extends": "revenue_pulse@v1",
+        "extends": "sales_analytics@v1",
         "config": {"pacing": {"curve": {"type": "monthly_weights", "weights": [0.20, 0.30, 0.50]}}},
     })
     l1_dir = tmp_path / "l1_pulse"
@@ -150,7 +150,7 @@ def test_tier_l3_blocks_cloud_push_and_rejects_duplicate_yaml_keys(tmp_path: Pat
         "schema_version": 2,
         "title": "Custom XGBoost Forecast",
         "summary": "Self-hosted L3 custom Python model.",
-        "extends": "ml_forecast@v1",
+        "extends": "sales_forecast@v1",
     })
     l3_dir = tmp_path / "xgb_forecast"
     spec_to_dir(l1_spec, name="xgb_forecast", version="v1", out_dir=l3_dir)
@@ -183,7 +183,7 @@ def test_retired_starter_extends_rejected_and_surgical_patch_works():
         "schema_version": 2,
         "title": "Starter Fork",
         "summary": "Clean Revenue Pulse fork.",
-        "extends": "revenue_pulse@v1",
+        "extends": "sales_analytics@v1",
     })
     patched = apply_patch_ops(
         base,
@@ -210,7 +210,7 @@ def test_safe_upgrade_preview_overlay_merge_and_decimal_numeric_diff():
         "schema_version": 2,
         "title": "Revenue Pulse",
         "summary": "Official v1",
-        "extends": "revenue_pulse@v1",
+        "extends": "sales_analytics@v1",
         "config": {
             "pacing": {"curve": {"type": "linear"}},
             "thresholds": {"on_track": 1.0, "watch": 0.90},

@@ -1,4 +1,4 @@
-// Customize Look and Share Report slide-over drawers for Revenue Pulse.
+// Customize Look and Share Report slide-over drawers for Sales Analytics.
 import { COLOR_TOKENS, DEFAULT_THEME_PRESET, THEME_PRESETS } from './design-system/theme.js';
 import { buildLogoControls, buildPresetAndColorControls, copyToClipboardOrFallback, mountSlideDrawer } from './shared/drawers.js';
 import { on, ap, pd, rc } from './shared/dom.js';
@@ -88,17 +88,18 @@ export function openCustomizeDrawer(ctx) {
       });
       ap(logoSec, logoCtrl.preview, logoCtrl.row);
 
+      const SA = 'Sales Analytics';
       const isOfficialNow = Boolean(actions.isOfficialPackage?.());
       const { f: titleField, inp: titleInput } = textField(
         el,
         isOfficialNow ? 'Package name (optional)' : 'Package name',
         'text',
-        isOfficialNow && draftTitle.toLowerCase() === 'revenue pulse' ? '' : draftTitle,
-        isOfficialNow ? 'e.g. Board Deck or Q4 Revenue Pulse' : 'Custom Revenue Pulse',
+        isOfficialNow && draftTitle.toLowerCase() === 'sales analytics' ? '' : draftTitle,
+        isOfficialNow ? `e.g. Board Deck or Q4 ${SA}` : `Custom ${SA}`,
         64,
-        isOfficialNow ? 'Optional — leave blank to save as Custom Revenue Pulse. You can rename anytime.' : '',
+        isOfficialNow ? `Optional — leave blank to save as Custom ${SA}. You can rename anytime.` : '',
       );
-      on(titleInput, 'input', () => { draftTitle = titleInput.value.trim() || 'Revenue Pulse'; preview(); });
+      on(titleInput, 'input', () => { draftTitle = titleInput.value.trim() || SA; preview(); });
 
       const { f: subField, inp: subInput } = textField(el, 'Subtitle', 'text', draft.subtitle, 'Weekly executive revenue briefing', 120);
       on(subInput, 'input', () => { draft.subtitle = subInput.value.trim(); preview(); });
@@ -127,7 +128,7 @@ export function openCustomizeDrawer(ctx) {
           if (draft.logo_data_uri) t.logo_data_uri = draft.logo_data_uri; else if (draft.logoCleared) t.logo_data_uri = null;
           const pl = { theme: t };
           const nextTitle = titleInput.value.trim();
-          if (nextTitle && nextTitle !== savedTitle && nextTitle.toLowerCase() !== 'revenue pulse') pl.title = nextTitle;
+          if (nextTitle && nextTitle !== savedTitle && nextTitle.toLowerCase() !== 'sales analytics') pl.title = nextTitle;
           const res = await actions.customize(pl);
           committed = state.hasThemeApplied = true;
           state.activeTheme = { preset: draft.preset, colors: { ...draft.colors }, brand_name: draft.brand_name, subtitle: draft.subtitle, logo_data_uri: draft.logo_data_uri };
@@ -169,7 +170,7 @@ export function openShareDrawer(ctx) {
       let shareTitleInput = null;
       if (actions.isOfficialPackage?.()) {
         const tf = textField(el, 'Package name (optional)', 'text', '', 'e.g. Q4 Board Pulse (optional)', 64,
-          'Leave blank to save as Custom Revenue Pulse — you can rename anytime.', { 'aria-label': 'Package name (optional)' });
+          'Leave blank to save as Custom Sales Analytics — you can rename anytime.', { 'aria-label': 'Package name (optional)' });
         shareTitleInput = tf.inp;
         ap(form, tf.f);
       }

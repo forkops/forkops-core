@@ -24,6 +24,10 @@ from forkops_core.connectors.hubspot import HubSpotConnector, HubSpotPrivateAppA
 from forkops_core.connectors.sync.engine import SyncEngine
 from forkops_core.db.migrate import apply_core_schema
 from forkops_core.db.store import Store
+from forkops_core.notifications.cadence import (
+    FORECAST_CADENCE_INTERVAL,
+    run_forecast_cadence_pass,
+)
 from forkops_core.observability import configure_logging, connect_postgres, event
 
 _LOGGER = logging.getLogger("forkops_core.connectors.sync.schedule")
@@ -257,14 +261,49 @@ def _parse_health_port(raw: str | int | None) -> int | None:
     return port
 
 
+def _cadence_enabled(env: dict[str, str] | None = None) -> bool:
+    environ = os.environ if env is None else env
+    raw = str(environ.get("FORKOPS_CADENCE_ENABLED") or "true").strip().lower()
+    return raw not in {"0", "false", "no", "off"}
+
+
+def run_cadence_once(
+    *,
+    database_url: str,
+    team_id: UUID,
+    logger: logging.Logger | None = None,
+) -> dict[str, int]:
+    """Run one RLS-scoped automated forecast cadence pass on a fresh DB connection."""
+    log = logger or _LOGGER
+    with connect_postgres(database_url, autocommit=True, row_factory=dict_row, connect_timeout=15) as conn:
+        res = run_forecast_cadence_pass(conn, team_id=team_id)
+    event(
+        log,
+        "worker_cadence_completed",
+        service="forkops-worker",
+        team_id=team_id,
+        status="ok",
+        programs_checked=res.get("programs_checked", 0),
+        cycles_opened=res.get("cycles_opened", 0),
+        sent=res.get("sent", 0),
+    )
+    return res
+
+
 def run_once(
     *,
     database_url: str,
     team_id: UUID,
     reconcile: bool = False,
     apply_migrations: bool = False,
+    run_cadence: bool | None = None,
 ) -> None:
-    """Execute one sync pass. DDL migrations are NOT run during polling unless explicitly requested (F-07)."""
+    """Execute one sync pass and optional automated forecast cadence pass.
+
+    DDL migrations are NOT run during polling unless explicitly requested (F-07).
+    Cadence failures are logged and isolated so they never abort CRM syncing.
+    """
+    do_cadence = _cadence_enabled() if run_cadence is None else bool(run_cadence)
     auth = HubSpotPrivateAppAuth()
     with HubSpotConnector(team_id, auth) as connector:
         with connect_postgres(database_url, autocommit=True, row_factory=dict_row, connect_timeout=15) as conn:
@@ -273,6 +312,29 @@ def run_once(
             store = Store(conn, team_id)
             with store.sync_lock():
                 SyncEngine(store, connector).run_sync(reconcile=reconcile)
+            if do_cadence:
+                try:
+                    res = run_forecast_cadence_pass(conn, team_id=team_id)
+                    event(
+                        _LOGGER,
+                        "worker_cadence_completed",
+                        service="forkops-worker",
+                        team_id=team_id,
+                        status="ok",
+                        programs_checked=res.get("programs_checked", 0),
+                        cycles_opened=res.get("cycles_opened", 0),
+                        sent=res.get("sent", 0),
+                    )
+                except Exception as cad_exc:
+                    event(
+                        _LOGGER,
+                        "worker_cadence_failed",
+                        service="forkops-worker",
+                        team_id=team_id,
+                        status="error",
+                        error_type=type(cad_exc).__name__,
+                        error_category=_classify_worker_error(cad_exc),
+                    )
 
 
 def run_polling_loop(
@@ -282,26 +344,60 @@ def run_polling_loop(
     reconcile: bool = False,
     interval_seconds: int = 300,
     sync_fn: Callable[..., None] = run_once,
+    cadence_fn: Callable[..., Any] | None = None,
+    cadence_interval_seconds: float = FORECAST_CADENCE_INTERVAL.total_seconds(),
+    run_cadence: bool | None = None,
     sleep_fn: Callable[[float], None] = time.sleep,
+    clock_fn: Callable[[], float] = time.monotonic,
     backoff_base_seconds: float = DEFAULT_BACKOFF_BASE_SECONDS,
     backoff_max_seconds: float = DEFAULT_BACKOFF_MAX_SECONDS,
     health_state: WorkerHealthState | None = None,
     max_cycles: int | None = None,
     logger: logging.Logger | None = None,
 ) -> None:
-    """Continuously run sync cycles with structured error logging and bounded exponential backoff."""
+    """Continuously run sync cycles and throttled forecast cadence passes with bounded backoff."""
     log = logger or _LOGGER
     state = health_state or WorkerHealthState()
     cycle_num = 0
     consecutive_failures = 0
+    cadence_on = _cadence_enabled() if run_cadence is None else bool(run_cadence)
+    cadence_interval = max(1.0, float(cadence_interval_seconds))
+    last_cadence_at: float | None = None
 
     while max_cycles is None or cycle_num < max_cycles:
         cycle_num += 1
         do_reconcile = reconcile or (cycle_num % 12 == 0)
-        started = time.monotonic()
+        started = clock_fn()
+        cadence_due = cadence_on and (
+            last_cadence_at is None or (started - last_cadence_at) >= cadence_interval
+        )
         try:
-            sync_fn(database_url=database_url, team_id=team_id, reconcile=do_reconcile)
-            duration_ms = int((time.monotonic() - started) * 1000)
+            if sync_fn is run_once and cadence_fn is None:
+                sync_fn(
+                    database_url=database_url,
+                    team_id=team_id,
+                    reconcile=do_reconcile,
+                    run_cadence=cadence_due,
+                )
+                if cadence_due:
+                    last_cadence_at = clock_fn()
+            else:
+                sync_fn(database_url=database_url, team_id=team_id, reconcile=do_reconcile)
+                if cadence_due and cadence_fn is not None:
+                    try:
+                        cadence_fn(database_url=database_url, team_id=team_id)
+                    except Exception as cad_exc:
+                        event(
+                            log,
+                            "worker_cadence_failed",
+                            service="forkops-worker",
+                            team_id=team_id,
+                            status="error",
+                            error_type=type(cad_exc).__name__,
+                            error_category=_classify_worker_error(cad_exc),
+                        )
+                    last_cadence_at = clock_fn()
+            duration_ms = int((clock_fn() - started) * 1000)
             consecutive_failures = 0
             state.record_success()
             event(
@@ -315,7 +411,7 @@ def run_polling_loop(
             )
             sleep_seconds = float(max(10, interval_seconds))
         except Exception as exc:
-            duration_ms = int((time.monotonic() - started) * 1000)
+            duration_ms = int((clock_fn() - started) * 1000)
             consecutive_failures += 1
             backoff_seconds = _compute_backoff_seconds(
                 consecutive_failures,

@@ -250,7 +250,7 @@ def test_multiday_sync_writes_zero_snapshot_deals_and_preserves_point_in_time_vi
 
 
 def test_revenue_pulse_pacing_runs_over_zero_copy_snapshots(pg_conn):
-    pa = import_official_engine("revenue_pulse", "pulse_adapter")
+    pa = import_official_engine("sales_analytics", "pulse_adapter")
     team_id = uuid4()
     store = Store(pg_conn, team_id)
     store.ensure_workspace(name="ZeroCopy Pacing Co", timezone="America/Chicago")

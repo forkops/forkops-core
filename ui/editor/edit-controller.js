@@ -122,7 +122,7 @@ export function createEditController(opts = {}) {
     try { onStateChange?.(snap); } catch {}
     for (const fn of [...subs]) { try { fn(snap); } catch {} }
   };
-  const pkgName = () => st.editorState?.package?.name || getPackageName() || 'revenue_pulse';
+  const pkgName = () => st.editorState?.package?.name || getPackageName() || 'sales_analytics';
   const getSelectedView = () => findView(st.editorState, st.selectedViewId || getActiveViewId());
   const getSelectedBlock = () => {
     const v = getSelectedView();
@@ -256,7 +256,7 @@ export function createEditController(opts = {}) {
     const prevV = st.selectedViewId, prevB = st.selectedBlockId;
     const effV = viewId || prevV || getActiveViewId() || '';
     const effB = blockId !== '' ? blockId : (st.blockScoped ? (prevB || '') : '');
-    const p = pkgName() || 'revenue_pulse';
+    const p = pkgName() || 'sales_analytics';
     const scopeDesc = effB ? `block '${effB}' on view '${effV || 'current'}'` : (effV ? `view '${effV}'` : 'this package');
     const handoffPrompt = `In ForkOps package '${p}' (${scopeDesc}), apply this edit using patch_package or apply_package_edit: ${clean}`;
     const tok = ++opToken;

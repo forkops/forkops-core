@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import anyio
 import pytest
-from packages.human_forecast.engine.compute import compute_human_forecast
+from packages.sales_forecast.engine.human import compute_human_forecast
 from starlette.testclient import TestClient
 
 from forkops_core.auth.local import LocalSingleTenantAuthProvider, _clean_role
@@ -115,8 +115,8 @@ def test_f01_unattributed_writes_are_refused():
     for tool_name, args in (
         ("set_goals", {"goals": [{"period": "FY27 Q4", "dimension_type": "team", "amount": 100}]}),
         ("manage_forecast", {"action": "submit", "payload": {"node_key": "rep1", "most_likely_amount": 100}}),
-        ("patch_package", {"package": "revenue_pulse", "ops": [{"op": "set_config", "config": {}}]}),
-        ("manage_package_access", {"package": "revenue_pulse", "action": "add", "email": "a@b.com"}),
+        ("patch_package", {"package": "sales_analytics", "ops": [{"op": "set_config", "config": {}}]}),
+        ("manage_package_access", {"package": "sales_analytics", "action": "add", "email": "a@b.com"}),
     ):
         with pytest.raises(Exception, match="attributed actor identity"):
             _call(server, tool_name, args)
@@ -191,7 +191,7 @@ def test_f02_destructive_hints_and_confirmation_gates_on_postgres(pg_database_ur
             server,
             "patch_package",
             {
-                "package": "revenue_pulse",
+                "package": "sales_analytics",
                 "auto_fork_name": "confirm_pulse",
                 "ops": [{"op": "set_config", "config": {"min_deal_amount": 5000}}],
             },

@@ -165,6 +165,7 @@ function readContentJson(event) {
   return null;
 }
 
+const SA_SLUG = 'sales_analytics', SA_EXT = 'sales_analytics@v1', SA_LBL = 'Sales Analytics';
 const readContentText = event => (Array.isArray(event?.content) ? event.content : []).map(c => trimS(c?.text)).filter(Boolean).join(' ').trim();
 
 function isPlainErrorContent(event) {
@@ -172,14 +173,14 @@ function isPlainErrorContent(event) {
   const texts = (Array.isArray(event?.content) ? event.content : []).map(c => trimS(c?.text)).filter(Boolean);
   if (!texts.length || texts.some(t => t.startsWith('{') || t.startsWith('['))) return '';
   const joined = texts.join(' ');
-  return /^(Package v2|Revenue Pulse)\b.*HTML App included|Package v2 (owner Draft|preview|mutation)/i.test(joined) ? '' : joined.slice(0, 260);
+  return /^(Package v2|Sales Analytics)\b.*HTML App included|Package v2 (owner Draft|preview|mutation)/i.test(joined) ? '' : joined.slice(0, 260);
 }
 
 function inferReloadRequest(event) {
   const sc = objOf(event?.structuredContent), cj = readContentJson(event), src = sc || cj || {}, inp = objOf(lastToolInput) || {};
   if (src?.package?.preview === true || src?.preview === true) return null;
   let pkgName = '', pkgVersion = '', isV2Fork = false;
-  const extendsRp = src?.extends === 'revenue_pulse@v1' || src?.package?.parent === 'revenue_pulse@v1';
+  const extendsRp = src?.extends === SA_EXT || src?.package?.parent === SA_EXT;
   if (typeof src?.package?.name === 'string' && PKG_NAME_RE.test(src.package.name)) {
     pkgName = src.package.name; isV2Fork = true;
     if (PKG_VER_RE.test(src.package.version || '')) pkgVersion = src.package.version;
@@ -202,12 +203,12 @@ function inferReloadRequest(event) {
 
   const hasPkg = Boolean(pkgName) || Boolean(sc && (sc.live_dashboard_url || sc.headlines || sc.as_of || sc.saved_package || sc.schema_version === 2))
     || Boolean(cj && (cj.headlines || cj.as_of || cj.saved_package || cj.package))
-    || /Revenue Pulse|Package v2/i.test(readContentText(event)) || Object.keys(inp).length > 0;
+    || /Sales Analytics|Package v2/i.test(readContentText(event)) || Object.keys(inp).length > 0;
   if (!hasPkg) return null;
-  const targetPkg = pkgName || 'revenue_pulse';
+  const targetPkg = pkgName || SA_SLUG;
   const args = {
     package: targetPkg,
-    ...(pkgVersion && !isDraft && targetPkg !== 'revenue_pulse' ? { version: pkgVersion } : {}),
+    ...(pkgVersion && !isDraft && targetPkg !== SA_SLUG ? { version: pkgVersion } : {}),
     ...(isDraft ? { draft: true } : {}),
     ...(view ? { view } : {}),
     ...(scenario ? { scenario } : {}),
@@ -216,17 +217,18 @@ function inferReloadRequest(event) {
   };
   const sel = replay ? {} : { ...(period ? { period } : {}), ...(compare ? { compare } : {}), ...(asOf ? { as_of: asOf } : {}) };
   if (Object.keys(sel).length) args.selection = sel;
-  return { name: 'run_package', arguments: args, label: pkgName || 'Revenue Pulse' };
+  return { name: 'run_package', arguments: args, label: pkgName || SA_LBL };
 }
 
 const RECONN_HINT = 'Refresh or reconnect ForkOps in Claude Settings → Connectors, then run the package again.';
+const reconnLower = () => 'r' + RECONN_HINT.slice(1);
 
 function buildRecoveryActions(reloadReq, { preferHubSpot = false, includeOpenForkOps = true } = {}) {
-  const actions = [], label = reloadReq?.label || 'Revenue Pulse';
+  const actions = [], label = reloadReq?.label || SA_LBL;
   if (preferHubSpot && openLink) actions.push({ label: 'Reconnect HubSpot ↗', primary: true, onClick: () => openLink(INTEGRATIONS_URL) });
   if (hasTools) actions.push({ label: 'Reload view', primary: !preferHubSpot, disableOnClick: true, busyLabel: 'Reloading…', onClick: () => reloadFromCard(reloadReq) });
   if (sendRuntimeMessage) {
-    const p = label === 'Revenue Pulse' ? 'Please run Revenue Pulse in ForkOps again.' : `Please run ForkOps package ${label} again.`;
+    const p = label === SA_LBL ? `Please run ${SA_LBL} in ForkOps again.` : `Please run ForkOps package ${label} again.`;
     actions.push({ label: 'Ask Claude to re-run', primary: !preferHubSpot && !hasTools, disableOnClick: true, busyLabel: 'Sent…', onClick: () => sendRuntimeMessage(p) });
   }
   if (!preferHubSpot && includeOpenForkOps && openLink) actions.push({ label: 'Open ForkOps ↗', onClick: () => openLink(INTEGRATIONS_URL) });
@@ -237,7 +239,7 @@ function showRecoveryCard({ title, message, hint, reloadReq = null, preferHubSpo
   renderStatusCard({
     title: title || "ForkOps couldn't display this package run",
     message: message || "The interactive view couldn't be rendered in this frame.",
-    hint: hint || ('Click Reload view below. If this keeps happening, ' + RECONN_HINT.toLowerCase()),
+    hint: hint || ('Click Reload view below. If this keeps happening, ' + reconnLower()),
     actions: buildRecoveryActions(reloadReq, { preferHubSpot, includeOpenForkOps }),
   });
 }
@@ -247,16 +249,16 @@ function showToolError(errText, reloadReq = null) {
   showRecoveryCard({
     title: isAuth ? 'Reconnect ForkOps in Claude' : isHs ? 'HubSpot connection needs attention' : "ForkOps couldn't run this package",
     message: errText,
-    hint: isAuth ? 'Open Claude Settings → Connectors → ForkOps and reconnect your account, then click Reload view.'
+    hint: isAuth ? 'Open Claude Settings → Connectors → ForkOps and reconnect, then click Reload view.'
       : isHs ? 'Reconnect HubSpot in ForkOps Integrations, then click Reload view.'
-      : 'Try Reload view below, or refresh the ForkOps connector in Claude Settings → Connectors if this persists.',
+      : `Click Reload view below, or ${reconnLower()}`,
     reloadReq, preferHubSpot: isHs, includeOpenForkOps: isAuth || isHs,
   });
 }
 
 async function reloadFromCard(reloadReq) {
   if (!hasTools) return;
-  const req = reloadReq || { name: 'run_package', arguments: { package: 'revenue_pulse' }, label: 'Revenue Pulse' }, start = ++delivery;
+  const req = reloadReq || { name: 'run_package', arguments: { package: SA_SLUG }, label: SA_LBL }, start = ++delivery;
   setStatus(`Reloading ${req.label || 'ForkOps'}…`, 'status', '', true);
   try {
     const res = await app.callServerTool({ name: req.name, arguments: req.arguments });
@@ -339,7 +341,7 @@ const handleRenderErr = (err, keepExistingOnError, current, event) => {
       reloadReq: inferReloadRequest(event),
       title: "ForkOps couldn't display this package run",
       message: "The interactive view couldn't be rendered in this frame.",
-      hint: 'Try Reload view below. If this keeps happening, refresh or reconnect ForkOps in Claude Settings → Connectors and run the package again.',
+      hint: `Try Reload view below. If this keeps happening, ${reconnLower()}`,
     });
   }
 };
@@ -351,7 +353,7 @@ async function renderEvent(event, { keepExistingOnError = false, updatedNotice =
     delivery++;
     const pending = scStatus === 'syncing';
     return setStatus(
-      pending ? 'Revenue Pulse is getting ready. Try again shortly.' : 'This package’s saved pipeline is not synced. Select it in Settings / Packages, or ask for a historical replay.',
+      pending ? `${SA_LBL} is getting ready. Try again shortly.` : 'This package’s saved pipeline is not synced. Select it in Settings / Packages, or ask for a historical replay.',
       pending ? 'status' : 'alert',
     );
   }
@@ -372,13 +374,13 @@ async function renderEvent(event, { keepExistingOnError = false, updatedNotice =
   const refreshOutcome = event?._meta?.refresh_outcome ?? event?.structuredContent?.refresh_outcome ?? null;
   const refreshNotice = formatRefreshNotice(refreshOutcome);
 
-  // 2. Native Revenue Pulse dashboard (official revenue_pulse or legacy SavedPulse)
+  // 2. Native Sales Analytics dashboard (official sales_analytics or legacy SavedPulse)
   if (!event?._meta?.package_v2_payload && event?._meta?.dashboard_payload) {
     try {
       const embedded = await unpackPayload(event._meta);
       if (current !== delivery) return;
       const result = event?.structuredContent || {};
-      let activePkg = typeof result?.saved_package?.name === 'string' && result.saved_package.name ? result.saved_package.name : 'revenue_pulse';
+      let activePkg = typeof result?.saved_package?.name === 'string' && result.saved_package.name ? result.saved_package.name : SA_SLUG;
       const compareArg = typeof result?.compare === 'string' && ['month', 'year'].includes(result.compare) ? result.compare : null;
       const isOwner = result?.is_owner !== false && embedded.dashboard_data?.is_owner !== false;
       const isPublicDemo = embedded.dashboard_data?.demo_public === true || result?.demo_public === true;
@@ -396,7 +398,7 @@ async function renderEvent(event, { keepExistingOnError = false, updatedNotice =
         if (!res || res.isError) throw new Error(tracked ? errMsg : extractToolError(res, errMsg));
         await renderEvent(res, { keepExistingOnError: true, ...renderOpts });
       };
-      const runRefresh = hasTools && !isPublicDemo ? () => runPulse({ refresh: true }, {}, 'Could not refresh Revenue Pulse.') : undefined;
+      const runRefresh = hasTools && !isPublicDemo ? () => runPulse({ refresh: true }, {}, `Could not refresh ${SA_LBL}.`) : undefined;
       const checkSyncStatus = hasTools ? async (runId) => {
         const res = await app.callServerTool({ name: 'get_sync_status', arguments: runId ? { run_id: runId } : {} });
         return extractToolJson(res, 'Could not check sync status.');
@@ -405,11 +407,11 @@ async function renderEvent(event, { keepExistingOnError = false, updatedNotice =
         const extra = {};
         if (lastToolInput?.params && typeof lastToolInput.params === 'object') extra.params = lastToolInput.params;
         if (lastToolInput?.selection && typeof lastToolInput.selection === 'object') extra.selection = { ...lastToolInput.selection };
-        return runPulse(extra, { updatedNotice: 'Updated just now.' }, 'Could not reload Revenue Pulse.', true);
+        return runPulse(extra, { updatedNotice: 'Updated just now.' }, `Could not reload ${SA_LBL}.`, true);
       } : undefined;
       const runCustomize = hasTools && isOwner ? async (payload) => {
         const toolArgs = { ...payload };
-        if (activePkg && activePkg !== 'revenue_pulse') toolArgs.package = activePkg;
+        if (activePkg && activePkg !== SA_SLUG) toolArgs.package = activePkg;
         const res = await app.callServerTool({ name: 'customize_package', arguments: toolArgs });
         const info = extractToolJson(res, 'Could not save look. Ask Claude to customize this package.');
         const nextSlug = extractSlug(info);
@@ -428,14 +430,14 @@ async function renderEvent(event, { keepExistingOnError = false, updatedNotice =
       const loadMovementRange = hasTools ? async ({ start_date, end_date, period }) => {
         const toolArgs = { start_date, end_date };
         if (typeof period === 'string' && period) toolArgs.period = period;
-        if (activePkg && activePkg !== 'revenue_pulse') toolArgs.package = activePkg;
+        if (activePkg && activePkg !== SA_SLUG) toolArgs.package = activePkg;
         const res = await app.callServerTool({ name: 'get_pipeline_movement_range', arguments: toolArgs });
         return extractToolJson(res, 'Could not load custom date range.');
       } : undefined;
       const saveCalibration = hasTools && isOwner ? async (patch) => {
         const saveRes = await app.callServerTool({ name: 'save_workspace_profile', arguments: { ...patch, confirm: true } });
         extractToolJson(saveRes, 'Could not save calibration.');
-        await runPulse({}, {}, 'Could not reload Revenue Pulse.');
+        await runPulse({}, {}, `Could not reload ${SA_LBL}.`);
       } : undefined;
       let standaloneEd = null, standaloneEditBtn = null, dashTarget = root, nativeGoals = null;
       const canStandaloneEdit = isOwner && hasTools && typeof mountStandaloneEditor === 'function' && typeof createEditController === 'function';
@@ -444,7 +446,7 @@ async function renderEvent(event, { keepExistingOnError = false, updatedNotice =
         nativeGoals = mountGoalsHost(document, root, [], {
           callServerTool: callServerToolTracked, sendMessage: sendRuntimeMessage, onHeightChange: notifyHeightChange,
           currencyCode: embedded.dashboard_data?.semantic_profile?.currency_code,
-          packageName: activePkg, packageLabel: result.saved_package?.display_name || 'Revenue Pulse',
+          packageName: activePkg, packageLabel: result.saved_package?.display_name || SA_LBL,
           getDefaults: () => {
             const ep = embedded.dashboard_data?.goals_entry_points || {};
             return { period: ep.period, pipelineId: ep.pipeline_id, metric: ep.metric || 'closed_won', packageName: activePkg };
@@ -490,7 +492,7 @@ async function renderEvent(event, { keepExistingOnError = false, updatedNotice =
         checkSyncStatus, reloadData, customize: runCustomize, share: runShare,
         saveCalibration, openGoals: nativeGoals ? (opts) => nativeGoals.open(opts) : undefined,
         chrome: { openCustomizeDrawer, openShareDrawer },
-        isOfficialPackage: () => activePkg === 'revenue_pulse',
+        isOfficialPackage: () => activePkg === SA_SLUG,
         sendMessage: sendRuntimeMessage, loadMovementRange, currentSlug: activePkg, listPackages,
         selectPackage: hasTools ? selectPackage : undefined, openLibrary: hasTools ? openLibrary : undefined,
         displayMode: displayModeAction,
@@ -514,7 +516,7 @@ async function renderEvent(event, { keepExistingOnError = false, updatedNotice =
             if (!res || res.isError) throw new Error(extractToolError(res, 'Could not update layout.'));
             if (res._meta?.package_v2_payload) {
               const pfx = (ch.hidden ? 'Hid “' : 'Updated “') + t.label + '”';
-              await renderEvent(res, { keepExistingOnError: true, initialToast: { message: res.structuredContent?.auto_forked ? pfx + ' · Saved to your Revenue Pulse' : pfx, ...(ch.hidden ? { undoChanges: [{ ...ch, hidden: false }] } : {}), label: t.label } });
+              await renderEvent(res, { keepExistingOnError: true, initialToast: { message: res.structuredContent?.auto_forked ? `${pfx} · Saved to your ${SA_LBL}` : pfx, ...(ch.hidden ? { undoChanges: [{ ...ch, hidden: false }] } : {}), label: t.label } });
             }
           } catch (err) {
             if (prev !== null) t.node.hidden = prev;
@@ -528,7 +530,7 @@ async function renderEvent(event, { keepExistingOnError = false, updatedNotice =
           getQuickFlips: (t) => hasTools ? baseSectionFlips(t, ch => runNativeLayout(ch, t)) : null,
           onHide: (t) => runNativeLayout(t.kind === 'base_story' ? { kind: 'base_story', hidden: true } : { kind: t.kind, id: t.id, hidden: true }, t),
           onTweak: sendRuntimeMessage ? (t, note) => {
-            const prompt = tweakPrompt(activePkg !== 'revenue_pulse' ? `ForkOps package '${activePkg}'` : 'my Revenue Pulse', t, note);
+            const prompt = tweakPrompt(activePkg !== SA_SLUG ? `ForkOps package '${activePkg}'` : `my ${SA_LBL}`, t, note);
             void Promise.resolve(sendRuntimeMessage(prompt)).then((out) => {
               if (out?.delivery === 'copied') setStatus('Copied prompt — paste in Claude chat.', 'status', 'refresh-notice', false);
               else if (out?.delivery === 'manual') showPromptCopyBox(document, root, out.text || prompt);
@@ -541,7 +543,7 @@ async function renderEvent(event, { keepExistingOnError = false, updatedNotice =
         updateRuntimeContext(`ForkOps workspace calibration note: ${embedded.dashboard_data.calibration.summary}`).catch(() => {});
       }
       root.hidden = false;
-      const parts = [result.saved_package?.display_name ?? 'Revenue Pulse'];
+      const parts = [result.saved_package?.display_name ?? SA_LBL];
       if (result.pipeline_label) parts.push(result.pipeline_label);
       if (result.as_of) parts.push(`as of ${result.as_of}`);
       if (result.is_demo) parts.push('demo data');
@@ -592,7 +594,7 @@ async function renderEvent(event, { keepExistingOnError = false, updatedNotice =
         reloadReq,
         title: "ForkOps couldn't load this view",
         message: "This chat didn't include the interactive ForkOps payload, and automatic reload couldn't fetch it.",
-        hint: 'Click Reload view below. If that still fails, refresh or reconnect ForkOps in Claude Settings → Connectors, then run the package again.',
+        hint: `Click Reload view below. If that fails, ${reconnLower()}`,
       });
     }
     if (keepExistingOnError) throw new Error('Missing package metadata');
@@ -600,8 +602,8 @@ async function renderEvent(event, { keepExistingOnError = false, updatedNotice =
     return showRecoveryCard({
       reloadReq,
       title: "ForkOps couldn't load this view",
-      message: "This chat doesn't include the interactive ForkOps data (which can happen after reopening a chat, switching Claude apps, or when the connector needs a refresh).",
-      hint: 'Click Reload view below, or refresh/reconnect ForkOps in Claude Settings → Connectors and run the package again.',
+      message: "This chat doesn't include the interactive ForkOps data.",
+      hint: `Click Reload view below, or ${reconnLower()}`,
     });
   }
 
@@ -648,6 +650,6 @@ app.connect().then(() => applyHostContext(typeof app.getHostContext === 'functio
   renderStatusCard({
     title: "Couldn't connect to the ForkOps connector",
     message: "Claude couldn't initialize this ForkOps view.",
-    hint: 'Refresh or reconnect ForkOps in Claude Settings → Connectors, then run the package again.',
+    hint: RECONN_HINT,
   });
 });

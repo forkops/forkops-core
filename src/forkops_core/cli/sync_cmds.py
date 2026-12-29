@@ -205,7 +205,7 @@ def run_pull(
 ) -> int:
     """Pull an official package or workspace fork into a lossless local Git directory.
 
-    When `fork` is given (e.g. `forkops pull revenue_pulse --fork my_rev_pulse`), scaffolds a
+    When `fork` is given (e.g. `forkops pull sales_analytics --fork my_sales_analytics`), scaffolds a
     clean Cloud-pushable L1/L2 fork without `engine/*.py` or engine-coupled official tests.
     """
     out = stream or sys.stdout

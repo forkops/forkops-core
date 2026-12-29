@@ -28,7 +28,7 @@ from forkops_core.packages.official import import_official_engine
 from forkops_core.protocols.auth import ActorContext
 from forkops_core.protocols.goals import GoalSliceChange, hierarchy_dimension_key
 
-rp_adapter = import_official_engine("revenue_pulse", "pulse_adapter")
+rp_adapter = import_official_engine("sales_analytics", "pulse_adapter")
 
 
 def _call(server, name: str, arguments: dict | None = None):
@@ -190,7 +190,7 @@ def test_pr3_owner_drawer_full_payload_reconciliation_slices_and_restore(pg_data
                     {"period": "FY27 Q4", "pipeline_id": "pipe_default", "metric": "win_rate", "dimension_type": "team", "dimension_value": "team", "amount": 31},
                     {"period": "FY28 Q1", "pipeline_id": "pipe_default", "metric": "closed_won", "dimension_type": "team", "dimension_value": "team", "amount": 5_500_000},
                 ],
-                "active_context": {"period": "FY27 Q4", "pipeline_id": "pipe_default", "metric": "closed_won", "package_name": "revenue_pulse"},
+                "active_context": {"period": "FY27 Q4", "pipeline_id": "pipe_default", "metric": "closed_won", "package_name": "sales_analytics"},
             },
         ).structured_content
         assert r1["ok"] is True
@@ -562,7 +562,7 @@ def test_pr3_hierarchy_drawer_overrides_and_non_double_counting(pg_database_url:
         d_hf = _call(
             server,
             "get_goals_drawer",
-            {"period": "FY27 Q4", "package_name": "human_forecast"},
+            {"period": "FY27 Q4", "package_name": "sales_forecast"},
         ).structured_content
         assert d_hf["supports_hierarchy"] is True
         assert d_hf["hero"]["label"] == "Org target"
@@ -604,7 +604,7 @@ def test_pr3_hierarchy_drawer_overrides_and_non_double_counting(pg_database_url:
                         "amount": 2_400_000,
                     }
                 ],
-                "active_context": {"period": "FY27 Q4", "package_name": "forecast_call"},
+                "active_context": {"period": "FY27 Q4", "package_name": "sales_forecast"},
             },
         ).structured_content
         assert r_upd["drawer"]["supports_hierarchy"] is True
@@ -620,7 +620,7 @@ def test_pr3_hierarchy_drawer_overrides_and_non_double_counting(pg_database_url:
             {
                 "action": "save",
                 "changes": [{"period": "FY27 Q4", "dimension_type": "team", "dimension_value": "team", "amount": None}],
-                "active_context": {"period": "FY27 Q4", "package_name": "human_forecast"},
+                "active_context": {"period": "FY27 Q4", "package_name": "sales_forecast"},
             },
         )
         r_v4 = _call(
@@ -629,7 +629,7 @@ def test_pr3_hierarchy_drawer_overrides_and_non_double_counting(pg_database_url:
             {
                 "action": "save",
                 "changes": [{"period": "FY27 Q4", "dimension_type": "team", "dimension_value": "team", "amount": 5_200_000}],
-                "active_context": {"period": "FY27 Q4", "package_name": "human_forecast"},
+                "active_context": {"period": "FY27 Q4", "package_name": "sales_forecast"},
             },
         ).structured_content
         v_by_num = {v["version"]: v["active_slice_target"] for v in r_v4["drawer"]["versions"]}
@@ -655,17 +655,17 @@ def test_pr3_hierarchy_drawer_overrides_and_non_double_counting(pg_database_url:
         d_exp = _call(
             server,
             "get_goals_drawer",
-            {"period": "FY27 Q4", "pipeline_id": "pipe_exp", "package_name": "human_forecast"},
+            {"period": "FY27 Q4", "pipeline_id": "pipe_exp", "package_name": "sales_forecast"},
         ).structured_content
         assert d_exp["supports_hierarchy"] is True
         assert d_exp["hierarchy"]["program_slug"] == "expansion"
         assert [n["node_key"] for n in d_exp["hierarchy"]["nodes"]] == ["exp_vp"]
 
-        # Non-additive metric on human_forecast disables hierarchy mode cleanly
+        # Non-additive metric on sales_forecast disables hierarchy mode cleanly
         d_nonadd = _call(
             server,
             "get_goals_drawer",
-            {"period": "FY27 Q4", "metric": "win_rate", "package_name": "human_forecast"},
+            {"period": "FY27 Q4", "metric": "win_rate", "package_name": "sales_forecast"},
         ).structured_content
         assert d_nonadd["supports_hierarchy"] is False
         assert d_nonadd["hierarchy"] is None
@@ -733,7 +733,7 @@ def test_pr3_strict_viewer_redaction_and_fail_closed_security(pg_database_url: s
                 )
             access = PackageAccessStore(conn, team_id)
             access.grant_member(
-                package_name="revenue_pulse",
+                package_name="sales_analytics",
                 email="sam@sec.test",
                 role="viewer",
                 row_scope={"owner_email": "sam@sec.test"},
@@ -900,7 +900,7 @@ def test_pr3_demo_mode_showcase_and_tools_list_budget():
     assert len(tools) - len(app_only) == 21
 
     # Demo get_goals_drawer returns full read-only showcase payload (`demo_public=True`)
-    demo_rp = _call(server, "get_goals_drawer", {"package_name": "revenue_pulse"}).structured_content
+    demo_rp = _call(server, "get_goals_drawer", {"package_name": "sales_analytics"}).structured_content
     assert demo_rp["can_edit"] is False
     assert demo_rp["view_only"] is True
     assert demo_rp["demo_public"] is True
@@ -910,8 +910,8 @@ def test_pr3_demo_mode_showcase_and_tools_list_budget():
     assert len(demo_rp["owners"]) == 6
     assert len(demo_rp["versions"]) >= 1
 
-    # Demo hierarchy showcase works for human_forecast
-    demo_hf = _call(server, "get_goals_drawer", {"package_name": "human_forecast"}).structured_content
+    # Demo hierarchy showcase works for sales_forecast
+    demo_hf = _call(server, "get_goals_drawer", {"package_name": "sales_forecast"}).structured_content
     assert demo_hf["demo_public"] is True
     assert demo_hf["supports_hierarchy"] is True
     assert demo_hf["hierarchy"] is not None
@@ -1067,7 +1067,7 @@ def test_pr3_hierarchy_splits_combined_name_and_segment_without_duplication(pg_d
         drawer = _call(
             server,
             "get_goals_drawer",
-            {"package_name": "human_forecast", "period": "FY27 Q4"},
+            {"package_name": "sales_forecast", "period": "FY27 Q4"},
         ).structured_content
         roots = drawer["hierarchy"]["nodes"]
         assert roots[0]["display_name"] == "Dana Voss"

@@ -19,6 +19,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import httpx
+from psycopg import sql
 
 from forkops_core.notifications.resend import (
     ResendAdapter,
@@ -26,13 +27,14 @@ from forkops_core.notifications.resend import (
 )
 from forkops_core.notifications.smtp import SmtpAdapter
 from forkops_core.observability.logging import event
+from forkops_core.packages.engine_helpers import is_real_pg_connection
 from forkops_core.packages.official import import_official_engine
 from forkops_core.protocols.notifications import NotificationChannelAdapter, NotificationDraft
 from forkops_core.time import DEFAULT_FY_START_MONTH
 
-_hf_cadence = import_official_engine("human_forecast", "cadence")
-_hf_hierarchy = import_official_engine("human_forecast", "hierarchy")
-_hf_notif = import_official_engine("human_forecast", "notifications")
+_hf_cadence = import_official_engine("sales_forecast", "cadence")
+_hf_hierarchy = import_official_engine("sales_forecast", "hierarchy")
+_hf_notif = import_official_engine("sales_forecast", "notifications")
 
 classify_submission_status = _hf_cadence.classify_submission_status
 compute_node_due_at = _hf_cadence.compute_node_due_at
@@ -264,9 +266,19 @@ def _workspace_fy_start_month(conn, team_id: UUID) -> int:
     return DEFAULT_FY_START_MONTH
 
 
+def _set_rls_team(conn, team_id: UUID | str | None) -> None:
+    """Scope Postgres transaction RLS (`forkops.team_id`) for NOBYPASSRLS + FORCE RLS roles."""
+    if team_id is None or not is_real_pg_connection(conn):
+        return
+    conn.execute(
+        sql.SQL("SET LOCAL forkops.team_id = {}").format(sql.Literal(str(UUID(str(team_id)))))
+    )
+
+
 def run_forecast_cadence_pass(
     conn,
     *,
+    team_id: UUID | None = None,
     now: datetime | None = None,
     environ: Mapping[str, str] | None = None,
     transport: httpx.BaseTransport | None = None,
@@ -275,8 +287,9 @@ def run_forecast_cadence_pass(
 ) -> dict[str, int]:
     """Run one idempotent weekly forecast cadence & reminder pass across active programs.
 
-    DB reservation runs inside a short per-program advisory-locked transaction;
-    Resend HTTP dispatch runs strictly outside any open DB transaction.
+    DB reservation runs inside a short per-program advisory-locked transaction with
+    explicit `SET LOCAL forkops.team_id` (required under `NOBYPASSRLS` + `FORCE RLS`);
+    email dispatch runs strictly outside any open DB transaction.
     """
     now_dt = (now if now is not None else datetime.now(UTC)).astimezone(UTC)
     summary = {
@@ -288,40 +301,59 @@ def run_forecast_cadence_pass(
         "failed": 0,
     }
 
-    programs = list(
-        conn.execute(
-            """SELECT program_id, team_id, slug, title, pipeline_id, cadence,
-                      final_due_weekday, final_due_time_local, timezone,
-                      default_layer_offset_hours, business_days_only,
-                      primary_call_category, layer_schedules
-               FROM public.forecast_programs
-               WHERE is_active = true
-               ORDER BY updated_at DESC
-               LIMIT %s""",
-            (max(1, int(max_programs)),),
-        ).fetchall()
-    )
+    if team_id is not None:
+        with conn.transaction():
+            _set_rls_team(conn, team_id)
+            programs = list(
+                conn.execute(
+                    """SELECT program_id, team_id, slug, title, pipeline_id, cadence,
+                              final_due_weekday, final_due_time_local, timezone,
+                              default_layer_offset_hours, business_days_only,
+                              primary_call_category, layer_schedules
+                       FROM public.forecast_programs
+                       WHERE team_id = %s AND is_active = true
+                       ORDER BY updated_at DESC
+                       LIMIT %s""",
+                    (team_id, max(1, int(max_programs))),
+                ).fetchall()
+            )
+    else:
+        programs = list(
+            conn.execute(
+                """SELECT program_id, team_id, slug, title, pipeline_id, cadence,
+                          final_due_weekday, final_due_time_local, timezone,
+                          default_layer_offset_hours, business_days_only,
+                          primary_call_category, layer_schedules
+                   FROM public.forecast_programs
+                   WHERE is_active = true
+                   ORDER BY updated_at DESC
+                   LIMIT %s""",
+                (max(1, int(max_programs)),),
+            ).fetchall()
+        )
 
     to_dispatch: list[tuple[UUID, UUID, CheckinDraft]] = []
 
     for prog in programs:
-        team_id = prog["team_id"]
+        prog_team_id = prog["team_id"]
         program_id = prog["program_id"]
         tz = resolve_zone(prog.get("timezone"))
-        fy_start = _workspace_fy_start_month(conn, team_id)
-        sched = resolve_active_cycle_schedule(
-            prog,
-            as_of_date=now_dt.astimezone(tz).date(),
-            fy_start_month=fy_start,
-        )
 
         with conn.transaction():
+            _set_rls_team(conn, prog_team_id)
             locked = conn.execute(
                 "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 17)) AS ok",
-                (f"{team_id}:{program_id}",),
+                (f"{prog_team_id}:{program_id}",),
             ).fetchone()
             if not locked or not locked["ok"]:
                 continue
+
+            fy_start = _workspace_fy_start_month(conn, prog_team_id)
+            sched = resolve_active_cycle_schedule(
+                prog,
+                as_of_date=now_dt.astimezone(tz).date(),
+                fy_start_month=fy_start,
+            )
 
             summary["programs_checked"] += 1
             nodes = list(
@@ -333,7 +365,7 @@ def run_forecast_cadence_pass(
                               is_active
                        FROM public.forecast_hierarchy_nodes
                        WHERE team_id = %s AND program_id = %s AND is_active = true""",
-                    (team_id, program_id),
+                    (prog_team_id, program_id),
                 ).fetchall()
             )
             if not nodes:
@@ -345,7 +377,7 @@ def run_forecast_cadence_pass(
                    FROM public.forecast_cycles
                    WHERE team_id = %s AND program_id = %s
                      AND fiscal_period = %s AND cycle_key = %s""",
-                (team_id, program_id, sched.fiscal_period, sched.cycle_key),
+                (prog_team_id, program_id, sched.fiscal_period, sched.cycle_key),
             ).fetchone()
             if cyc is None:
                 cyc = conn.execute(
@@ -357,7 +389,7 @@ def run_forecast_cadence_pass(
                        RETURNING cycle_id, fiscal_period, cycle_key, cycle_label,
                                  cycle_week_index, final_due_at, status""",
                     (
-                        team_id,
+                        prog_team_id,
                         program_id,
                         sched.fiscal_period,
                         sched.cycle_key,
@@ -375,7 +407,7 @@ def run_forecast_cadence_pass(
                            FROM public.forecast_cycles
                            WHERE team_id = %s AND program_id = %s
                              AND fiscal_period = %s AND cycle_key = %s""",
-                        (team_id, program_id, sched.fiscal_period, sched.cycle_key),
+                        (prog_team_id, program_id, sched.fiscal_period, sched.cycle_key),
                     ).fetchone()
             if cyc is None or str(cyc.get("status") or "").lower() == "locked":
                 continue
@@ -385,7 +417,7 @@ def run_forecast_cadence_pass(
                 """SELECT node_id, submitted_at, custom_categories, version
                    FROM public.forecast_submissions
                    WHERE team_id = %s AND cycle_id = %s AND is_current = true""",
-                (team_id, cyc["cycle_id"]),
+                (prog_team_id, cyc["cycle_id"]),
             ).fetchall()
             subs_by_key = {
                 node_id_to_key[str(sr["node_id"])]: dict(sr)
@@ -398,7 +430,7 @@ def run_forecast_cadence_pass(
                     """SELECT node_id, idempotency_key, status
                        FROM public.forecast_notifications_ledger
                        WHERE team_id = %s AND cycle_id = %s""",
-                    (team_id, cyc["cycle_id"]),
+                    (prog_team_id, cyc["cycle_id"]),
                 ).fetchall()
             )
 
@@ -423,7 +455,7 @@ def run_forecast_cadence_pass(
                        RETURNING notification_id""",
                     (
                         nid,
-                        team_id,
+                        prog_team_id,
                         program_id,
                         cyc["cycle_id"],
                         nd["node_id"],
@@ -438,14 +470,14 @@ def run_forecast_cadence_pass(
                 ).fetchone()
                 if ins is not None:
                     summary["queued"] += 1
-                    to_dispatch.append((team_id, ins["notification_id"], draft))
+                    to_dispatch.append((prog_team_id, ins["notification_id"], draft))
 
     if not to_dispatch:
         return summary
 
     # Out-of-transaction dispatch via canonical Core NotificationChannelAdapter (Resend / SMTP / injected)
     email_adapter = resolve_email_adapter(environ=environ, transport=transport, adapter=adapter)
-    for team_id, nid, draft in to_dispatch:
+    for prog_team_id, nid, draft in to_dispatch:
         outcome = email_adapter.send(_to_notification_draft(draft))
         dispatched_at = datetime.now(UTC)
         if outcome.status == "sent":
@@ -456,11 +488,12 @@ def run_forecast_cadence_pass(
             summary["failed"] += 1
         try:
             with conn.transaction():
+                _set_rls_team(conn, prog_team_id)
                 conn.execute(
                     """UPDATE public.forecast_notifications_ledger
                        SET status = %s, provider_message_id = %s, dispatched_at = %s
                        WHERE team_id = %s AND notification_id = %s""",
-                    (outcome.status, outcome.provider_message_id, dispatched_at, team_id, nid),
+                    (outcome.status, outcome.provider_message_id, dispatched_at, prog_team_id, nid),
                 )
         except Exception:
             LOG.warning("Failed updating forecast_notifications status notification_id=%s", nid)

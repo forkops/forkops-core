@@ -1,8 +1,8 @@
 """Zero-Auth, Zero-Docker in-memory FairHarbor sandbox for `forkops-mcp --demo`.
 
 Loads bundled synthetic FairHarbor fixtures (`fixtures/fairharbor/revenue_pulse_demo.json`)
-directly into an immutable in-memory `Reader` so all 4 official packages, `list_packages`,
-`describe_package`, `inspect_workspace`, `get_goals`, `get_workspace_profile`, and
+directly into an immutable in-memory `Reader` so both official packages (`sales_analytics`, `sales_forecast`),
+`list_packages`, `describe_package`, `inspect_workspace`, `get_goals`, `get_workspace_profile`, and
 `run_workflow` work in <100ms with zero PostgreSQL or HubSpot credentials.
 All mutating operations fail closed strictly.
 """
@@ -118,7 +118,7 @@ def _build_demo_deal_property_history(
 ) -> list[dict[str, Any]]:
     """Synthesize deterministic stage progression & close-date slip history for FairHarbor Demo deals.
 
-    Powers stage dwell and slip history signals across `ml_forecast` and `forecast_call` without
+    Powers stage dwell and slip history signals in `sales_forecast` without
     altering any deal's current `amount`, `closedate`, `dealstage`, or bitemporal `snapshot_deals`.
     """
     open_stage_ids = [sid for sid, _slbl, scls, _ord, _prob in _STAGE_DEFINITIONS if scls == "open"]
@@ -498,6 +498,8 @@ def _build_demo_forecast_tables(
         ],
         call_actions=[
             {
+                "id": "act_demo_beacon_gc",
+                "deal_hubspot_id": "990006",
                 "hubspot_id": "990006",
                 "owner_email": "jo@fairharbor.example",
                 "due_date": "2026-11-22",
@@ -521,6 +523,8 @@ def _build_demo_forecast_tables(
         ],
         call_actions=[
             {
+                "id": "act_demo_summit_roi",
+                "deal_hubspot_id": "990004",
                 "hubspot_id": "990004",
                 "owner_email": "marcus@fairharbor.example",
                 "due_date": "2026-11-25",
@@ -568,7 +572,7 @@ def load_fairharbor_memory_tables() -> dict[str, Any]:
         raw_create_dt = _parse_dt(item.get("createdate"))
         # Normalize HubSpot import timestamps (where createdate > closedate) into realistic
         # deterministic B2B sales cycles so demo Sales Trends, Plan Q+1 Forward Coverage,
-        # MBR/QBR cycle metrics, and ML Forecast calibrate cleanly without touching raw §9 JSON.
+        # Sales Forecast calibrate cleanly without touching raw §9 JSON.
         if raw_create_dt is None or (close_dt is not None and raw_create_dt > close_dt):
             cycle_days = 26 + ((int(str(item["hubspot_id"])[-4:]) + idx * 7) % 44)
             create_dt = (close_dt - timedelta(days=cycle_days)) if close_dt else (observed_at - timedelta(days=30))
@@ -635,8 +639,8 @@ def load_fairharbor_memory_tables() -> dict[str, Any]:
         )
 
     # Synthetic active FY27 Q4 & FY28 Q1 open pipeline deals across all 6 reps so
-    # Revenue Pulse coverage/movement/Plan Q+1, ml_forecast,
-    # human_forecast, and forecast_call all showcase realistic books.
+    # Sales Analytics coverage/movement/Plan Q+1 and Sales Forecast
+    # both showcase realistic books.
     open_templates = [
         ("990001", "Harborview Health — Enterprise", "decisionmakerboughtin", "Proposal", "145000", "2026-12-18", "2026-10-12", "maya@fairharbor.example", "HOSPITAL_HEALTH_CARE", "1200"),
         ("990002", "Crestline Logistics — Platform", "contractsent", "Negotiation", "162000", "2026-12-22", "2026-10-08", "priya@fairharbor.example", "LOGISTICS_AND_SUPPLY_CHAIN", "2500"),
