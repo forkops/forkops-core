@@ -2473,16 +2473,14 @@ test('Sales Forecast v1 P0/P1 UI: 1-click Team/Model toggle, 2-step F-02 confirm
   host.querySelector('[data-go="back"]').click();
   assert.equal(host.querySelector('.cap-hero').textContent, '$360K');
 
-  // 3. P1-1: Clickable period & cycle switcher calls refreshPackage({ params })
+  // 3. P1-1: Compact Week X masthead pill opens Quarter trajectory and switches quarters via refreshPackage({ params })
+  assert.equal(host.querySelector('.period-btn .long').textContent, 'Week 6');
   host.querySelector('[data-go="period_pick"]').click();
-  assert.equal(host.querySelector('h2').textContent, 'Quarter & cycle');
-  host.querySelector('[data-go="pick_c:2026-Q4-W05"]').click();
-  await new Promise(r => setTimeout(r, 10));
-  assert.deepEqual(refreshes.at(-1).params, { period: '2026-Q4', cycle_key: '2026-Q4-W05' });
-  host.querySelector('[data-go="period_pick"]').click();
+  assert.equal(host.querySelector('h2').textContent, 'Quarter trajectory');
   host.querySelector('[data-go="pick_p:2026-Q3"]').click();
   await new Promise(r => setTimeout(r, 10));
   assert.deepEqual(refreshes.at(-1).params, { period: '2026-Q3', cycle_key: null });
+  host.querySelector('[data-go="home"]').click();
 
   // 4. P1-2: Call Ledger toggles open -> done action and adds a new action cleanly
   host.querySelector('[data-go="options"]').click();
@@ -2941,4 +2939,83 @@ test('Stale replayed sessions auto-sync DB-only on mount, consecutive saves bump
   assert.equal(d4.host.querySelector('[name="n1"]').value, '4213', 'Load latest populates server $4.213M cleanly');
   assert.equal(d4.host.querySelector('.confirm-card'), null);
   c4.destroy();
+});
+
+test('Compact Week X masthead opens interactive Quarter trajectory with multi-series SVG scrub, same-time QoQ comparison, expandable leader calls, and Day-1 baseline', () => {
+  const { window, doc, host } = makeDom();
+  const payload = makeForecastCallPayload('org');
+  payload.datasets.call_brief.rows[0].fiscal_period = 'FY27 Q4';
+  payload.datasets.call_brief.rows[0].cycle_week_index = 9;
+  payload.datasets.call_brief.rows[0].cycle_label = 'Week 9';
+  payload.diagnostics.available_periods = [
+    { period: 'FY28 Q1', is_current: false, is_selected: false },
+    { period: 'FY27 Q4', is_current: true, is_selected: true },
+    { period: 'FY27 Q3', is_current: false, is_selected: false },
+  ];
+  payload.diagnostics.prior_same_week = {
+    fiscal_period: 'FY27 Q3', week_index: 9, won_pct: 44.0, coverage_ratio: 2.0, call_pct: 98.0,
+  };
+  payload.diagnostics.weekly_trajectory = [
+    {
+      cycle_key: '2026-W49', week_index: 6, status: 'locked', is_current: false, date_label: 'Dec 8',
+      won: 1100000, open_pipeline: 9280000, quota: 4000000, won_pct: 27.5, coverage_ratio: 3.2,
+      human_call: 4500000, worst_case: 3800000, best_case: 5400000, call_pct: 112.5, model_p50: 4150000, wow_delta: null,
+      submitted_count: 6, total_count: 6, leaders: [],
+    },
+    {
+      cycle_key: '2026-W51', week_index: 8, status: 'locked', is_current: false, date_label: 'Dec 22',
+      won: 1780000, open_pipeline: 5550000, quota: 4000000, won_pct: 44.5, coverage_ratio: 2.5,
+      human_call: 4210000, worst_case: 3570000, best_case: 5010000, call_pct: 105.3, model_p50: 3950000, wow_delta: -290000,
+      submitted_count: 6, total_count: 6,
+      leaders: [
+        { name: 'Dana Voss', role: 'CRO', call: 4210000, rationale: 'Waiting on Acme security review.' },
+        { name: 'East Region', role: 'VP', call: 2150000, rationale: '' },
+      ],
+    },
+    {
+      cycle_key: '2026-W52', week_index: 9, status: 'open', is_current: true, date_label: 'Live',
+      won: 2040000, open_pipeline: 4508000, quota: 4000000, won_pct: 51.0, coverage_ratio: 2.3,
+      human_call: 4300000, worst_case: 3600000, best_case: 5100000, call_pct: 107.5, model_p50: 3910000, wow_delta: 90000,
+      submitted_count: 5, total_count: 6, leaders: [],
+    },
+  ];
+
+  const ctrl = renderForecastSurface(doc, host, payload, { refreshPackage: async () => payload });
+  // 1. Compact Week 9 masthead pill (no FY27 Q4 clutter on active quarter)
+  assert.equal(host.querySelector('.period-btn .long').textContent, 'Week 9');
+  assert.equal(host.querySelector('.period-btn .short').textContent, 'Wk 9');
+
+  // 2. Clicking Week 9 opens Quarter trajectory with same-time QoQ comparison, SVG chart, and 3 week rows
+  host.querySelector('[data-go="period_pick"]').click();
+  assert.equal(host.querySelector('h2').textContent, 'Quarter trajectory');
+  assert.equal(host.querySelector('.mast .meta').textContent, 'Week 9', 'Sub-screen masthead also uses compact Week 9');
+  assert(host.querySelector('.tj-cm').textContent.includes('vs FY27 Q3 Wk 9'));
+  assert(host.querySelector('.tj-cm').textContent.includes('+7 pts'));
+  assert.ok(host.querySelector('svg.tj-s'));
+  assert.equal(host.querySelectorAll('.tj-r').length, 3);
+  assert.equal(host.querySelector('.tj-wk b').textContent, 'Week 9');
+
+  // 3. Keyboard ArrowLeft scrubs readout to Week 8 and highlights Week 8 row
+  const plot = host.querySelector('.tj-p');
+  plot.dispatchEvent(Object.assign(new window.Event('keydown', { bubbles: true }), { key: 'ArrowLeft' }));
+  assert.equal(host.querySelector('.tj-wk b').textContent, 'Week 8');
+  assert(host.querySelector('.tj-vs').textContent.includes('$4.21M'));
+  assert(host.querySelector('[data-go="tw:2026-W51"]').classList.contains('is-hi'));
+
+  // 4. Clicking Week 8 row expands inline range, open pipeline, and leader rationales
+  host.querySelector('[data-go="tw:2026-W51"]').click();
+  assert.ok(host.querySelector('.tj-ex'));
+  assert(host.querySelector('.tj-ex').textContent.includes('Waiting on Acme security review.'));
+  assert(host.querySelector('.tj-ex').textContent.includes('$5.55M'));
+  ctrl.destroy();
+
+  // 5. Honest Day-1 single-week baseline card (no multi-week SVG when only 1 week exists)
+  const d1 = makeDom();
+  const p1 = makeForecastCallPayload('org');
+  p1.diagnostics.weekly_trajectory = [payload.diagnostics.weekly_trajectory[2]];
+  const c1 = renderForecastSurface(d1.doc, d1.host, p1, { refreshPackage: async () => p1 });
+  d1.host.querySelector('[data-go="period_pick"]').click();
+  assert.equal(d1.host.querySelector('svg.tj-s'), null);
+  assert(d1.host.textContent.includes('Lock each weekly call to track'));
+  c1.destroy();
 });

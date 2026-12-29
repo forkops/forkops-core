@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
-from datetime import date, timedelta
+from collections.abc import Callable, Mapping, Sequence
+from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
-from forkops_core.packages.engine_helpers import stage_class, to_date
+from forkops_core.packages.engine_helpers import fiscal_quarter_label, stage_class, to_date
 from forkops_core.time import DEFAULT_FY_START_MONTH, period_bounds
 
 from ._history import _deal_state_as_of
@@ -851,3 +851,252 @@ def build_trailing_accuracy_panel(
         "commit_hit_rate_pct": human_summary.get("commit_hit_rate_pct"),
     })
     return panel
+
+
+# ---------------------------------------------------------------------------
+# 6. Full-Quarter Week-by-Week Trajectory & Same-Time Prior-Quarter Benchmark
+# ---------------------------------------------------------------------------
+
+def _pct_of(num_d: Decimal | None, den_d: Decimal | None) -> float | None:
+    if num_d is None or den_d is None or den_d <= ZERO:
+        return None
+    return float(((num_d / den_d) * Decimal("100")).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+
+
+def _cov_of(open_d: Decimal | None, won_d: Decimal | None, quota_d: Decimal | None) -> float | None:
+    if open_d is None or quota_d is None or quota_d <= ZERO:
+        return None
+    rem = quota_d - (won_d or ZERO)
+    if rem <= ZERO:
+        return None
+    return float((open_d / rem).quantize(TWO_DP, rounding=ROUND_HALF_UP))
+
+
+def build_weekly_trajectory(
+    *,
+    cycles: Sequence[Mapping[str, Any]],
+    submissions: Sequence[Mapping[str, Any]],
+    root_node_keys: set[str],
+    visible_node_keys: set[str],
+    node_display_by_key: Mapping[str, str],
+    node_meta_by_key: Mapping[str, Mapping[str, Any]],
+    fiscal_period: str,
+    fy_start_month: int,
+    active_cycle_key: str,
+    call_brief: Mapping[str, Any],
+    live_open_pipeline: Decimal,
+    is_org_scope: bool,
+    tz: Any,
+    primary_call_category: str = "most_likely",
+    pit_metrics_fn: Callable[[datetime, str], tuple[Decimal, Decimal] | None] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """Compute chronological week-by-week trajectory for the quarter plus same-time prior-quarter comparison."""
+    subs_by_cycle: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    for s in submissions:
+        if s.get("is_current", True):
+            subs_by_cycle[str(s.get("cycle_id") or "")].append(s)
+
+    live_quota = _dec_opt(call_brief.get("quota"))
+    live_won = _dec_opt(call_brief.get("closed_won_qtd")) or ZERO
+    live_call = _dec_opt(call_brief.get("human_call"))
+    live_wc = _dec_opt(call_brief.get("human_commit"))
+    live_bc = _dec_opt(call_brief.get("human_best_case"))
+    live_p50 = _dec_opt(call_brief.get("model_p50"))
+    live_sub_cnt = int(call_brief.get("submitted_nodes") or 0)
+    live_tot_cnt = int(call_brief.get("total_nodes") or max(len(visible_node_keys), 1))
+    min_depth = min((int(m.get("layer_depth") or 0) for m in node_meta_by_key.values()), default=0)
+
+    def _cycle_date_label(cyc: Mapping[str, Any], is_live_open: bool) -> str:
+        if is_live_open:
+            return "Live"
+        ts = parse_timestamp(cyc.get("locked_at")) or parse_timestamp(cyc.get("final_due_at"))
+        if ts is None:
+            return ""
+        try:
+            local_ts = ts.astimezone(tz)
+            return f"{local_ts.strftime('%b')} {local_ts.day}"
+        except Exception:
+            return ""
+
+    def _cycle_leaders(c_subs: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+        rows: list[tuple[int, str, dict[str, Any]]] = []
+        for s in c_subs:
+            nk = str(s.get("node_key") or "")
+            if nk not in visible_node_keys:
+                continue
+            meta = node_meta_by_key.get(nk) or {}
+            dep = int(meta.get("layer_depth") or 0)
+            if dep > min_depth + 1:
+                continue
+            call_v = _submission_primary_call(s, primary_call_category)
+            if call_v is None:
+                continue
+            nm = str(node_display_by_key.get(nk) or nk)
+            rows.append((
+                dep,
+                nm.lower(),
+                {
+                    "node_key": nk,
+                    "name": nm,
+                    "role": str(meta.get("layer_label") or ""),
+                    "call": _r2(call_v),
+                    "worst": _r2(_dec_opt(s.get("commit_amount"))),
+                    "best": _r2(_dec_opt(s.get("best_case_amount"))),
+                    "rationale": str(s.get("rationale") or "").strip()[:180],
+                },
+            ))
+        rows.sort(key=lambda x: (x[0], x[1]))
+        return [r[2] for r in rows[:8]]
+
+    def _build_cycle_point(cyc: Mapping[str, Any], fp_target: str, is_active: bool) -> dict[str, Any]:
+        cid = str(cyc.get("cycle_id") or "")
+        ck = str(cyc.get("cycle_key") or "")
+        wk_idx = int(cyc.get("cycle_week_index") or 1)
+        st = str(cyc.get("status") or "open").lower()
+        is_live_open = is_active and st != "locked"
+        meta = cyc.get("metadata") if isinstance(cyc.get("metadata"), Mapping) else {}
+        snap = meta.get("snapshot") if isinstance(meta.get("snapshot"), Mapping) else {}
+        c_subs = subs_by_cycle.get(cid, [])
+        root_subs = [s for s in c_subs if str(s.get("node_key") or "") in root_node_keys]
+        vis_subs = [s for s in c_subs if str(s.get("node_key") or "") in visible_node_keys]
+
+        if is_live_open:
+            won_d: Decimal | None = live_won
+            open_d: Decimal | None = live_open_pipeline
+            quota_d: Decimal | None = live_quota
+            call_d: Decimal | None = live_call
+            wc_d: Decimal | None = live_wc
+            bc_d: Decimal | None = live_bc
+            p50_d: Decimal | None = live_p50
+            sub_cnt = live_sub_cnt
+            tot_cnt = live_tot_cnt
+        else:
+            quota_d = (_dec_opt(snap.get("quota")) if is_org_scope else None) or (live_quota if fp_target == fiscal_period else None)
+            won_d = _dec_opt(snap.get("closed_won_qtd")) if is_org_scope else None
+            if won_d is None and is_org_scope and cyc.get("closed_won_at_lock") is not None:
+                won_d = _dec_opt(cyc.get("closed_won_at_lock"))
+            if won_d is None and root_subs:
+                won_d = sum((_dec(s.get("closed_won_qtd")) for s in root_subs), ZERO)
+
+            open_d = _dec_opt(snap.get("open_pipeline")) if is_org_scope else None
+            if (won_d is None or open_d is None) and pit_metrics_fn is not None:
+                ts = parse_timestamp(cyc.get("locked_at")) or parse_timestamp(cyc.get("final_due_at"))
+                if ts is not None:
+                    pit = pit_metrics_fn(ts, fp_target)
+                    if pit is not None:
+                        if won_d is None:
+                            won_d = pit[0]
+                        if open_d is None:
+                            open_d = pit[1]
+
+            call_d = _dec_opt(snap.get("human_call")) if is_org_scope else None
+            wc_d = _dec_opt(snap.get("worst_case")) if is_org_scope else None
+            bc_d = _dec_opt(snap.get("best_case")) if is_org_scope else None
+            if call_d is None and root_subs:
+                call_d = sum((_submission_primary_call(s, primary_call_category) or ZERO for s in root_subs), ZERO)
+            if wc_d is None and root_subs:
+                wc_d = sum((_dec_opt(s.get("commit_amount")) or ZERO for s in root_subs), ZERO)
+            if bc_d is None and root_subs:
+                bc_d = sum((_dec_opt(s.get("best_case_amount")) or ZERO for s in root_subs), ZERO)
+
+            p50_d = _dec_opt(snap.get("model_p50")) if is_org_scope else None
+            sub_cnt = int(snap.get("submitted_count")) if (is_org_scope and snap.get("submitted_count") is not None) else len(vis_subs)
+            tot_cnt = int(snap.get("total_count")) if (is_org_scope and snap.get("total_count") is not None) else live_tot_cnt
+
+        cov = _dec_opt(snap.get("coverage_ratio")) if (not is_live_open and is_org_scope and snap.get("coverage_ratio") is not None) else None
+        cov_f = float(cov.quantize(TWO_DP, rounding=ROUND_HALF_UP)) if cov is not None else _cov_of(open_d, won_d, quota_d)
+
+        return {
+            "cycle_key": ck,
+            "cycle_label": str(cyc.get("cycle_label") or f"Week {wk_idx}"),
+            "week_index": wk_idx,
+            "status": st,
+            "is_current": is_active,
+            "date_label": _cycle_date_label(cyc, is_live_open),
+            "won": _r2(won_d),
+            "open_pipeline": _r2(open_d),
+            "quota": _r2(quota_d),
+            "won_pct": _pct_of(won_d, quota_d),
+            "coverage_ratio": cov_f,
+            "human_call": _r2(call_d),
+            "worst_case": _r2(wc_d),
+            "best_case": _r2(bc_d),
+            "call_pct": _pct_of(call_d, quota_d),
+            "model_p50": _r2(p50_d),
+            "wow_delta": None,
+            "submitted_count": sub_cnt,
+            "total_count": tot_cnt,
+            "leaders": _cycle_leaders(c_subs),
+        }
+
+    q_cycles = sorted(
+        [c for c in cycles if str(c.get("fiscal_period") or "") == fiscal_period],
+        key=lambda c: (int(c.get("cycle_week_index") or 0), str(c.get("cycle_key") or "")),
+    )
+
+    weeks: list[dict[str, Any]] = []
+    seen_active = False
+    for cyc in q_cycles:
+        ck = str(cyc.get("cycle_key") or "")
+        is_act = bool(active_cycle_key and ck == active_cycle_key)
+        if is_act:
+            seen_active = True
+        weeks.append(_build_cycle_point(cyc, fiscal_period, is_act))
+
+    if active_cycle_key and not seen_active:
+        act_wk = int(call_brief.get("cycle_week_index") or 1)
+        synth = {
+            "cycle_id": "",
+            "cycle_key": active_cycle_key,
+            "cycle_label": str(call_brief.get("cycle_label") or f"Week {act_wk}"),
+            "cycle_week_index": act_wk,
+            "status": str(call_brief.get("cycle_status") or "open"),
+            "final_due_at": call_brief.get("final_due_at"),
+            "metadata": {},
+        }
+        weeks.append(_build_cycle_point(synth, fiscal_period, True))
+        weeks.sort(key=lambda r: (int(r["week_index"]), str(r["cycle_key"])))
+
+    prev_call_d: Decimal | None = None
+    for row in weeks:
+        cur_c = _dec_opt(row.get("human_call"))
+        if cur_c is not None:
+            if prev_call_d is not None:
+                row["wow_delta"] = _r2(cur_c - prev_call_d)
+            prev_call_d = cur_c
+
+    # Same-time prior-quarter benchmark (matching week_index within ±1 week)
+    prior_same_week: dict[str, Any] | None = None
+    try:
+        q_start, _ = period_bounds(fiscal_period, fy_start_month=fy_start_month)
+        prev_fp = fiscal_quarter_label(q_start - timedelta(days=1), fy_start_month=fy_start_month)
+        cur_wk_idx = int(call_brief.get("cycle_week_index") or (weeks[-1]["week_index"] if weeks else 0))
+        prev_cycles = [
+            c for c in cycles
+            if str(c.get("fiscal_period") or "") == prev_fp and str(c.get("status") or "").lower() == "locked"
+        ]
+        if prev_cycles and cur_wk_idx > 0:
+            best_c = min(
+                prev_cycles,
+                key=lambda c: abs(int(c.get("cycle_week_index") or 0) - cur_wk_idx),
+            )
+            if abs(int(best_c.get("cycle_week_index") or 0) - cur_wk_idx) <= 1:
+                pt = _build_cycle_point(best_c, prev_fp, False)
+                if pt["won"] is not None or pt["human_call"] is not None:
+                    prior_same_week = {
+                        "fiscal_period": prev_fp,
+                        "week_index": pt["week_index"],
+                        "cycle_label": pt["cycle_label"],
+                        "won": pt["won"],
+                        "quota": pt["quota"],
+                        "won_pct": pt["won_pct"],
+                        "open_pipeline": pt["open_pipeline"],
+                        "coverage_ratio": pt["coverage_ratio"],
+                        "human_call": pt["human_call"],
+                        "call_pct": pt["call_pct"],
+                        "model_p50": pt["model_p50"],
+                    }
+    except Exception:
+        prior_same_week = None
+
+    return weeks, prior_same_week
