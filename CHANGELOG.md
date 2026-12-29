@@ -4,6 +4,15 @@ All notable changes to **ForkOps Core** (`forkops-core`) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.3] - 2026-12-29
+
+### Changed & Improved
+
+- **3-Handle Draggable Forecast Range & Focused Edit Screen (`ui/shared/forecast-surface.js`, `ui/design-system/forecast-surface.css`, `ui/dist/*`)**
+  - Made the left and right endcap grips (`Worst Case` and `Best Case`) on the One Scale Forecast bench directly draggable in Edit mode alongside the center `Forecast (50/50)` dot, clamping live to `0 <= Worst <= Forecast <= Best`, expanding smoothly beyond the visible right edge with automatic rescale on release, highlighting the active numeric input field while dragging, and adding keyboard slider controls (`role="slider"`).
+  - Anchored `Cancel` and `Update forecast` (`Submit forecast` / `Save adjustment`) in the top-right slot of the One Scale card (matching the `Edit forecast` CTA slot on home/detail views, stacking cleanly on `<= 440px` mobile screens with zero header wrap).
+  - Streamlined the forecast Edit screen to a single focused view (One Scale card + optional `Rationale`), removing the Deal Verdicts and Field Note blocks from forecast submission while keeping leader verdict-only (`Log verdict`) mode intact.
+
 ## [1.7.2] - 2026-12-29
 
 ### Changed & Improved
