@@ -4,6 +4,21 @@ All notable changes to **ForkOps Core** (`forkops-core`) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.0] - 2026-12-28
+
+### Added & Changed
+
+- **Two Official Packages (`sales_analytics@v1` & `sales_forecast@v1`)**
+  - Narrowed ForkOps Core's official package suite strictly to two packages: **`sales_analytics@v1`** (*Sales Analytics*, renamed from `revenue_pulse@v1`, preserving all ForkOps 07 §9 golden acceptance pins) and **`sales_forecast@v1`** (*Sales Forecast*, unifying N-layer human forecast roll-ups, Empirical Bayes stage+slip ML forecasts, and live weekly call orchestration into a single unified package).
+  - Retired the legacy split packages (`revenue_pulse`, `human_forecast`, `ml_forecast`, `forecast_call`) and removed all "Coming soon" roadmap placeholders across the MCP catalog, CLI, unified SEP-1865 UI switcher, and docs. Read ABI v1.0 (`forkops_query.v_*`) remains strictly untouched.
+- **Production v1 Sales Forecast Workflow (`packages/sales_forecast/`, `src/forkops_core/mcp/forecast_service.py`, `ui/shared/forecast-surface.js`)**
+  - **2-Step F-02 Confirmation UX (P0-1):** Added inline confirmation flows in the unified SEP-1865 UI for `lock`, `configure`, and `nudge` (`dry_run: false`) consuming server-issued single-use `confirmation_token`s.
+  - **Automatic Post-Lock Week Rollover & Period/Cycle Switcher (P0-2, P1-1):** Locking Week N automatically rolls open Week N+1 with locked Week N preserved as `prior_cycle`, while `available_periods` / `available_cycles` and `cycle_key` selection allow viewing historical quarters and locked weeks cleanly.
+  - **Automated Weekly Cadence Worker & Least-Privilege Grants (P0-3):** Wired `run_forecast_cadence_pass` into `forkops_core.connectors.sync.schedule` (`FORKOPS_CADENCE_ENABLED`, default `true`, 15-minute throttle, fault-isolated from CRM sync), enforced `SET LOCAL forkops.team_id` per transaction, and added additive migration `sql/0008_worker_forecast_cadence.sql` granting `forkops_worker` least-privilege access under `NOBYPASSRLS` + `FORCE ROW LEVEL SECURITY`.
+  - **Day-1 Unconfigured Onboarding (P0-4):** Added owner setup CTA (`Set up team & schedule`) for `auto_derived` workspaces and automatic default 2-layer program bootstrap on first owner `submit` or `link_thread`.
+  - **Full RBAC Parity (P0-5):** Enabled `member` managers/reps to submit forecasts and link Claude threads, enabled `member` managers to nudge direct-report subtrees under `_require_cap(actor, "run")`, kept `viewer` strictly read-only across all tiers, and kept `configure` / `lock` strictly owner-only.
+  - **Interactive Call Decisions Ledger, Adaptive SMB Floor, Global Timezones & Bitemporal Bridge (P1-2..P1-5):** Added stable `action_id`s with non-destructive `call_actions` / `field_insights` merging and inline `open ↔ done` toggling; added adaptive SMB deal floor (`min($25K, 0.5 × median)` when unset); expanded setup UI to 18 global IANA timezones preserving custom saved zones; and wired bitemporal `deal_versions_as_of` into the What-Moved bridge (`basis = "deal_timeline"`) so mid-week deleted deals reconcile accurately.
+
 ## [1.6.1] - 2026-12-25
 
 ### Security & Hardening
