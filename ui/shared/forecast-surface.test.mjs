@@ -347,13 +347,16 @@ test('Edit flow validates ordering & verdict, handles Cancel vs dirty Discard, s
   assert.equal(calls[0].arguments.payload.expected_version, 0);
   assert.equal(calls[0].arguments.payload.most_likely_amount, 120000);
   assert.equal(calls[0].arguments.payload.deal_verdicts, undefined);
-  assert(host.querySelector('#fo-fc-err').textContent.includes('Version conflict'));
-  assert(host.querySelector('[data-go="refresh"]'), 'Version conflict must surface Refresh now');
+  assert(host.querySelector('.confirm-card'), 'Version conflict must render calm conflict card');
+  assert(host.querySelector('.confirm-card b').textContent.includes('Forecast updated elsewhere'));
+  assert(host.querySelector('[data-go="load_latest"]'), 'Version conflict must surface Load latest');
+  assert(host.querySelector('[data-go="save_force"]'), 'Version conflict must surface Save anyway');
 
-  // Successful save transitions to Saved confirmation and triggers background refresh
+  // 1-click Save anyway sends parsed current version (1), transitions to Saved confirmation, and triggers background refresh
   shouldConflict = false;
-  host.querySelector('[data-go="save"]').click();
+  host.querySelector('[data-go="save_force"]').click();
   await new Promise(r => setTimeout(r, 10));
+  assert.equal(calls.at(-1).arguments.payload.expected_version, 1);
   assert.equal(host.querySelector('h2').textContent, 'Adjustment saved.');
   assert.equal(refreshed, 1);
 
@@ -2812,4 +2815,130 @@ test('Edit forecast One Scale bench supports dragging Worst Case and Best Case e
   assert.equal(n2.value, '7190');
 
   ctrl.destroy();
+});
+
+test('Stale replayed sessions auto-sync DB-only on mount, consecutive saves bump local version, and conflict card offers Load latest & 1-click Save anyway', async () => {
+  const mkNodePayload = (ver, ml, genAt = null, withFresh = false) => {
+    const p = makeForecastCallPayload('org');
+    p.datasets.agenda_queue.rows[0] = {
+      ...p.datasets.agenda_queue.rows[0],
+      node_key: 'exec_cro',
+      display_name: 'Dana Voss · CRO',
+      quota: 4000000, closed_won_qtd: 2040000, commit_amount: 3570000, most_likely_amount: ml, best_case_amount: 5014000,
+      human_call: ml, model_p50: 3910000, submission_status: 'submitted_on_time', has_submission: true, submission_version: ver,
+    };
+    p.datasets.call_brief.rows[0].actor_node_key = 'exec_cro';
+    if (genAt) p.generated_at = genAt;
+    if (withFresh) p.freshness = { status: 'idle', last_poll_at: '2026-12-29T12:00:00Z' };
+    return p;
+  };
+
+  // 1. Stale replayed session (generated_at > 30s ago) silently syncs DB-only (force: false) on mount and updates to v3 ($4.21M)
+  const d1 = makeDom();
+  const refOpts1 = [];
+  const stale = mkNodePayload(2, 4300000, new Date(Date.now() - 120_000).toISOString());
+  const latest = mkNodePayload(3, 4213000, new Date().toISOString());
+  const c1 = renderForecastSurface(d1.doc, d1.host, stale, {
+    refreshPackage: async opts => { refOpts1.push(opts); return latest; },
+  });
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(refOpts1.length, 1);
+  assert.equal(refOpts1[0].force, false, 'Stale-session auto-sync must be DB-only (no HubSpot CRM sync)');
+  assert.equal(d1.host.querySelector('.cap-hero').textContent, '$4.21M');
+  c1.destroy();
+
+  // 2. Fresh payload (< 30s old) does NOT fire a redundant refresh on mount; pre-v1.7.4 payload (autoSync + freshness, no generated_at) DOES sync
+  const d2 = makeDom();
+  let freshCalls = 0;
+  const c2 = renderForecastSurface(d2.doc, d2.host, mkNodePayload(3, 4213000, new Date().toISOString()), {
+    autoSync: true,
+    refreshPackage: async () => { freshCalls++; return latest; },
+  });
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(freshCalls, 0);
+  c2.destroy();
+
+  const d2b = makeDom();
+  let legacyCalls = 0;
+  const c2b = renderForecastSurface(d2b.doc, d2b.host, mkNodePayload(2, 4300000, null, true), {
+    autoSync: true,
+    refreshPackage: async opts => { legacyCalls++; assert.equal(opts.force, false); return latest; },
+  });
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(legacyCalls, 1, 'Pre-v1.7.4 replayed session with freshness must auto-sync on mount');
+  assert.equal(d2b.host.querySelector('.cap-hero').textContent, '$4.21M');
+  c2b.destroy();
+
+  // 3. Consecutive saves bump n.ver locally immediately (v2 -> v3 -> Edit again -> v4) without waiting for background sync
+  const d3 = makeDom();
+  const subCalls = [];
+  let serverVer = 2;
+  const c3 = renderForecastSurface(d3.doc, d3.host, mkNodePayload(2, 4300000, new Date().toISOString()), {
+    callServerTool: async req => {
+      subCalls.push(req);
+      assert.equal(req.arguments.payload.expected_version, serverVer);
+      serverVer++;
+      return { isError: false, content: [{ type: 'text', text: JSON.stringify({ status: 'submitted', version: serverVer }) }] };
+    },
+    refreshPackage: () => new Promise(() => {}), // background sync never resolves
+  });
+  d3.host.querySelector('[data-go="edit:exec_cro"]').click();
+  d3.host.querySelector('[data-go="save"]').click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(d3.host.querySelector('h2').textContent, 'Your call is in.');
+  d3.host.querySelector('[data-go="edit:exec_cro"]').click();
+  d3.host.querySelector('[data-go="save"]').click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(subCalls.length, 2);
+  assert.equal(subCalls[0].arguments.payload.expected_version, 2);
+  assert.equal(subCalls[1].arguments.payload.expected_version, 3);
+  assert.equal(d3.host.querySelector('h2').textContent, 'Your call is in.');
+  c3.destroy();
+
+  // 4. Version conflict formats backend most_likely cleanly ($4.21M), Load latest does DB-only refresh (force: false), and Save anyway retries with current version
+  const d4 = makeDom();
+  const calls4 = [], refs4 = [];
+  let conflictOnce = true;
+  const c4 = renderForecastSurface(d4.doc, d4.host, mkNodePayload(2, 4300000, new Date().toISOString()), {
+    callServerTool: async req => {
+      calls4.push(req);
+      if (conflictOnce) {
+        conflictOnce = false;
+        return {
+          isError: true,
+          content: [{ type: 'text', text: "Error executing tool manage_forecast: Forecast version conflict on node 'exec_cro': expected version 2, current version is 3 (most_likely=4213000.0). Refresh before saving." }],
+        };
+      }
+      return { isError: false, content: [{ type: 'text', text: JSON.stringify({ status: 'submitted', version: 4 }) }] };
+    },
+    refreshPackage: async opts => { refs4.push(opts); return latest; },
+  });
+  d4.host.querySelector('[data-go="edit:exec_cro"]').click();
+  const n1 = d4.host.querySelector('[name="n1"]');
+  n1.value = '4400'; n1.dispatchEvent(new d4.window.Event('input', { bubbles: true }));
+  d4.host.querySelector('[data-go="save"]').click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(d4.host.querySelector('#fo-fc-err').textContent, 'Latest saved call is $4.21M.');
+  assert.equal(d4.host.querySelector('[name="n1"]').value, '4400', 'Draft preserved on conflict');
+
+  // Test Save anyway retries with expected_version 3 and preserves $4.40M draft
+  d4.host.querySelector('[data-go="save_force"]').click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(calls4.length, 2);
+  assert.equal(calls4[1].arguments.payload.expected_version, 3);
+  assert.equal(calls4[1].arguments.payload.most_likely_amount, 4400000);
+  assert.equal(d4.host.querySelector('h2').textContent, 'Your call is in.');
+
+  // Trigger another conflict and verify Load latest uses force: false and loads $4.21M cleanly
+  d4.host.querySelector('[data-go="edit:exec_cro"]').click();
+  conflictOnce = true;
+  d4.host.querySelector('[data-go="save"]').click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.ok(d4.host.querySelector('[data-go="load_latest"]'));
+  d4.host.querySelector('[data-go="load_latest"]').click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(refs4.at(-1).force, false, 'Load latest must not trigger HubSpot CRM refresh');
+  assert.equal(d4.host.querySelector('[name="n1"]').value, '4213', 'Load latest populates server $4.213M cleanly');
+  assert.equal(d4.host.querySelector('.confirm-card'), null);
+  c4.destroy();
 });

@@ -2304,6 +2304,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
         sendMessage: hasMsg() ? (prompt) => sendChatPrompt(prompt) : undefined,
         updateModelContext: actions.updateModelContext,
         refreshPackage: hasTool() && payload.package.preview !== true ? refreshForecastPayload : undefined,
+        autoSync: payload.is_demo !== true && payload.demo_public !== true,
         selectPackage: typeof actions.selectPackage === T_FN ? actions.selectPackage : undefined,
         openLibrary: typeof actions.openLibrary === T_FN ? actions.openLibrary : undefined,
         openManage: canManagePackage(payload.package) ? () => openManageDrawer('people') : undefined,

@@ -12,7 +12,6 @@ const DEF_CLB = [K_WC, K_MLY, K_BC];
 const CLB_PRE = [DEF_CLB, [K_WC, K_CMT, K_BC], [K_CMT, K_MLY, K_BC]];
 const CODE_VERDICT = { bestcase: K_BC, omitted: 'Omit' };
 VERDICTS.forEach(v => { CODE_VERDICT[v.toLowerCase().replace(' ', '_')] = v; });
-const INSIGHT_TAGS = ['general', 'competitor', 'pricing', 'product', 'timing'];
 const PRESETS = ['Current', 'Reps → Founder', 'Reps → Managers → CRO'];
 const WDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const CH = ['Email', 'Text'];
@@ -283,8 +282,8 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
   const isHome = () => scr === K_HM || (scr === K_MD && !m.an);
   let scr = viewScr(actions.initialView || initialPayload?.view_id || initialPayload?.package?.active_view), inM = scr === K_MD || scr === K_SG;
   let sc = 0, stack = [], mKey = m.ak, eKey = null, lastSv = null;
-  const saved = {};
-  let dr = {}, vds = {}, dIdx = 0, iTag = K_GN, nFlt = 'all', dirty = false, busy = false, err = '', errC = false;
+  const saved = {}, sy = { at: Date.now(), q: 0, b: 0, ev: null, c: null, g: Date.parse(initialPayload?.generated_at || '') };
+  let dr = {}, vds = {}, dIdx = 0, nFlt = 'all', dirty = false, busy = false, err = '';
   let ch = 0, nKey = m.os[0]?.k || m.top?.k || '', copied = false, nMsg = '', nOk = true;
   let comp = '', lTrig = '', dead = false, thInp = m.th || '';
   let sd = null, notice = '', sQ = '', rFlt = 0, rSort = 0, lFlt = 0, rScp = null, rExp = {}, exp = {};
@@ -356,9 +355,9 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
   const unmap = d => { const u = new Set(ok(d.ns.map(x => lo(x.em)))); return m.hr.filter(r => r.email && !u.has(lo(r.email))); };
   const recs = () => (m.os.length ? [...m.os].sort((a, b) => b.ov - a.ov) : (m.top && m.top.k !== m.ak ? [m.top] : []));
   const nRec = () => { const rs = recs(); return [rs, rs.find(r => r.k === nKey) || rs[0]]; };
-  const clr = () => { err = ''; errC = false; };
+  const clr = () => { err = ''; sy.c = null; };
   const errP = (all = false, x = null) => (all || err ? h('p', 'msg bad', { role: 'alert', id: 'fo-fc-err' }, err, x && ' ', x) : null);
-  const clrErr = () => { if (err) { err = ''; const e = qs('#fo-fc-err'); if (e) tx(e, ''); } }, mkD = () => { dirty = true; clrErr(); };
+  const clrErr = () => { if (err && !sy.c) { err = ''; const e = qs('#fo-fc-err'); if (e) tx(e, ''); } }, mkD = () => { dirty = true; clrErr(); };
   const cancelB = (g = K_BK) => sAct(g, 'Cancel', '', '', dis());
   const pageLbl = s => (s === K_HM ? LBL_SF : (PAGES[s] || cap(s)));
   const push = tr => stack.push([scr, mKey, inM, sc, rScp, rFlt, tr, pageLbl(scr)]);
@@ -1153,15 +1152,14 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         : [d.v && nt(`Verdict: ${d.v}${d.vn ? ` — ${d.vn}` : ''}`)]));
   }
 
-  const startEd = nk => {
+  const startEd = (nk, freshOnly = false) => {
     const n = by(nk) || m.an;
     if (!n) return;
-    eKey = n.k; dIdx = 0;
-    const sn = saved[n.k], fi = n.ins[0];
-    dr = sn ? { ...sn } : { n0: toK(n.cs[0]), n1: toK(n.ml), n2: toK(n.cs[2]), note: n.nt || '', insight: fi?.note || '' };
+    eKey = n.k; sy.ev = n.ver; dIdx = 0;
+    const sn = !freshOnly && saved[n.k]?.ver === n.ver ? saved[n.k] : null;
+    dr = sn ? { ...sn } : { n0: toK(n.cs[0]), n1: toK(n.ml), n2: toK(n.cs[2]), note: n.nt || '' };
     vds = {};
     edOf(n).forEach(d => { const sv = sn?.vs?.[d.id]; vds[d.id] = sv ? { ...sv } : { v: d.v || '', why: d.vn || '', dirty: false }; });
-    iTag = sn ? (sn.tg || K_GN) : (fi?.tag || K_GN);
     dirty = false; clr();
   }
 
@@ -1507,21 +1505,27 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       const [pn, seg] = spN(n, n.rl);
       const saveLbl = busy ? K_SV : (own ? (n.sub ? 'Update forecast' : 'Submit forecast') : (vO ? 'Save verdict' : 'Save adjustment'));
       const saveB = btn('save', `act ${K_PR}`, dis(), saveLbl);
+      const confCard = sy.c ? D('confirm-card',
+        D('confirm-body', B('Forecast updated elsewhere'),
+          h('p', '', { role: 'alert', id: 'fo-fc-err' }, sy.c.ml != null ? `Latest saved call is ${$c(sy.c.ml)}.` : 'A newer call was saved elsewhere.')),
+        D('confirm-acts', refP && sAct('load_latest', 'Load latest', K_RS, '', dis()), btn('save_force', `act ${K_PR}`, dis(), busy ? K_SV : 'Save anyway'))) : null;
       if (!vO) {
         return D0(
           avHd(n, own ? 'Your forecast' : `Your read on ${pn}`,
             own ? `${seg || n.rl} · ${n.fb && !n.sub ? `Starting from ${n.ru ? 'team sum' : 'closed won'}` : n.sl}` : `${seg || n.rl} · ${n.sl}`),
+          confCard,
           stNote(n),
-          buildBenchCard(n, true, saveB, { cta: D('cap-acts', cancelB('cancel'), saveB) }),
+          buildBenchCard(n, true, saveB, { cta: D('cap-acts', cancelB('cancel'), !sy.c && saveB) }),
           S('field-lbl', 'Rationale'),
           inp(K_NT, dr.note, 'Rationale (optional)', 240),
-          errP(true, errC && refP && sAct('refresh', 'Refresh now', K_RS)));
+          !sy.c && errP(true));
       }
       return D0(
         avHd(n, 'Your verdict', 'Rep’s call stays intact.'),
+        confCard,
         td && rDeal(td, true, vds[td.id], ed),
-        errP(true, errC && refP && sAct('refresh', 'Refresh now', K_RS)),
-        A(cancelB('cancel'), saveB));
+        !sy.c && errP(true),
+        A(cancelB('cancel'), !sy.c && saveB));
     },
     saved() {
       const k = lastSv || eKey || m.ak, z = saved[k], n = by(k) || m.an;
@@ -1791,21 +1795,27 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
   const reset = (tm = null) => { const hS = tm === true || (tm !== false && !m.an) ? K_MD : K_HM; stack = []; inM = hS === K_MD; sc = 0; scr = hS; mKey = m.ak; rScp = null; rFlt = 0; rExp = {}; dirty = false; pendC = null; clr(); };
   const pop = () => { const p = stack.pop(); pendC = null; if (!p) return reset(); [scr, mKey, inM, sc, rScp, rFlt, lTrig] = p; clr(); };
 
-  const sync = async (force = false, scenario, nextParams = null, keyTag = '') => {
+  const sync = async (force = false, scenario, nextParams = null, keyTag = '', reloadEd = false) => {
     if (!refP) return;
-    const hasS = scenario !== undefined, hasP = nextParams !== null;
-    if (hasS || hasP) { if (busy) return; busy = true; loadKey = keyTag || scenario || ''; clr(); paint(); }
+    const hasS = scenario !== undefined, hasP = nextParams !== null, vis = hasS || hasP || reloadEd, silent = !force && !vis;
+    if (silent && sy.b) return;
+    if (vis) { if (busy) return; busy = true; loadKey = keyTag || scenario || ''; clr(); paint(); }
+    const seq = ++sy.q;
+    sy.b = 1;
     try {
-      const np = await refP({ force, silent: !force && !hasS && !hasP, ...(hasS ? { scenario } : {}), ...(hasP ? { params: nextParams } : {}) });
-      if (hasS || hasP) { busy = false; loadKey = ''; }
-      if (np && !dead) {
+      const np = await refP({ force, silent, ...(hasS ? { scenario } : {}), ...(hasP ? { params: nextParams } : {}) });
+      if (seq === sy.q) sy.b = 0;
+      if (vis) { busy = false; loadKey = ''; }
+      if (np && !dead && seq === sy.q) {
+        sy.at = Date.now();
         m = bM(np);
         if (hasS || hasP) reset(inM);
-        else if (force && scr === K_ED && eKey) startEd(eKey);
-        paint(hasS || hasP);
-      } else if (hasS || hasP) paint();
+        else if (scr === K_ED && eKey && (force || reloadEd || !dirty)) startEd(eKey, true);
+        paint(vis);
+      } else if (vis && !dead) paint();
     } catch (e) {
-      if (hasS || hasP) { busy = false; loadKey = ''; err = errDetail(e, hasP ? 'Could not switch period.' : 'Could not switch scenario.'); paint(); }
+      if (seq === sy.q) sy.b = 0;
+      if (vis && !dead) { busy = false; loadKey = ''; err = errDetail(e, hasP ? 'Could not switch period.' : (hasS ? 'Could not switch scenario.' : 'Could not refresh forecast.')); paint(); }
     }
   };
 
@@ -1819,7 +1829,12 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       busy = false;
       return r || { ok: true };
     } catch (e) {
-      busy = false; err = errDetail(e, fb); errC = /version conflict|expected version/i.test(err); paint(); return false;
+      busy = false; err = errDetail(e, fb);
+      if (/version conflict|expected version/i.test(err)) {
+        const vm = /(?:current(?:\s+version)?(?:\s+is)?|version\s+is)\s+(\d+)/i.exec(err), mm = /most_likely=([0-9]+(?:\.[0-9]+)?)/i.exec(err);
+        sy.c = { ver: vm ? +vm[1] : null, ml: mm ? +mm[1] : null };
+      }
+      paint(!!sy.c); return false;
     }
   };
 
@@ -1890,7 +1905,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     paint(); void sync();
   };
 
-  const subEdit = async () => {
+  const subEdit = async (forceVer = null) => {
     if (busy) return;
     const n = by(eKey);
     if (!n) return;
@@ -1911,16 +1926,21 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       if (needV) { const ni = ed.indexOf(needV); if (ni !== -1 && ni !== dIdx) { dIdx = ni; paint(); } return fail(`Pick a verdict for ${needV.t}.`, '[role="radio"]'); }
       chD.forEach(d => { const v = vds[d.id], w = str(v.why); oV.push({ hubspot_id: d.id, category: lo(v.v).replace(' ', '_'), ...(w ? { note: w } : {}) }); sv.push({ t: d.t, v: v.v, w }); });
     }
-    if (!await write('submit', {
-      node_key: n.k, submission_kind: own ? 'submission' : 'assessment', expected_version: n.ver, ...cyc(),
+    const res = await write('submit', {
+      node_key: n.k, submission_kind: own ? 'submission' : 'assessment', expected_version: forceVer != null ? forceVer : (sy.ev ?? n.ver), ...cyc(),
       ...(!vO ? { commit_amount: c, most_likely_amount: ml, best_case_amount: bc } : {}),
       ...(dr.note ? { rationale: str(dr.note) } : {}), ...(oV.length ? { deal_verdicts: oV } : {}),
-    }, 'Save failed.')) return;
+    }, 'Save failed.');
+    if (!res) return;
+    const nv = numOpt(res.version ?? res.submission_version);
+    if (nv != null) n.ver = max(0, round(nv));
+    sy.ev = n.ver;
+    if (!vO) { n.cs = [c, ml, bc]; n.ml = ml; n.sub = true; n.fb = false; n.nt = str(dr.note); }
     const vs = {};
     for (const k in vds) vs[k] = { ...vds[k] };
     lastSv = n.k;
-    saved[n.k] = { ...dr, vs, sv, v: sv.length > 1 ? `${sv.length} verdicts` : (sv[0]?.v || ''), tg: iTag };
-    dirty = false; stack = []; scr = K_SV2; paint(true);
+    saved[n.k] = { ...dr, ver: n.ver, vs, sv, v: sv.length > 1 ? `${sv.length} verdicts` : (sv[0]?.v || '') };
+    dirty = false; stack = []; scr = K_SV2; sy.b = 0; sy.q++; paint(true);
     void sync();
   };
 
@@ -1978,11 +1998,10 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     if (!canOrgW() && /^(?:seal|lock|setup_schedule|save_setup|saddmgr|saddrep|saddall|srm)$/.test(a)) return;
     if (a === K_ST && !canTeam()) return;
     if (/^(?:nall|oddsall|sunmapall|sallnodes|accall|ledall|wonall)$/.test(a)) { exp[a] = 1; return paint(); }
-    const pm = /^(vote|itag|rflt|rsort|lflt|nflt|spreset|channel|target)(\d+)$/.exec(a);
+    const pm = /^(vote|rflt|rsort|lflt|nflt|spreset|channel|target)(\d+)$/.exec(a);
     if (pm) {
       const k = pm[1], i = +pm[2];
       if (k === 'vote') { const d = curD(); if (d) vds[d.id] = { ...(vds[d.id] || { why: '' }), v: VERDICTS[i] || '', dirty: true }; dirty = true; err = ''; }
-      else if (k === 'itag') { iTag = INSIGHT_TAGS[i] || K_GN; dirty = true; }
       else if (k === 'rflt') rFlt = i;
       else if (k === 'rsort') rSort = i;
       else if (k === 'lflt') { lFlt = i; exp.ledall = 0; }
@@ -1995,8 +2014,19 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       const toAsk = txt => { comp = txt; push(key); scr = 'ask'; return paint(true); };
       const actMap = {
         open_url: () => { const u = safeHubSpotUrl(g); if (u) openL?.(u); },
-        save: subEdit, save_setup: subSetup, save_thread: subThread, act_add: addCallAction, seal: subLock,
-        refresh: () => sync(true), scn: () => sync(false, g),
+        save: () => subEdit(),
+        save_force: async () => {
+          if (busy) return;
+          let v = sy.c?.ver;
+          if (v == null && refP) {
+            busy = true; paint();
+            try { const np = await refP({ force: false, silent: true }); if (np && !dead) { sy.at = Date.now(); m = bM(np); v = by(eKey)?.ver ?? null; } } catch {}
+            busy = false;
+          }
+          await subEdit(v);
+        },
+        save_setup: subSetup, save_thread: subThread, act_add: addCallAction, seal: subLock,
+        refresh: () => sync(true), load_latest: () => sync(false, undefined, null, '', true), scn: () => sync(false, g),
         pick_p: () => sync(false, undefined, { period: g, cycle_key: null }, `p:${g}`),
         pick_c: () => sync(false, undefined, { period: m.pr, cycle_key: g }, `c:${g}`),
         flow: () => { const f0 = SUITE_FLOWS.find(x => x[0] === g); openFlow(g, f0 ? f0[1] : g); },
@@ -2063,7 +2093,10 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       if (cu && cu.k !== m.ak && (cu.ov || cu.st)) nKey = cu.k;
     }
     else if (a === 'ask') comp = m.ht;
-    else if (a === K_ED) startEd(g || m.top?.k || m.ak);
+    else if (a === K_ED) {
+      startEd(g || m.top?.k || m.ak);
+      if (refP && !m.demo && (actions.autoSync || Number.isFinite(sy.g)) && Date.now() - sy.at > 30_000) void sync(false);
+    }
     else if (a === 'thread') { thInp = m.th || ''; err = ''; }
     notice = ''; scr = a; paint(f);
   }
@@ -2150,9 +2183,12 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     else nx.focus?.();
   };
 
+  const onVis = () => {
+    if (!dead && refP && !m.demo && !busy && !dirty && scr !== K_ED && document.visibilityState === 'visible' && Date.now() - sy.at > 30_000) void sync(false);
+  };
   const evs = op => {
     [['click', onClick], ['input', onInput], ['change', onInput]].forEach(([t, fn]) => root[`${op}EventListener`](t, fn));
-    [[K_KDN, onKey], [K_PDN, onOutMl, true], [K_FIN, onOutMl, true]].forEach(([t, fn, c]) => document[`${op}EventListener`](t, fn, c));
+    [[K_KDN, onKey], [K_PDN, onOutMl, true], [K_FIN, onOutMl, true], ['visibilitychange', onVis]].forEach(([t, fn, c]) => document[`${op}EventListener`](t, fn, c));
   };
   evs('add');
 
@@ -2166,12 +2202,13 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
   const bCls = on => document.body?.classList?.toggle('is-forecast-surface', on);
   bCls(true);
   paint();
+  if (refP && !m.demo && (Number.isFinite(sy.g) ? Date.now() - sy.g > 30_000 : !!(actions.autoSync && initialPayload?.freshness))) void sync(false);
 
   return {
     setView(v) { if (!dead) { stack = []; scr = viewScr(v); inM = scr === K_MD || scr === K_SG; clr(); paint(); } },
     canTeam: () => !dead && canTeam(),
     openTeam() { if (dead || !canTeam()) return false; go(K_ST, true); return true; },
-    updatePayload(p) { if (!dead) { m = bM(p); paint(); } },
+    updatePayload(p) { if (!dead) { sy.at = Date.now(); sy.b = 0; sy.q++; m = bM(p); paint(); } },
     destroy() { dead = true; activeClr = null; dismissMlMenu(); ro?.disconnect?.(); evs('remove'); bCls(false); root.remove(); },
   };
 }
