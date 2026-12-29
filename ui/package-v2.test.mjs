@@ -1947,29 +1947,52 @@ test('list_packages renders interactive Package Library launcher and opens selec
   await appInstance.ontoolresult({ isError: false, structuredContent: { packages: directoryPackages } });
   const root = document.getElementById('package-root');
   assert.equal(root.hidden, false);
-  assert.equal(root.querySelector('h1').textContent, 'Your packages');
-  // Deduplicates v1 + v2 into a single active Board Pulse card + Coverage Fork + official Sales Analytics card.
-  const cards = root.querySelectorAll('.pkg-card');
-  assert.equal(cards.length, 3);
-  assert.equal(cards[0].getAttribute('data-package'), 'board_pulse');
-  assert.match(cards[0].textContent, /Board Pulse/);
-  assert.match(cards[0].textContent, /1 custom view/);
-  assert.equal(cards[1].getAttribute('data-package'), 'coverage_fork');
-  assert.equal(cards[2].getAttribute('data-package'), 'sales_analytics');
+  assert.equal(document.body.classList.contains('is-package-launcher'), true);
+  // Zero redundant header/chrome/prose markup.
+  assert.equal(root.querySelector('h1'), null);
+  assert.equal(root.querySelector('.brand-row'), null);
+  assert.equal(root.querySelector('.pkg-summary'), null);
+  assert.equal(root.querySelector('.pkg-library-tip'), null);
+  assert.equal(root.textContent.includes('Your packages'), false);
+  assert.equal(root.textContent.includes('Get started'), false);
+  assert.equal(root.textContent.includes('Official'), false);
+  assert.equal(root.textContent.includes('1 custom view'), false);
+  // Quiet icon-only refresh button (no boxed 'Refresh' text).
+  const refBtn = root.querySelector('.pkg-launcher-refresh');
+  assert.ok(refBtn);
+  assert.equal(refBtn.classList.contains('icon-btn'), true);
+  assert.equal(refBtn.textContent, '');
+  assert.ok(refBtn.querySelector('svg'));
+  assert.equal(refBtn.getAttribute('aria-label'), 'Refresh packages');
+  // Deduplicates v1 + v2 into a single active Board Pulse row + Coverage Fork + official Sales Analytics tile.
+  const tiles = root.querySelectorAll('.pkg-tile');
+  assert.equal(tiles.length, 3);
+  assert.equal(tiles[0].tagName, 'BUTTON');
+  assert.equal(tiles[0].getAttribute('data-package'), 'sales_analytics');
+  assert.equal(tiles[0].querySelector('.pkg-tile-title').textContent, 'Sales Analytics');
+  assert.equal(tiles[0].querySelector('.pkg-tile-meta'), null);
+  assert.equal(tiles[1].getAttribute('data-package'), 'board_pulse');
+  assert.equal(tiles[1].classList.contains('is-fork'), true);
+  assert.equal(tiles[1].querySelector('.pkg-tile-title').textContent, 'Board Pulse');
+  assert.equal(tiles[1].querySelector('.pkg-tile-meta').textContent, 'v2');
+  assert.equal(tiles[2].getAttribute('data-package'), 'coverage_fork');
+  assert.equal(tiles[2].querySelector('.pkg-tile-meta').textContent, 'v1');
 
-  // Clicking Open -> on a Sales Analytics fork calls universal run_package and transitions to the live Package v2 view with custom tabs!
-  cards[0].querySelector('.pkg-card-open').click();
+  // Clicking the full Board Pulse tile calls universal run_package and transitions to the live Package v2 view!
+  tiles[1].click();
   await new Promise(r => setTimeout(r, 20));
   assert.equal(calls.length, 1);
   assert.equal(calls[0].name, 'run_package');
   assert.equal(calls[0].arguments.package, 'board_pulse');
+  assert.equal(document.body.classList.contains('is-package-launcher'), false);
   assert.equal(root.querySelector('h1').textContent, 'Board Pulse');
 
-  // Clicking header Packages ▾ switcher loads packages and switching to a non-RP fork calls run_package and renders its custom tab!
+  // Clicking header Packages ▾ switcher serves immediately from listCache (0 extra list_packages calls) and switches cleanly!
   const trigger = root.querySelector('.pkg-switcher-trigger');
   assert.ok(trigger);
   trigger.click();
   await new Promise(r => setTimeout(r, 20));
+  assert.equal(calls.filter(c => c.name === 'list_packages').length, 0);
   assert.equal(root.querySelectorAll('.pkg-switcher-item').length, 3);
   root.querySelector('.pkg-switcher-item[data-package="coverage_fork"]').click();
   await new Promise(r => setTimeout(r, 20));
@@ -1978,12 +2001,131 @@ test('list_packages renders interactive Package Library launcher and opens selec
   assert.equal(root.querySelector('h1').textContent, 'Coverage Fork');
   assert.equal(root.querySelector('.view-tab')?.textContent, 'Coverage Table');
 
-  // "Browse all packages →" returns to the library!
+  // Switching back to Board Pulse hits switchCache with zero extra run_package calls!
+  const runCallsBefore = calls.filter(c => c.name === 'run_package').length;
+  root.querySelector('.pkg-switcher-trigger').click();
+  await new Promise(r => setTimeout(r, 20));
+  root.querySelector('.pkg-switcher-item[data-package="board_pulse"]').click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(calls.filter(c => c.name === 'run_package').length, runCallsBefore);
+  assert.equal(root.querySelector('h1').textContent, 'Board Pulse');
+
+  // "Browse all packages →" returns to the minimal launcher!
   root.querySelector('.pkg-switcher-trigger').click();
   await new Promise(r => setTimeout(r, 20));
   root.querySelector('.pkg-switcher-all').click();
   await new Promise(r => setTimeout(r, 20));
-  assert.equal(root.querySelector('h1').textContent, 'Your packages');
+  assert.equal(document.body.classList.contains('is-package-launcher'), true);
+  assert.equal(root.querySelectorAll('.pkg-tile').length, 3);
+
+  // Explicit Refresh button bypasses listCache and fetches fresh list_packages in place!
+  root.querySelector('.pkg-launcher-refresh').click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(calls.filter(c => c.name === 'list_packages').length, 1);
+});
+
+test('minimal launcher: official-only strips all prose, shows inline spinner on click, blocks double-clicks, recovers on error, and renders Default forks', async () => {
+  const { document } = parseHTML('<!doctype html><html><body><p id="status"></p><div id="package-root" hidden></div></body></html>');
+  const root = document.getElementById('package-root');
+  const officialOnly = [
+    {
+      name: 'sales_analytics', version: 'v1', active_version: 'v1', title: 'Sales Analytics',
+      summary: 'Historical bookings pacing with exact Decimal lineage and cannot_compute honesty.',
+      source: 'repo', schema_version: 2, role: 'owner',
+    },
+    {
+      name: 'sales_forecast', version: 'v1', active_version: 'v1', title: 'Sales Forecast',
+      summary: 'Empirical Bayes stage+slip quarter-end landing distributions (P10/P50/P90).',
+      source: 'repo', schema_version: 2, role: 'owner',
+    },
+  ];
+
+  let openCalls = 0;
+  let resolveOpen;
+  let rejectNext = false;
+  let refreshCalls = 0;
+  renderPackageLibrary(document, root, officialOnly, {
+    onOpen: () => {
+      openCalls += 1;
+      return new Promise((res, rej) => {
+        resolveOpen = () => (rejectNext ? rej(new Error('CRM temporarily unavailable')) : res());
+      });
+    },
+    onRefresh: async () => { refreshCalls += 1; },
+  });
+
+  // Official-only renders strictly two clean tile buttons with zero summary or marketing copy.
+  assert.equal(document.body.classList.contains('is-package-launcher'), true);
+  assert.equal(root.querySelector('.pkg-fork-list'), null);
+  const tiles = [...root.querySelectorAll('.pkg-tile')];
+  assert.deepEqual(tiles.map(t => t.getAttribute('data-package')), ['sales_analytics', 'sales_forecast']);
+  assert.deepEqual(tiles.map(t => t.querySelector('.pkg-tile-title').textContent), ['Sales Analytics', 'Sales Forecast']);
+  assert.equal(root.textContent.includes('Decimal lineage'), false);
+  assert.equal(root.textContent.includes('Empirical Bayes'), false);
+  assert.equal(root.textContent.includes('HubSpot'), false);
+  assert.equal(root.textContent.includes('Official'), false);
+  assert.equal(root.textContent.includes('Tip:'), false);
+
+  // Clicking first tile activates inline loading spinner, sets aria-busy, disables all tiles + refresh, and ignores double-clicks.
+  tiles[0].click();
+  tiles[0].click();
+  tiles[1].click();
+  root.querySelector('.pkg-launcher-refresh').click();
+  assert.equal(openCalls, 1);
+  assert.equal(refreshCalls, 0);
+  assert.equal(tiles[0].classList.contains('is-loading'), true);
+  assert.equal(tiles[0].getAttribute('aria-busy'), 'true');
+  assert.equal(tiles[0].disabled, true);
+  assert.equal(tiles[1].disabled, true);
+  assert.equal(root.querySelector('.pkg-launcher-refresh').disabled, true);
+
+  // Failure cleanly resets loading state, re-enables all tiles, and displays inline alert.
+  rejectNext = true;
+  resolveOpen();
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(tiles[0].classList.contains('is-loading'), false);
+  assert.equal(tiles[0].hasAttribute('aria-busy'), false);
+  assert.equal(tiles[0].disabled, false);
+  assert.equal(tiles[1].disabled, false);
+  assert.equal(root.querySelector('.pkg-launcher-refresh').disabled, false);
+  assert.equal(root.querySelector('.pkg-launcher-error').hidden, false);
+  assert.match(root.querySelector('.pkg-launcher-error').textContent, /CRM temporarily unavailable/);
+
+  // Workspace forks sort Default first, carry safe custom theme accents, and display ONLY title + quiet Default/vN metadata.
+  document.body.classList.add('is-forecast-surface');
+  renderPackageLibrary(document, root, [
+    ...officialOnly,
+    {
+      name: 'emea_forecast', version: 'v1', active_version: 'v1', title: 'EMEA Forecast',
+      summary: 'Should never appear in launcher.', source: 'workspace', schema_version: 2,
+      updated_at: '2026-12-28T10:00:00Z',
+    },
+    {
+      name: 'board_pulse', version: 'v3', active_version: 'v3', title: 'Board Pulse',
+      summary: 'Also hidden from launcher.', source: 'workspace', schema_version: 2,
+      theme_summary: { preset: 'terracotta', accent: '#b8502c', has_logo: false },
+      is_workspace_default: true, updated_at: '2026-12-27T10:00:00Z',
+    },
+  ], { onOpen: async () => {}, onRefresh: async () => {} });
+  assert.equal(document.body.classList.contains('is-forecast-surface'), false);
+  assert.equal(document.body.classList.contains('is-package-launcher'), true);
+  const forks = [...root.querySelectorAll('.pkg-fork-list .pkg-tile.is-fork')];
+  assert.deepEqual(forks.map(f => f.getAttribute('data-package')), ['board_pulse', 'emea_forecast']);
+  assert.deepEqual(forks.map(f => f.querySelector('.pkg-tile-meta').textContent), ['Default · v3', 'v1']);
+  assert.equal(forks[0].style.getPropertyValue('--pkg-accent'), '#b8502c');
+  assert.equal(forks[1].style.getPropertyValue('--pkg-accent'), '');
+  assert.equal(root.textContent.includes('Should never appear'), false);
+  assert.equal(root.textContent.includes('Also hidden'), false);
+
+  // Built stylesheet includes Option 3D light + dark soft backplates, vertical accent bars, and micro-spark masks.
+  const builtCss = readFileSync(new URL('./dist/forkops.css', import.meta.url), 'utf8');
+  assert.match(builtCss, /body\.is-package-launcher/);
+  assert.match(builtCss, /html\[data-host-theme=dark\] body\.is-package-launcher/);
+  assert.match(builtCss, /--pkg-analytics-bp:/);
+  assert.match(builtCss, /--pkg-forecast-bp:/);
+  assert.match(builtCss, /\.pkg-tile::?before/);
+  assert.match(builtCss, /mask-image:/);
+  assert.match(builtCss, /\.pkg-tile-spinner/);
 });
 
 test('extends Sales Analytics fork Refresh re-runs same fork (omitting active version so latest publishes load), period/compare via universal run_package and keeps all custom tabs', async () => {

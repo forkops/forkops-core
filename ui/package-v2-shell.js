@@ -240,6 +240,7 @@ function innerDataEnvelope(payload, sp = null, extraGeoPacks = null, viewCtx = n
 
 export function renderPackageV2(document, root, initialPayload, actions = {}) {
   cleanups.get(root)?.();
+  document.body?.classList?.remove('is-package-launcher');
   rc(root);
   ensureVizStyles(document);
 
@@ -2642,3 +2643,5 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     });
   }
 }
+
+renderPackageV2.cleanup = (root) => { cleanups.get(root)?.(); cleanups.delete(root); };
