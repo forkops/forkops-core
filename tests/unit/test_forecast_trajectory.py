@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import uuid4
+
+import pytest
 
 from forkops_core.mcp.demo_memory import DemoMemoryReader
 from forkops_core.mcp.forecast_service import configure_forecast_program, lock_forecast_cycle, submit_forecast
@@ -14,6 +16,7 @@ from forkops_core.time import resolve_zone
 
 _orchestrator = import_official_engine("sales_forecast", "orchestrator")
 _compute = import_official_engine("sales_forecast", "compute")
+build_trajectory_steps = _orchestrator.build_trajectory_steps
 build_weekly_trajectory = _orchestrator.build_weekly_trajectory
 compute_sales_forecast = _compute.compute_sales_forecast
 
@@ -282,5 +285,63 @@ def test_demo_sales_forecast_emits_weekly_trajectory_in_diagnostics():
     assert traj[0]["status"] == "locked"
     assert traj[0]["won"] == 185000.0
     assert traj[0]["coverage_ratio"] == 2.87
+    assert traj[0]["day"] is not None
     assert traj[-1]["is_current"] is True
     assert traj[-1]["date_label"] == "Live"
+    won_steps = res["diagnostics"]["won_steps"]
+    call_steps = res["diagnostics"]["call_steps"]
+    assert len(won_steps) >= 1
+    assert won_steps[-1]["cum"] == pytest.approx(res["outputs"][0]["rows"][0]["closed_won_qtd"], abs=0.01)
+    assert len(call_steps) >= 2
+
+
+def test_build_trajectory_steps_captures_deal_step_ups_and_midweek_call_puts_takes():
+    tz = resolve_zone("America/Chicago")
+    q_start = date(2026, 11, 1)
+    q_end = date(2027, 1, 31)
+    as_of = date(2026, 12, 29)
+    deals = [
+        {"hubspot_id": "d1", "dealname": "Alpha Inc", "dealstage": "closedwon", "amount": Decimal("120000"), "closedate": "2026-11-10"},
+        {"hubspot_id": "d2", "dealname": "Beta LLC", "dealstage": "closedwon", "amount": Decimal("80000"), "closedate": "2026-12-04"},
+        {"hubspot_id": "d3", "dealname": "Gamma Co", "dealstage": "closedwon", "amount": Decimal("150000"), "closedate": "2026-12-04"},
+        {"hubspot_id": "d4", "dealname": "Delta Corp", "dealstage": "closedwon", "amount": Decimal("90000"), "closedate": "2026-12-18"},
+        {"hubspot_id": "d5", "dealname": "Open Deal", "dealstage": "proposal", "amount": Decimal("500000"), "closedate": "2026-12-20"},
+    ]
+    cycles = [
+        {"cycle_id": "c5", "fiscal_period": "FY27 Q4", "cycle_key": "2026-W49", "cycle_week_index": 5, "status": "locked"},
+        {"cycle_id": "c6", "fiscal_period": "FY27 Q4", "cycle_key": "2026-W50", "cycle_week_index": 6, "status": "locked"},
+        {"cycle_id": "c9", "fiscal_period": "FY27 Q4", "cycle_key": "2026-W53", "cycle_week_index": 9, "status": "open"},
+    ]
+    weeks = [
+        {"cycle_key": "2026-W49", "week_index": 5, "day": 32, "iso_date": "2026-12-02", "date_label": "Dec 2", "human_call": 4600000.0},
+        {"cycle_key": "2026-W50", "week_index": 6, "day": 39, "iso_date": "2026-12-09", "date_label": "Dec 9", "human_call": 4630000.0},
+        {"cycle_key": "2026-W53", "week_index": 9, "day": 59, "iso_date": "2026-12-29", "date_label": "Live", "human_call": 4430000.0},
+    ]
+    hist = [
+        {"cycle_id": "c9", "node_key": "cro", "version": 1, "is_current": False, "submitted_at": datetime(2026, 12, 22, 16, 0, tzinfo=UTC), "most_likely_amount": Decimal("4550000"), "rationale": "Early Wk 9 read"},
+        {"cycle_id": "c9", "node_key": "cro", "version": 2, "is_current": True, "submitted_at": datetime(2026, 12, 29, 16, 0, tzinfo=UTC), "most_likely_amount": Decimal("4430000"), "rationale": "Slipped deal"},
+    ]
+    won_steps, call_steps = build_trajectory_steps(
+        deals=deals,
+        weeks=weeks,
+        cycles=cycles,
+        root_submission_history=hist,
+        root_node_keys={"cro"},
+        fiscal_period="FY27 Q4",
+        q_start=q_start,
+        q_end=q_end,
+        as_of_date=as_of,
+        tz=tz,
+        tz_name="America/Chicago",
+    )
+    assert [(s["iso_date"], s["delta"], s["cum"], s["count"], s["top"]) for s in won_steps] == [
+        ("2026-11-10", 120000.0, 120000.0, 1, "Alpha Inc"),
+        ("2026-12-04", 230000.0, 350000.0, 2, "Gamma Co"),
+        ("2026-12-18", 90000.0, 440000.0, 1, "Delta Corp"),
+    ]
+    assert [(s["kind"], s["call"], s["delta"]) for s in call_steps] == [
+        ("week", 4600000.0, None),
+        ("week", 4630000.0, 30000.0),
+        ("edit", 4550000.0, -80000.0),
+        ("week", 4430000.0, -120000.0),
+    ]

@@ -26,7 +26,12 @@ from ...sales_analytics.engine import formatters as fmt
 from ._history import _index_history_by_deal
 from ._signals import compute_call_signals, resolve_adaptive_deal_floor
 from .hierarchy import expand_row_scope_for_hierarchy
-from .human import _load_forecast_store_data, _resolve_actor_role, compute_human_forecast
+from .human import (
+    _load_forecast_store_data,
+    _load_root_submission_history,
+    _resolve_actor_role,
+    compute_human_forecast,
+)
 from .ml import compute_ml_forecast
 from .orchestrator import (
     _dec,
@@ -35,6 +40,7 @@ from .orchestrator import (
     build_call_decisions_ledger,
     build_deal_inspection_docket,
     build_trailing_accuracy_panel,
+    build_trajectory_steps,
     build_weekly_trajectory,
     compute_call_movement,
     resolve_movement_window,
@@ -169,7 +175,7 @@ def _compute_sales_forecast_inner(
         shared_filter_cfg["deal_filter_query"] = cfg.get("deal_filter_query")
 
     # Load forecast store up front so manager Viewer row_scope expands strictly to their subtree's deals
-    _, raw_nodes, raw_cycles, raw_subs = _load_forecast_store_data(reader, program_slug=program_slug)
+    raw_prog, raw_nodes, raw_cycles, raw_subs = _load_forecast_store_data(reader, program_slug=program_slug)
     node_id_to_key = {str(n.get("node_id") or ""): str(n.get("node_key") or "") for n in raw_nodes}
     prepared_nodes = [
         {
@@ -590,6 +596,7 @@ def _compute_sales_forecast_inner(
         except Exception:
             return None
 
+    tz_obj = resolve_zone(call_brief["timezone"])
     weekly_trajectory, prior_same_week = build_weekly_trajectory(
         cycles=raw_cycles,
         submissions=enriched_subs,
@@ -603,9 +610,35 @@ def _compute_sales_forecast_inner(
         call_brief=call_brief,
         live_open_pipeline=live_open_pipeline,
         is_org_scope=not bool(row_scope),
-        tz=resolve_zone(call_brief["timezone"]),
+        tz=tz_obj,
         primary_call_category=str(call_brief["primary_call_category"] or primary_cat),
         pit_metrics_fn=_pit_metrics if has_dv else None,
+        as_of_date=as_of_date,
+    )
+    q_cycle_ids = {
+        str(c.get("cycle_id") or "")
+        for c in raw_cycles
+        if str(c.get("fiscal_period") or "") == fiscal_period and c.get("cycle_id")
+    }
+    root_sub_hist = _load_root_submission_history(
+        reader,
+        program_id=raw_prog.get("program_id") if isinstance(raw_prog, Mapping) else None,
+        cycle_ids=q_cycle_ids,
+        root_node_keys=root_node_keys,
+    )
+    won_steps, call_steps = build_trajectory_steps(
+        deals=deals,
+        weeks=weekly_trajectory,
+        cycles=raw_cycles,
+        root_submission_history=root_sub_hist,
+        root_node_keys=root_node_keys,
+        fiscal_period=fiscal_period,
+        q_start=q_start,
+        q_end=q_end,
+        as_of_date=as_of_date,
+        tz=tz_obj,
+        tz_name=str(call_brief["timezone"] or ""),
+        primary_call_category=str(call_brief["primary_call_category"] or primary_cat),
     )
 
     h_call = _dec(call_brief["human_call"])
@@ -747,6 +780,8 @@ def _compute_sales_forecast_inner(
             "available_periods": hf_diag.get("available_periods") or [],
             "available_cycles": hf_diag.get("available_cycles") or [],
             "weekly_trajectory": weekly_trajectory,
+            "won_steps": won_steps,
+            "call_steps": call_steps,
             "prior_same_week": prior_same_week,
             "actor_claude_thread_url": hf_diag.get("actor_claude_thread_url"),
             "actor_checkin_url": hf_diag.get("actor_checkin_url"),

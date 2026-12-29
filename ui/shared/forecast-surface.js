@@ -243,23 +243,25 @@ export function buildForecastModel(payload) {
   const oP = num(pk('model_open_pipeline', 'open_pipeline') ?? hf?.open_pipeline ?? mlDs.reduce((a, d) => a + d.a, 0));
   const cW = num(pk('closed_won_qtd') ?? an?.w), cQ = pk('quota', 'quota_plan') ?? an?.q, cR = cQ > cW ? cQ - cW : 0;
   const mapT = r => ({
-    k: str(r.cycle_key, 'cur'), wi: round(num(r.week_index, 1)), st: lo(r.status, 'open'), cur: !!r.is_current, dt: str(r.date_label),
+    k: str(r.cycle_key, 'cur'), wi: round(num(r.week_index, 1)), st: lo(r.status, 'open'), cur: !!r.is_current, dt: str(r.date_label), dy: numOpt(r.day),
     w: numOpt(r.won), op: numOpt(r.open_pipeline), q: numOpt(r.quota), wp: numOpt(r.won_pct), cv: numOpt(r.coverage_ratio),
     c: numOpt(r.human_call), wc: numOpt(r.worst_case), bc: numOpt(r.best_case), cp: numOpt(r.call_pct),
     m: numOpt(r.model_p50), d: numOpt(r.wow_delta), sb: num(r.submitted_count), tt: num(r.total_count), ls: arr(r.leaders),
   });
   const rT0 = arr(diag.weekly_trajectory);
   const traj = rT0.length ? rT0.map(mapT) : (an ? [{
-    k: ck || 'cur', wi: wk || 1, st: lk ? 'locked' : 'open', cur: true, dt: lk ? '' : 'Live',
+    k: ck || 'cur', wi: wk || 1, st: lk ? 'locked' : 'open', cur: true, dt: lk ? '' : 'Live', dy: null,
     w: cW, op: oP, q: cQ || null, wp: cQ > 0 ? round((cW / cQ) * 1e3) / 10 : null, cv: cR > 0 ? round((oP / cR) * 100) / 100 : null,
     c: an.ml, wc: an.cs[0], bc: an.cs[2], cp: cQ > 0 ? round((an.ml / cQ) * 1e3) / 10 : null,
     m: p50 ?? (an.p50 || null), d: numOpt(br?.wow_call_delta ?? hf?.wow_delta), sb: ct.sub, tt: ct.tot, ls: [],
   }] : []);
+  const wonS = arr(diag.won_steps).map(r => ({ dy: num(r.day), dt: str(r.date_label), dl: num(r.delta), cm: num(r.cum), ct: max(1, round(num(r.count, 1))), tp: str(r.top) }));
+  const callS = arr(diag.call_steps).map(r => ({ dy: num(r.day), dt: str(r.date_label), wi: round(num(r.week_index, 1)), k: str(r.cycle_key), c: num(r.call), dl: numOpt(r.delta), kd: str(r.kind, 'week'), nt: str(r.rationale) }));
   const psw0 = obj(diag.prior_same_week);
   const psw = psw0 ? { fp: str(psw0.fiscal_period), wi: round(num(psw0.week_index)), wp: numOpt(psw0.won_pct), cv: numOpt(psw0.coverage_ratio), cp: numOpt(psw0.call_pct) } : null;
   return {
     engine, sym, sl, pr, pid, wk, ck, cl, tz, da, due, mL, mS, wkL, wkS, qd, lk, pi, clb, tier, ak, an, ns, byPri, bk, ds, mlDs, won, mv, scns, actS,
-    availP, availC: arr(diag.available_cycles), traj, psw,
+    availP, availC: arr(diag.available_cycles), traj, wonS, callS, psw,
     mn: str(diag.movement_window?.window_label || br?.movement_window_label).replace(/->/g, '→'),
     led: arr(outs.call_decisions_ledger), tap: arr(outs.trailing_accuracy_panel), hvm: pickA(outs.human_vs_model, diag.human_vs_model),
     fc: { risk: num(br?.dollars_at_risk), plays: num(br?.active_play_count), wow: numOpt(br?.wow_call_delta ?? hf?.wow_delta) },
@@ -1592,53 +1594,120 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       const rM = new Map();
       let card = null;
       if (wks.length >= 2) {
-        const w = max(260, min(650, gw() - 36)), ht = 156, pL = 8, pR = 10, pT = 12, pH = ht - pT - 24, pW = w - pL - pR;
-        const qV = max(...wks.map(x => num(x.q)), num(cur?.q), 0), hi = max(qV, ...wks.flatMap(x => [num(x.c), num(x.m), num(x.w)]), 1) * 1.12;
-        const X = i => pL + (i / (wks.length - 1)) * pW, Y = v => pT + pH - (max(0, num(v)) / hi) * pH, qY = qV > 0 ? Y(qV) : null;
-        const ln = k => wks.reduce((a, r, i) => (r[k] == null ? [a[0], 0] : [`${a[0]}${a[1] ? 'L' : 'M'}${X(i).toFixed(1)} ${Y(r[k]).toFixed(1)}`, 1]), ['', 0])[0];
-        const wP = wks.flatMap((r, i) => (r.w != null ? [`${X(i).toFixed(1)} ${Y(r.w).toFixed(1)}`] : []));
-        const wA = wP.length >= 2 ? `M${wP[0].split(' ')[0]} ${(pT + pH).toFixed(1)}L${wP.join('L')}L${wP.at(-1).split(' ')[0]} ${(pT + pH).toFixed(1)}Z` : '';
-        const cu = svg('line', { class: 'tj-cu', x1: X(wks.length - 1), x2: X(wks.length - 1), y1: pT - 4, y2: pT + pH });
-        const ds0 = [], art = svg('svg', { class: 'tj-s', viewBox: `0 0 ${w} ${ht}`, width: w, height: ht, interactive: 1 });
+        const w = max(260, min(650, gw() - 36)), pL = 8, pR = 10, pT = 10, pW = w - pL - pR;
+        const hasDy = wks.every(x => x.dy != null) && wks.at(-1).dy > wks[0].dy;
+        const t0 = hasDy ? wks[0].dy : 0, t1 = hasDy ? max(wks.at(-1).dy, ...m.wonS.map(x => x.dy), ...m.callS.map(x => x.dy)) : wks.length - 1;
+        const X = t => pL + ((max(t0, min(t1, t)) - t0) / max(1, t1 - t0)) * pW;
+        const wIn = hasDy ? m.wonS.filter(s => s.dy > t0 && s.dy <= t1) : [];
+        const cIn = hasDy ? m.callS.filter(s => s.dy >= t0 && s.dy <= t1) : [];
+        const cvRaw = wks.flatMap((r, i) => (r.cv != null ? [{ x: X(hasDy ? r.dy : i), v: r.cv, r }] : []));
+        const hasCv = cvRaw.length > 0, pH = hasCv ? 142 : 148, cT = pT + pH + 22, cH = 44, yBot = hasCv ? cT + cH : pT + pH, ht = yBot + 22;
+        const baseW = (hasDy && m.wonS.length ? [...m.wonS].reverse().find(s => s.dy <= t0)?.cm : null) ?? wks[0].w ?? 0;
+        const qV = max(...wks.map(x => num(x.q)), num(cur?.q), 0);
+        const hi = max(qV, baseW, ...wks.flatMap(x => [num(x.c), num(x.m), num(x.w)]), ...wIn.map(x => x.cm), ...cIn.map(x => x.c), 1) * 1.1;
+        const Y = v => pT + pH - (max(0, num(v)) / hi) * pH, qY = qV > 0 ? Y(qV) : null;
+        const stP = (ps, xE) => (!ps.length ? '' : ps.reduce((a, p, i) => `${a}${i ? `H${p.x.toFixed(1)}V${p.y.toFixed(1)}` : `M${p.x.toFixed(1)} ${p.y.toFixed(1)}`}`, '') + (xE != null && xE > ps.at(-1).x + 0.2 ? `H${xE.toFixed(1)}` : ''));
+        const wPts = wIn.length
+          ? [{ x: X(t0), y: Y(baseW), v: baseW }, ...wIn.map(s => ({ x: X(s.dy), y: Y(s.cm), v: s.cm, s }))]
+          : wks.flatMap((r, i) => (r.w != null ? [{ x: X(hasDy ? r.dy : i), y: Y(r.w), v: r.w }] : []));
+        const cPts = cIn.length >= 2
+          ? cIn.map(s => ({ x: X(s.dy), y: Y(s.c), v: s.c, dl: s.dl, kd: s.kd, s }))
+          : wks.flatMap((r, i) => (r.c != null ? [{ x: X(hasDy ? r.dy : i), y: Y(r.c), v: r.c, dl: r.d, kd: 'week', r }] : []));
+        const mPts = wks.flatMap((r, i) => (r.m != null ? [{ x: X(hasDy ? r.dy : i), y: Y(r.m) }] : []));
+        const xEnd = X(t1), wLn = stP(wPts, xEnd), cLn = stP(cPts, xEnd), mLn = mPts.length >= 2 ? stP(mPts, mPts.at(-1).x) : '';
+        const wA = wPts.length ? `${wLn}V${(pT + pH).toFixed(1)}H${wPts[0].x.toFixed(1)}Z` : '';
+        const cHi = hasCv ? max(3.2, ...cvRaw.map(p => p.v)) * 1.15 : 1, Yc = v => cT + cH - (max(0, v) / cHi) * cH;
+        const cvPts = cvRaw.map(p => ({ ...p, y: Yc(p.v) })), cvLn = stP(cvPts, xEnd), cvA = cvPts.length ? `${cvLn}V${(cT + cH).toFixed(1)}H${cvPts[0].x.toFixed(1)}Z` : '';
+        const cvDots = cvPts.map(p => cir(p.x, p.y, 2.5, { class: 'tj-vd' }));
+        const cu = svg('line', { class: 'tj-cu', x1: xEnd, x2: xEnd, y1: pT - 4, y2: yBot });
+        const actMk = cir(xEnd, pT, 4.5, { class: 'tj-act', style: 'display:none' });
+        const art = svg('svg', { class: 'tj-s', viewBox: `0 0 ${w} ${ht}`, width: w, height: ht, interactive: 1 });
+        let prevLx = -99;
+        const lbls = wks.flatMap((r, i) => {
+          const x = X(hasDy ? r.dy : i), last = i === wks.length - 1;
+          if (i && !last && (x - prevLx < 36 || xEnd - x < 36)) return [];
+          prevLx = x;
+          return [svg('text', { x, y: ht - 5, 'text-anchor': !i ? 'start' : (last ? 'end' : 'middle') }, `Wk ${r.wi}`)];
+        });
+        const risers = cPts.slice(1).flatMap((p, i) => {
+          const pr = cPts[i];
+          return abs(p.y - pr.y) >= 0.6 ? [svg('line', { class: cx('tj-rs', p.v > pr.v ? 'up' : 'dn'), x1: p.x, x2: p.x, y1: pr.y, y2: p.y })] : [];
+        });
+        const cDots = cPts.map(p => cir(p.x, p.y, p.kd === 'edit' ? 2.3 : 2.8, { class: cx('tj-dc', p.kd === 'edit' ? 'is-ed' : '') }));
         ap(art,
           svg('line', { class: 'tj-b', x1: pL, x2: w - pR, y1: pT + pH, y2: pT + pH }),
           qY != null && svg('line', { class: 'tj-q', x1: pL, x2: w - pR, y1: qY, y2: qY }),
           wA && svg('path', { class: 'tj-a', d: wA }),
-          ...[['w', 'tj-lw'], ['m', 'tj-lm'], ['c', 'tj-lc']].map(([k, c]) => { const d = ln(k); return d && svg('path', { class: c, d }); }),
-          cu,
-          ...wks.flatMap((r, i) => {
-            const x = X(i), o = [svg('text', { x, y: ht - 5, 'text-anchor': !i ? 'start' : (i === wks.length - 1 ? 'end' : 'middle') }, `Wk ${r.wi}`)];
-            if (r.w != null) o.push(cir(x, Y(r.w), 2.6, { class: 'tj-dw' }));
-            if (r.m != null) { const my = Y(r.m); o.push(svg('rect', { class: 'tj-dm', x: x - 3.3, y: my - 3.3, width: 6.6, height: 6.6, rx: 1, transform: `rotate(45 ${x.toFixed(1)} ${my.toFixed(1)})` })); }
-            if (r.c != null) o.push(ds0[i] = cir(x, Y(r.c), 4, { class: 'tj-dc' }));
-            return o;
-          }),
+          wLn && svg('path', { class: 'tj-lw', d: wLn }),
+          mLn && svg('path', { class: 'tj-lm', d: mLn }),
+          cLn && svg('path', { class: 'tj-lc', d: cLn }),
+          ...risers,
+          ...(hasCv ? [
+            svg('text', { class: 'tj-vlb', x: pL, y: cT - 6 }, 'COVERAGE'),
+            svg('text', { class: 'tj-vlb', x: w - pR, y: cT - 6, 'text-anchor': 'end' }, '--- 3×'),
+            svg('line', { class: 'tj-b', x1: pL, x2: w - pR, y1: cT + cH, y2: cT + cH }),
+            svg('line', { class: 'tj-vq', x1: pL, x2: w - pR, y1: Yc(3), y2: Yc(3) }),
+            cvA && svg('path', { class: 'tj-va', d: cvA }),
+            cvLn && svg('path', { class: 'tj-vl', d: cvLn }),
+          ] : []),
+          cu, ...lbls,
+          ...mPts.map(p => svg('rect', { class: 'tj-dm', x: p.x - 3, y: p.y - 3, width: 6, height: 6, rx: 1, transform: `rotate(45 ${p.x.toFixed(1)} ${p.y.toFixed(1)})` })),
+          ...cDots, ...cvDots, actMk,
         );
-        const rW = B(''), rS = S(K_MT, ''), rV = D('tj-vs'), fC = wks.find(x => x.c != null), lC = [...wks].reverse().find(x => x.c != null), drf = fC && lC && fC !== lC ? lC.c - fC.c : null;
+        const evts = wks.map((r, i) => ({ kd: 'wk', x: X(hasDy ? r.dy : i), r }));
+        const callAt = dy => { const f = [...cPts].reverse().find(p => (p.s ? p.s.dy : 0) <= dy); return f ? f.v : null; };
+        const wonAt = dy => { const f = [...m.wonS].reverse().find(s => s.dy <= dy); return f ? f.cm : baseW; };
+        for (const s of wIn) { const x = X(s.dy); if (!evts.some(e => abs(e.x - x) < 4)) evts.push({ kd: 'won', x, s, ac: callAt(s.dy) }); }
+        for (const p of cPts) if (p.kd === 'edit' && !evts.some(e => abs(e.x - p.x) < 4)) evts.push({ kd: 'edit', x: p.x, s: p.s, aw: wonAt(p.s.dy) });
+        evts.sort((a, b) => a.x - b.x);
+        const defI = max(0, evts.findLastIndex(e => e.kd === 'wk'));
+        const rW = B(''), rS = S(K_MT, ''), rV = D('tj-vs'), fC = cPts[0], lC = cPts.at(-1), drf = fC && lC && fC !== lC ? lC.v - fC.v : null;
         const setI = i => {
-          const r = wks[i] || wks.at(-1), x = X(i);
-          sa(cu, 'x1', x); sa(cu, 'x2', x);
-          ds0.forEach((d, j) => d && sa(d, 'r', j === i ? 5.5 : 4));
-          tx(rW, `Week ${r.wi}`);
-          tx(rS, r.dt ? (r.st === 'locked' ? `Locked · ${r.dt}` : r.dt) : cap(r.st));
-          rc(rV, ...ok([
-            r.c != null && S('tj-mv', V($c(r.c)), S(K_MU, 'call')),
-            r.w != null && S('tj-mv', V($c(r.w), K_GD), S(K_MU, 'won')),
-            r.cv != null && S('tj-mv', V(cvT(r.cv)), S(K_MU, 'cov')),
-            r.m != null && S('tj-mv', V($c(r.m), K_MD), S(K_MU, 'model')),
-          ]));
-          for (const [k, el] of rM) clT(el, 'is-hi', k === r.k);
+          const ev = evts[i] || evts[defI];
+          sa(cu, 'x1', ev.x); sa(cu, 'x2', ev.x);
+          cDots.forEach((d, j) => sa(d, 'r', abs(cPts[j].x - ev.x) < 1 && ev.kd !== 'won' ? 4.4 : (cPts[j].kd === 'edit' ? 2.3 : 2.8)));
+          cvDots.forEach((d, j) => sa(d, 'r', abs(cvPts[j].x - ev.x) < 1 && ev.kd === 'wk' ? 4.1 : 2.5));
+          if (ev.kd === 'won') {
+            sa(actMk, 'cx', ev.x); sa(actMk, 'cy', Y(ev.s.cm)); actMk.style.display = '';
+            tx(rW, ev.s.dt); tx(rS, ev.s.ct > 1 ? `${ev.s.tp} +${ev.s.ct - 1}` : ev.s.tp);
+            rc(rV, ...ok([
+              S('tj-mv', V(`+${$c(ev.s.dl)}`, K_GD), S(K_MU, ev.s.ct > 1 ? `${ev.s.ct} deals` : 'deal')),
+              S('tj-mv', V($c(ev.s.cm), K_GD), S(K_MU, 'won')),
+              ev.ac != null && S('tj-mv', V($c(ev.ac)), S(K_MU, 'call')),
+            ]));
+            for (const el of rM.values()) clT(el, 'is-hi', false);
+          } else if (ev.kd === 'edit') {
+            actMk.style.display = 'none';
+            tx(rW, ev.s.dt || `Week ${ev.s.wi}`); tx(rS, ev.s.nt ? `Call edit · ${ev.s.nt}` : 'Call update');
+            rc(rV, ...ok([
+              S('tj-mv', V($c(ev.s.c)), ev.s.dl != null && abs(ev.s.dl) >= 500 && S(cx('tj-d', sgnC(ev.s.dl, K_WT, '')), $cs(ev.s.dl)), S(K_MU, 'call')),
+              ev.aw != null && S('tj-mv', V($c(ev.aw), K_GD), S(K_MU, 'won')),
+            ]));
+            for (const [k, el] of rM) clT(el, 'is-hi', k === ev.s.k);
+          } else {
+            actMk.style.display = 'none';
+            const r = ev.r;
+            tx(rW, `Week ${r.wi}`);
+            tx(rS, r.dt ? (r.st === 'locked' ? `Locked · ${r.dt}` : r.dt) : cap(r.st));
+            rc(rV, ...ok([
+              r.c != null && S('tj-mv', V($c(r.c)), r.d != null && abs(r.d) >= 500 && S(cx('tj-d', sgnC(r.d, K_WT, '')), $cs(r.d)), S(K_MU, 'call')),
+              r.w != null && S('tj-mv', V($c(r.w), K_GD), S(K_MU, 'won')),
+              r.cv != null && S('tj-mv', V(cvT(r.cv), 'cov'), S(K_MU, 'cov')),
+              r.m != null && S('tj-mv', V($c(r.m), K_MD), S(K_MU, 'model')),
+            ]));
+            for (const [k, el] of rM) clT(el, 'is-hi', k === r.k);
+          }
         };
-        let ci = wks.length - 1; setI(ci);
-        const pX = e => { const r0 = gr(art) || { left: 0, width: w }, x = ((e.clientX - r0.left) / (r0.width || w)) * w; return wks.reduce((b, _, i) => (abs(X(i) - x) < abs(X(b) - x) ? i : b), 0); };
+        let ci = defI; setI(ci);
+        const pX = e => { const r0 = gr(art) || { left: 0, width: w }, x = ((e.clientX - r0.left) / (r0.width || w)) * w; return evts.reduce((b, ev, i) => (abs(ev.x - x) < abs(evts[b].x - x) ? i : b), 0); };
         const bx = h('div', 'tj-p', { tabindex: 0, role: K_GRP, ...al('Weekly forecast trajectory chart') }, art);
         on(bx, {
-          [K_PMV]: e => { if (e.pointerType !== K_TCH) setI(ci = pX(e)); }, [K_PDN]: e => setI(ci = pX(e)), [K_PLV]: () => setI(ci = wks.length - 1),
-          [K_KDN]: e => { if (e.key === K_AL || e.key === K_AR) { pd(e); setI(ci = max(0, min(wks.length - 1, ci + (e.key === K_AR ? 1 : -1)))); } },
+          [K_PMV]: e => { if (e.pointerType !== K_TCH) setI(ci = pX(e)); }, [K_PDN]: e => setI(ci = pX(e)), [K_PLV]: () => setI(ci = defI),
+          [K_KDN]: e => { if (e.key === K_AL || e.key === K_AR) { pd(e); setI(ci = max(0, min(evts.length - 1, ci + (e.key === K_AR ? 1 : -1)))); } },
         });
         card = bp('tj-w', 'tj-c', D('tj-h', D('tj-wk', rW, rS), rV), bx, D('tj-lg',
-          ...ok([['c', L_FR], wks.some(x => x.m != null) && ['m', 'Model P50'], ['w', 'Closed won'], qV > 0 && ['q', `Quota ${$c(qV)}`]]).map(([c, l]) => S('tj-li', S(`tj-sw ${c}`), l)),
-          drf != null && S(cx('tj-df', sgnC(drf, K_WT, K_MT)), `${$cs(drf)} since Wk ${fC.wi}`)));
+          ...ok([['c', L_FR], mPts.length && ['m', 'Model P50'], ['w', 'Closed won'], hasCv && ['v', 'Coverage'], qV > 0 && ['q', `Quota ${$c(qV)}`]]).map(([c, l]) => S('tj-li', S(`tj-sw ${c}`), l)),
+          drf != null && S(cx('tj-df', sgnC(drf, K_WT, K_MT)), `${$cs(drf)} since Wk ${wks[0].wi}`)));
       } else if (cur) {
         const cl0 = (k, v, c = '', sb = '') => D('cap-cell', S('cap-k', k), D(cx(`${K_VL} cap-v`, c), v, sb && ' ', sb && S('cap-sub', sb)));
         card = bp('tj-w', 'tj-c', D('cap-ledger',

@@ -3018,4 +3018,47 @@ test('Compact Week X masthead opens interactive Quarter trajectory with multi-se
   assert.equal(d1.host.querySelector('svg.tj-s'), null);
   assert(d1.host.textContent.includes('Lock each weekly call to track'));
   c1.destroy();
+
+  // 6. Step-after staircase geometry (zero diagonal L slopes), deal-by-deal Closed Won step-ups, and call puts/takes risers
+  const ds = makeDom();
+  const ps = structuredClone(payload);
+  ps.diagnostics.weekly_trajectory[0].day = 38;
+  ps.diagnostics.weekly_trajectory[1].day = 52;
+  ps.diagnostics.weekly_trajectory[2].day = 59;
+  ps.diagnostics.won_steps = [
+    { day: 35, date_label: 'Dec 5', delta: 1100000, cum: 1100000, count: 4, top: 'Prior QTD' },
+    { day: 44, date_label: 'Dec 14', delta: 320000, cum: 1420000, count: 1, top: 'Northstar Corp' },
+    { day: 51, date_label: 'Dec 21', delta: 360000, cum: 1780000, count: 2, top: 'Helios Bio' },
+    { day: 56, date_label: 'Dec 26', delta: 260000, cum: 2040000, count: 1, top: 'Meridian Labs' },
+  ];
+  ps.diagnostics.call_steps = [
+    { day: 38, date_label: 'Dec 8', week_index: 6, cycle_key: '2026-W49', call: 4500000, delta: null, kind: 'week' },
+    { day: 52, date_label: 'Dec 22', week_index: 8, cycle_key: '2026-W51', call: 4210000, delta: -290000, kind: 'week' },
+    { day: 55, date_label: 'Dec 25', week_index: 9, cycle_key: '2026-W52', call: 4260000, delta: 50000, kind: 'edit', rationale: 'Pull-in upside' },
+    { day: 59, date_label: 'Live', week_index: 9, cycle_key: '2026-W52', call: 4300000, delta: 40000, kind: 'week' },
+  ];
+  const cs = renderForecastSurface(ds.doc, ds.host, ps, { refreshPackage: async () => ps });
+  ds.host.querySelector('[data-go="period_pick"]').click();
+  const wPath = ds.host.querySelector('.tj-lw').getAttribute('d');
+  const cPath = ds.host.querySelector('.tj-lc').getAttribute('d');
+  const mPath = ds.host.querySelector('.tj-lm').getAttribute('d');
+  const vPath = ds.host.querySelector('.tj-vl').getAttribute('d');
+  assert(!wPath.includes('L') && wPath.includes('H') && wPath.includes('V'), 'Closed won must be a pure H/V staircase with zero diagonal slopes');
+  assert(!cPath.includes('L') && cPath.includes('H') && cPath.includes('V'), 'Forecast call must be a pure H/V step-after line with zero diagonal slopes');
+  assert(!mPath.includes('L') && mPath.includes('H') && mPath.includes('V'), 'Model P50 must be a pure H/V step-after line');
+  assert(!vPath.includes('L') && vPath.includes('H') && vPath.includes('V'), 'Coverage companion strip must be a pure H/V step-after line');
+  assert.ok(ds.host.querySelector('.tj-vq'), 'Coverage strip renders 3x target guide');
+  assert.ok(ds.host.querySelector('.tj-rs.dn'), 'Call cut renders downward put riser');
+  assert.ok(ds.host.querySelector('.tj-rs.up'), 'Call raise renders upward take riser');
+  // Scrub left from Week 9 -> Dec 26 won deal step -> Dec 25 mid-week call edit
+  const sPlot = ds.host.querySelector('.tj-p');
+  sPlot.dispatchEvent(Object.assign(new ds.window.Event('keydown', { bubbles: true }), { key: 'ArrowLeft' }));
+  assert.equal(ds.host.querySelector('.tj-wk b').textContent, 'Dec 26');
+  assert(ds.host.querySelector('.tj-wk').textContent.includes('Meridian Labs'));
+  assert(ds.host.querySelector('.tj-vs').textContent.includes('+$260K'));
+  sPlot.dispatchEvent(Object.assign(new ds.window.Event('keydown', { bubbles: true }), { key: 'ArrowLeft' }));
+  assert.equal(ds.host.querySelector('.tj-wk b').textContent, 'Dec 25');
+  assert(ds.host.querySelector('.tj-wk').textContent.includes('Pull-in upside'));
+  assert(ds.host.querySelector('.tj-vs').textContent.includes('+$50K'));
+  cs.destroy();
 });

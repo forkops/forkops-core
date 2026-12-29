@@ -180,6 +180,60 @@ def _load_forecast_store_data(
         return None, [], [], []
 
 
+def _load_root_submission_history(
+    reader,
+    *,
+    program_id: Any,
+    cycle_ids: set[str],
+    root_node_keys: set[str],
+) -> list[dict[str, Any]]:
+    """Load all submission versions (including historical revisions) for root nodes in the given cycles."""
+    if not program_id or not cycle_ids or not root_node_keys:
+        return []
+    conn = getattr(reader, "conn", None)
+    team_id = getattr(reader, "team_id", None)
+    stub_source = None
+    if hasattr(reader, "forecast_programs") or hasattr(conn, "forecast_programs"):
+        stub_source = reader if hasattr(reader, "forecast_programs") else conn
+    if stub_source is not None:
+        node_map = {
+            str(n.get("node_id") or ""): str(n.get("node_key") or "")
+            for n in (getattr(stub_source, "forecast_hierarchy_nodes", []) or [])
+            if str(n.get("program_id") or "") == str(program_id)
+        }
+        rows: list[dict[str, Any]] = []
+        for s in (getattr(stub_source, "forecast_submissions", []) or []):
+            cid = str(s.get("cycle_id") or "")
+            nk = str(s.get("node_key") or "") or node_map.get(str(s.get("node_id") or ""), "")
+            if cid in cycle_ids and nk in root_node_keys:
+                rows.append({**dict(s), "node_key": nk})
+        return rows
+    if not is_real_pg_connection(conn) or team_id is None:
+        return []
+    try:
+        with conn.transaction():
+            rows = list(
+                conn.execute(
+                    """SELECT s.submission_id, s.cycle_id, s.node_id, n.node_key,
+                              s.version, s.is_current, s.submitted_at,
+                              s.closed_won_qtd, s.commit_amount, s.most_likely_amount,
+                              s.best_case_amount, s.custom_categories, s.rationale
+                       FROM public.forecast_submissions s
+                       JOIN public.forecast_hierarchy_nodes n
+                         ON n.node_id = s.node_id AND n.team_id = s.team_id
+                       WHERE s.team_id = %s
+                         AND s.program_id = %s
+                         AND s.cycle_id::text = ANY(%s)
+                         AND n.node_key = ANY(%s)
+                       ORDER BY s.submitted_at ASC, s.version ASC""",
+                    (team_id, program_id, sorted(cycle_ids), sorted(root_node_keys)),
+                ).fetchall()
+            )
+        return [dict(r) for r in rows]
+    except Exception:
+        return []
+
+
 def _load_inactive_nodes(reader, program_id: Any) -> list[dict[str, Any]]:
     if not program_id:
         return []
