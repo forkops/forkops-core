@@ -53,23 +53,18 @@ from forkops_core.time import (
     utcnow,
 )
 
-rp_fmt = import_official_engine("revenue_pulse", "formatters")
-rp_sample_goals = import_official_engine("revenue_pulse", "sample_goals")
-hf_rollup = import_official_engine("human_forecast", "rollup")
+rp_fmt = import_official_engine("sales_analytics", "formatters")
+rp_sample_goals = import_official_engine("sales_analytics", "sample_goals")
+hf_rollup = import_official_engine("sales_forecast", "rollup")
 
 ZERO = Decimal(0)
 HUNDRED = Decimal(100)
 
-HIERARCHY_PACKAGES: frozenset[str] = frozenset({"human_forecast", "forecast_call"})
+HIERARCHY_PACKAGES: frozenset[str] = frozenset({"sales_forecast"})
 
 _PACKAGE_TITLES: dict[str, str] = {
-    "revenue_pulse": "Revenue Pulse",
-    "ml_forecast": "ML Forecast",
-    "human_forecast": "Human Forecast",
-    "forecast_call": "Forecast Call",
-    "deal_inspection": "Deal Inspection",
-    "win_loss_intel": "Win/Loss Intel",
-    "pipeline_hygiene": "Pipeline Hygiene",
+    "sales_analytics": "Sales Analytics",
+    "sales_forecast": "Sales Forecast",
 }
 
 _METRIC_PLACEHOLDERS: dict[str, str] = {
@@ -144,7 +139,7 @@ def _format_goal_value(
 
 
 def _package_title(package_name: str) -> str:
-    slug = str(package_name or "revenue_pulse").strip().lower() or "revenue_pulse"
+    slug = str(package_name or "sales_analytics").strip().lower() or "sales_analytics"
     return _PACKAGE_TITLES.get(slug) or slug.replace("_", " ").title()
 
 
@@ -1437,7 +1432,7 @@ def build_goals_drawer(
     period: str | None = None,
     pipeline_id: str | None = None,
     metric: str = "closed_won",
-    package_name: str = "revenue_pulse",
+    package_name: str = "sales_analytics",
     include_all_owners: bool = False,
 ) -> dict[str, Any]:
     """Build the complete server-computed payload for `get_goals_drawer`.
@@ -1450,7 +1445,7 @@ def build_goals_drawer(
     is_read_only = bool(getattr(actor, "is_read_only", actor_role != "owner"))
     can_edit = (actor_role == "owner") and (not is_read_only) and (not is_demo_public)
 
-    pkg_slug = str(package_name or "revenue_pulse").strip().lower() or "revenue_pulse"
+    pkg_slug = str(package_name or "sales_analytics").strip().lower() or "sales_analytics"
     canonical_metric, _ = resolve_goal_metric(metric or "closed_won")
     metric_spec = get_metric_spec(canonical_metric)
 

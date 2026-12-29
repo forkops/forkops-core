@@ -9,8 +9,8 @@ from decimal import Decimal
 from uuid import UUID
 
 import psycopg
-from packages.revenue_pulse.engine.coverage import compute_coverage
-from packages.revenue_pulse.engine.pacing import TZ, chicago_date, compute_quarter, pct
+from packages.sales_analytics.engine.coverage import compute_coverage
+from packages.sales_analytics.engine.pacing import TZ, chicago_date, compute_quarter, pct
 
 from forkops_core.connectors.sync.snapshots import take_live_snapshot
 from forkops_core.db.store import Store

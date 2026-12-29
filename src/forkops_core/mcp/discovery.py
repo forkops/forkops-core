@@ -1,7 +1,7 @@
 """Public machine-readable agent discovery endpoints (`/.well-known/mcp.json`, `/llms.txt`, catalog).
 
 Exposes zero tenant/workspace data — strictly public server metadata, universal
-MCP capabilities, and all 4 Apache-2.0 official ForkOps packages.
+MCP capabilities, and both Apache-2.0 official ForkOps packages.
 """
 
 from __future__ import annotations
@@ -51,18 +51,18 @@ UNIVERSAL_MODEL_TOOLS: tuple[str, ...] = (
 
 @lru_cache(maxsize=1)
 def official_packages_payload() -> list[dict[str, Any]]:
-    """Build canonical public metadata for all 4 official ForkOps packages."""
+    """Build canonical public metadata for both official ForkOps packages."""
     entries: list[dict[str, Any]] = []
-    rp_manifest_path = builtin_packages_dir() / "revenue_pulse" / "forkops.yaml"
+    rp_manifest_path = builtin_packages_dir() / "sales_analytics" / "forkops.yaml"
     rp_manifest: dict[str, Any] = {}
     if rp_manifest_path.is_file():
         rp_manifest = dict(yaml.safe_load(rp_manifest_path.read_text(encoding="utf-8")) or {})
     entries.append(
         {
-            "name": "revenue_pulse",
+            "name": "sales_analytics",
             "version": str(rp_manifest.get("version") or "v1"),
-            "citation": f"revenue_pulse@{rp_manifest.get('version') or 'v1'}",
-            "title": str(rp_manifest.get("title") or "Revenue Pulse"),
+            "citation": f"sales_analytics@{rp_manifest.get('version') or 'v1'}",
+            "title": str(rp_manifest.get("title") or "Sales Analytics"),
             "summary": str(
                 rp_manifest.get("summary")
                 or "Executive revenue pacing, pipeline movement, Q+1 forward coverage, and win-rate diagnostics."
@@ -178,9 +178,8 @@ def build_mcp_server_card(
         "core_abi": ABI_VERSION,
         "title": "ForkOps — Open-Source, Agent-First Governed RevOps & GTM Engine",
         "description": (
-            "Read-only CRM analytics, 4 official forkable GTM packages (Revenue Pulse, Pipeline Forecast, "
-            "Human Forecast, Weekly Forecast Call), governed SQL, "
-            "versioned workflows, and unified SEP-1865 MCP Apps."
+            "Read-only CRM analytics, 2 official forkable GTM packages (Sales Analytics, Sales Forecast), "
+            "governed SQL, versioned workflows, and unified SEP-1865 MCP Apps."
         ),
         "license": "Apache-2.0",
         "mcp_endpoint": endpoint,

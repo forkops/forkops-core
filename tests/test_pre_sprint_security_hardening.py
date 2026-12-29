@@ -410,7 +410,7 @@ def test_p0_4_p0_5_p1_2_p1_7_p1_10_mcp_scoping_and_auth_hardening(pg_database_ur
         # team + own rep only, never Sam), still fails closed on inspect_workspace!
         with pool.transaction(read_only=False) as conn:
             PackageAccessStore(conn, team_id).grant_member(
-                package_name="revenue_pulse",
+                package_name="sales_analytics",
                 email="exec_viewer@co.test",
                 role="viewer",
                 row_scope={},

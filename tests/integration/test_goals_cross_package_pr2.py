@@ -12,11 +12,11 @@ from uuid import UUID, uuid4
 
 import psycopg
 import pytest
-from packages.forecast_call.engine.compute import compute_forecast_call
-from packages.human_forecast.engine.compute import compute_human_forecast
-from packages.ml_forecast.engine.compute import compute_ml_forecast
-from packages.revenue_pulse.engine import overview as rp_overview
-from packages.revenue_pulse.engine import pulse_adapter as rp
+from packages.sales_analytics.engine import overview as rp_overview
+from packages.sales_analytics.engine import pulse_adapter as rp
+from packages.sales_forecast.engine.compute import compute_sales_forecast as compute_forecast_call
+from packages.sales_forecast.engine.human import compute_human_forecast
+from packages.sales_forecast.engine.ml import compute_ml_forecast
 
 from forkops_core.auth.local import LocalSingleTenantAuthProvider
 from forkops_core.db.pool import ConnectionPool
@@ -939,7 +939,7 @@ def test_pr2_canonical_workspace_timezone_across_all_four_engines(pg_conn: psyco
     assert _output_rows(fc_res, "call_brief")[0]["closed_won_qtd"] == 250_000.0
 
     # Regression #4b: cadence.build_schedule_layers honors active workspace timezone when program.timezone is unset
-    from packages.human_forecast.engine.cadence import build_schedule_layers
+    from packages.sales_forecast.engine.cadence import build_schedule_layers
 
     from forkops_core.time import use_workspace_timezone
 
@@ -1029,7 +1029,7 @@ def test_pr2_workspace_wide_viewer_seam_for_get_goals_stays_fail_closed(pg_datab
                 (team_id, scoped_viewer_uid),
             )
             access.grant_member(
-                package_name="revenue_pulse",
+                package_name="sales_analytics",
                 email="sam@wsv.test",
                 role="viewer",
                 row_scope={"owner_email": "sam@wsv.test"},

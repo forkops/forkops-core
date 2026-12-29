@@ -60,21 +60,21 @@ export function dedupePackages(rawList) {
       isDefault: Boolean(entry.is_workspace_default),
       updatedAt: str(entry.updated_at),
       tool: 'run_package',
-      runnable: isWs || entry.name === 'revenue_pulse' || entry.schema_version === 2,
+      runnable: isWs || entry.name === 'sales_analytics' || entry.schema_version === 2,
     };
     (isWs ? custom : official).push(item);
   }
 
   custom.sort((a, b) => a.updatedAt !== b.updatedAt ? (a.updatedAt < b.updatedAt ? 1 : -1) : a.title.localeCompare(b.title));
-  official.sort((a, b) => a.name === 'revenue_pulse' ? -1 : b.name === 'revenue_pulse' ? 1 : a.title.localeCompare(b.title));
+  official.sort((a, b) => a.name === 'sales_analytics' ? -1 : b.name === 'sales_analytics' ? 1 : a.title.localeCompare(b.title));
   return { custom, official };
 }
 
 function describePackage(pkg) {
-  if (pkg.source !== 'workspace') return pkg.name === 'revenue_pulse' ? 'Official template · HubSpot read-only' : 'Official metric definition';
+  if (pkg.source !== 'workspace') return pkg.name === 'sales_analytics' ? 'Official template · HubSpot read-only' : 'Official forecast suite · HubSpot read-only';
   const parts = [], n = pkg.views.length;
-  if (pkg.extends === 'revenue_pulse@v1' || pkg.template === 'revenue_pulse') {
-    parts.push(n > 0 ? `Revenue Pulse + ${n} custom ${n === 1 ? 'view' : 'views'}` : (pkg.hasTheme ? 'Custom Revenue Pulse' : 'Workspace Revenue Pulse'));
+  if (pkg.extends === 'sales_analytics@v1' || pkg.template === 'sales_analytics') {
+    parts.push(n > 0 ? `Sales Analytics + ${n} custom ${n === 1 ? 'view' : 'views'}` : (pkg.hasTheme ? 'Custom Sales Analytics' : 'Workspace Sales Analytics'));
   } else parts.push(n > 0 ? `${n} custom ${n === 1 ? 'view' : 'views'}` : 'Workspace package');
   if (pkg.isDefault) parts.unshift('Default');
   if (pkg.hasLogo) parts.push('Logo');
@@ -86,7 +86,7 @@ function describePackage(pkg) {
  * Compact header button + popover menu showing custom/forked and official packages.
  */
 export function mountPackageSwitcher(doc, {
-  currentSlug = 'revenue_pulse', listPackages, onSelect, onOpenLibrary, onError,
+  currentSlug = 'sales_analytics', listPackages, onSelect, onOpenLibrary, onError,
   buttonLabel = 'Packages', registerCleanup,
 } = {}) {
   const { h, div, sp, pEl } = ui(doc);
@@ -238,7 +238,7 @@ export function renderPackageLibrary(doc, root, rawPackages, { onOpen, onRefresh
     const pillText = pkg.source === 'workspace' ? (pkg.versionCount > 1 ? `${pkg.version} · ${pkg.versionCount} versions` : pkg.version) : 'Official';
     ap(head, titleWrap, sp(pillText, 'version-pill'));
     ap(card, head, pEl(describePackage(pkg), 'pkg-card-meta'));
-    if (pkg.summary && pkg.summary !== 'Customized workspace Revenue Pulse.') ap(card, pEl(pkg.summary, 'pkg-card-summary'));
+    if (pkg.summary && pkg.summary !== 'Customized workspace Sales Analytics.') ap(card, pEl(pkg.summary, 'pkg-card-summary'));
 
     const foot = div('pkg-card-foot');
     if (pkg.runnable && typeof onOpen === 'function') {
@@ -265,7 +265,7 @@ export function renderPackageLibrary(doc, root, rawPackages, { onOpen, onRefresh
   const runnableOfficial = official.filter(p => p.runnable);
   if (runnableOfficial.length) {
     const sec = secGrid(custom.length ? 'Official templates' : 'Get started', runnableOfficial);
-    if (!custom.length) ap(sec, pEl('Tip: Open Revenue Pulse to customize colors or logo, share with teammates, or ask Claude to add any custom view.', 'pkg-library-tip'));
+    if (!custom.length) ap(sec, pEl('Tip: Open Sales Analytics or Sales Forecast to customize colors or logo, share with teammates, or ask Claude to add any custom view.', 'pkg-library-tip'));
     ap(shell, sec);
   } else if (!custom.length) ap(shell, pEl('No packages have been shared with your account yet.', 'pkg-library-tip'));
 

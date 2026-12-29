@@ -1,10 +1,10 @@
-"""Canonical Revenue Pulse configuration schema, validation, and override diffing.
+"""Canonical Sales Analytics configuration schema, validation, and override diffing.
 
-Brings `revenue_pulse@v1` onto the same self-describing `config_schema` +
-`default_config` contract as `ml_forecast@v1` and `human_forecast@v1` while
-retaining 100% backwards compatibility with existing flat fork config keys
-(`goal_pacing`, `compare`, `exclude_deal_types`, `min_deal_amount`,
-`coverage_green`, `coverage_amber`, `flat_base_tabs`, `threshold_overrides`).
+Brings `sales_analytics@v1` onto the same self-describing `config_schema` +
+`default_config` contract as `sales_forecast@v1` while retaining full support
+for flat fork config keys (`goal_pacing`, `compare`, `exclude_deal_types`,
+`min_deal_amount`, `coverage_green`, `coverage_amber`, `flat_base_tabs`,
+`threshold_overrides`).
 """
 
 from __future__ import annotations
@@ -271,9 +271,9 @@ REVENUE_PULSE_DEFAULT_CONFIG: dict[str, Any] = {
 REVENUE_PULSE_CONFIG_SCHEMA: dict[str, Any] = {
     "type": "object",
     "description": (
-        "Fork-level business assumptions for Revenue Pulse. Mutate via patch_package(op='set_config') "
+        "Fork-level business assumptions for Sales Analytics. Mutate via patch_package(op='set_config') "
         "to adjust pacing curves, thresholds, scope filters, coverage weighting, and trend windows "
-        "in place on the Pulse tab without creating redundant views."
+        "in place on the Sales Analytics tab without creating redundant views."
     ),
     "properties": {
         "pacing": {
@@ -336,7 +336,7 @@ REVENUE_PULSE_CONFIG_SCHEMA: dict[str, Any] = {
         },
         "scope": {
             "type": "object",
-            "description": "Deal population filters applied uniformly across all 5 Revenue Pulse views and Overview.",
+            "description": "Deal population filters applied uniformly across all 5 Sales Analytics views and Overview.",
             "properties": {
                 "exclude_deal_types": {"type": "array", "items": {"type": "string"}, "default": []},
                 "include_deal_types": {"type": "array", "items": {"type": "string"}, "default": []},
@@ -354,7 +354,7 @@ REVENUE_PULSE_CONFIG_SCHEMA: dict[str, Any] = {
                     "default": None,
                     "description": (
                         "Optional SQL compute hook referencing a package-level query in spec.queries returning "
-                        "'hubspot_id' (or 'deal_hubspot_id') to scope all Revenue Pulse views to a governed deal cohort."
+                        "'hubspot_id' (or 'deal_hubspot_id') to scope all Sales Analytics views to a governed deal cohort."
                     ),
                 },
             },
@@ -607,14 +607,14 @@ def resolve_revenue_pulse_config(
         if k not in ALL_RECOGNIZED_TOP_KEYS:
             matches = difflib.get_close_matches(str(k), canonical_targets, n=2, cutoff=0.55)
             hint = (
-                f"Did you mean '{matches[0]}'? See describe_package('revenue_pulse').config_schema."
+                f"Did you mean '{matches[0]}'? See describe_package('sales_analytics').config_schema."
                 if matches
-                else "See describe_package('revenue_pulse').config_schema for supported Revenue Pulse settings."
+                else "See describe_package('sales_analytics').config_schema for supported Sales Analytics settings."
             )
             warnings.append({
                 "code": "unknown_config_key",
                 "target": f"config.{k}",
-                "message": f"Config key '{k}' is not a built-in Revenue Pulse assumption and will not alter native Pulse calculations.",
+                "message": f"Config key '{k}' is not a built-in Sales Analytics assumption and will not alter native Sales Analytics calculations.",
                 "hint": hint,
             })
 

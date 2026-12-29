@@ -2,7 +2,7 @@
 
 Open-source (**Apache-2.0**), agent-first GTM operational engine and official RevOps package suite.
 
-- **100% Vanilla PostgreSQL 16+ Bitemporal Revenue OLAP Core:** Idempotent vanilla migrations ([sql/0001_core_v1.sql](sql/0001_core_v1.sql)–[sql/0006_bitemporal_slice3_trim_snapshots.sql](sql/0006_bitemporal_slice3_trim_snapshots.sql)) with change-only bitemporal deal history (`public.deal_versions` + GiST `tstzrange` lookups, zero daily deal photocopies), 3 least-privilege runtime roles, `FORCE ROW LEVEL SECURITY`, and 18 Read ABI v1.0 views (`forkops_query.v_*`, including `v_deal_timeline`) exposed strictly to `forkops_package_reader`. Zero proprietary platform or billing lock-in.
+- **100% Vanilla PostgreSQL 16+ Bitemporal Revenue OLAP Core:** Idempotent vanilla migrations ([sql/0001_core_v1.sql](sql/0001_core_v1.sql)–[sql/0008_worker_forecast_cadence.sql](sql/0008_worker_forecast_cadence.sql)) with change-only bitemporal deal history (`public.deal_versions` + GiST `tstzrange` lookups, zero daily deal photocopies), 3 least-privilege runtime roles, `FORCE ROW LEVEL SECURITY`, and 18 Read ABI v1.0 views (`forkops_query.v_*`, including `v_deal_timeline`) exposed strictly to `forkops_package_reader`. Zero proprietary platform or billing lock-in.
 - **Deterministic Pure-`Decimal` Math & BYO-Token Workflows:** Every metric computes server-side (`cannot_compute` honesty, `n >= 5` sample floors, zero business logic in view JS, zero server-side LLM API calls).
 - **Strictly Read-Only CRM & Zero Personal Contact PII:** HubSpot `2026-09` connector enforces a fail-closed read-only HTTP allowlist, excludes contacts, personal emails, phone numbers, street addresses, notes, transcripts, and default free-text custom strings (syncing only HubSpot owner work emails/names into `public.reps` for attribution and scoping).
 - **Unified SEP-1865 MCP App Shell:** Single zero-dependency HTML/SVG shell (`connect-src 'none'`, build-time pinned dual SHA-256 CSP hashes, offline OFL fonts) + lean universal MCP surface (21 model-visible + 9 app-only tools, `tools/list <= 38 KB`).
@@ -17,7 +17,7 @@ pip install forkops-core
 forkops init --demo
 ```
 
-`forkops init --demo` writes `.forkops/config.yaml` and `.forkops/mcp-clients.json` (mode `0600`) and prints a ready-to-paste MCP configuration backed by all 4 official packages.
+`forkops init --demo` writes `.forkops/config.yaml` and `.forkops/mcp-clients.json` (mode `0600`) and prints a ready-to-paste MCP configuration backed by both official packages (`sales_analytics` and `sales_forecast`).
 
 ### Connect Claude Desktop (`stdio`)
 
@@ -55,9 +55,9 @@ Paste the same `mcpServers` JSON into `.cursor/mcp.json` (project) or `~/.cursor
 
 Then try asking your assistant:
 
-- *"Run `revenue_pulse` for the current quarter and explain what moved."*
-- *"Compare `ml_forecast` and `human_forecast` for this week's forecast call."*
-- *"Run `forecast_call` and walk through the top deals on the inspection docket."*
+- *"Run `sales_analytics` for the current quarter and explain what moved."*
+- *"Run `sales_forecast` and compare our team call against the Model Forecast P10/P50/P90 landing range."*
+- *"Walk through the top deals on the `sales_forecast` inspection docket and prepare our weekly lock."*
 
 ## Self-Hosted Single-Tenant Stack (Docker Compose + PostgreSQL 16 + HubSpot)
 
@@ -89,16 +89,12 @@ forkops-worker --once
 
 ## Official Package Suite (Apache-2.0)
 
-All 4 official packages run through the universal `run_package` tool (with `include_ui=false` headless JSON parity) and follow the lossless Git layout (`forkops.yaml`, `forkops.lock`, `config.yaml`, `context.yaml`, `AGENT.md`, `views/`, `workflows/`, `engine/`):
+Both official packages run through the universal `run_package` tool (with `include_ui=false` headless JSON parity) and follow the lossless Git layout (`forkops.yaml`, `forkops.lock`, `config.yaml`, `context.yaml`, `AGENT.md`, `views/`, `workflows/`, `engine/`):
 
 | Package | Description |
 | --- | --- |
-| [`revenue_pulse@v1`](packages/revenue_pulse/) | Executive quota pacing, What Moved bridge, STLQ and dynamic Q+1 forward coverage, sales trends, and win-rate diagnostics |
-| [`ml_forecast@v1`](packages/ml_forecast/) | Empirical Bayes stage+slip quarter-end landing distribution (P10/P50/P90), create-and-close composite, deal risk scoring, and backtesting |
-| [`human_forecast@v1`](packages/human_forecast/) | Arbitrary N-layer human forecast roll-up, cascading cadence deadlines, manager overrides, WoW waterfall, and accuracy tracking |
-| [`forecast_call@v1`](packages/forecast_call/) | Weekly Forecast Call composite orchestrator joining Revenue Pulse, ML Forecast, Human Forecast, and deal inspection signals with 3-phase BYO-token workflows |
-
-*Coming soon: Play Calling, MBR / QBR, and Territory Design.*
+| [`sales_analytics@v1`](packages/sales_analytics/) | Executive quota pacing, What Moved bridge, STLQ and dynamic Q+1 forward coverage, sales trends, and win-rate diagnostics |
+| [`sales_forecast@v1`](packages/sales_forecast/) | Unified weekly Sales Forecast combining N-layer team roll-ups, Empirical Bayes Model Forecast (P10/P50/P90 landing distribution, scenarios & backtesting), deal inspection docket, call decisions ledger, cadence notifications, and weekly lock |
 
 ## CLI & Server Entrypoints
 

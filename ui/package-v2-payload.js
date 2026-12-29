@@ -117,16 +117,16 @@ export function validatePackageV2Payload(data) {
 
   const visibleViews = views.filter(v => v.hidden !== true);
   const visibleViewIds = new Set(visibleViews.map(v => v.id));
-  const hasComposablePulse = views.some(v => v.id === 'revenue_pulse' && v.mode === 'blocks');
+  const hasComposablePulse = views.some(v => v.id === 'sales_analytics' && v.mode === 'blocks');
   const hasImplicitBase = hasBaseDashboard && !hasComposablePulse;
   const flatBaseTabs = data.flat_base_tabs === true && hasImplicitBase;
   const baseSlotIds = flatBaseTabs && isArr(data.base_dashboard?.template?.slots)
     ? data.base_dashboard.template.slots.map(s => s?.metric).filter(m => strNe(m)) : [];
   let activeView;
   if (flatBaseTabs && typeof pkg.active_view === 'string' && baseSlotIds.includes(pkg.active_view)) activeView = pkg.active_view;
-  else if (!flatBaseTabs && hasImplicitBase && pkg.active_view === 'revenue_pulse') activeView = 'revenue_pulse';
+  else if (!flatBaseTabs && hasImplicitBase && pkg.active_view === 'sales_analytics') activeView = 'sales_analytics';
   else if (typeof pkg.active_view === 'string' && visibleViewIds.has(pkg.active_view)) activeView = pkg.active_view;
-  else activeView = flatBaseTabs && baseSlotIds.length ? baseSlotIds[0] : (hasImplicitBase ? 'revenue_pulse' : (visibleViews[0]?.id || views[0]?.id || null));
+  else activeView = flatBaseTabs && baseSlotIds.length ? baseSlotIds[0] : (hasImplicitBase ? 'sales_analytics' : (visibleViews[0]?.id || views[0]?.id || null));
 
   let selection = null;
   if (isPlainObject(data.selection)) {

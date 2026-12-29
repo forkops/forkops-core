@@ -1,4 +1,4 @@
-// Strict schema validator for ForkOps native Revenue Pulse dashboard payloads.
+// Strict schema validator for ForkOps native Sales Analytics dashboard payloads.
 import { ATTRS, COLORS, DASH_PATTERNS, PATH_D_RE, POINTS_RE, SVG_CLASSES, TAGS } from './dashboard-core.js';
 import { COLOR_TOKENS, HEX_RE, LOGO_RE, THEME_PRESETS } from './design-system/theme.js';
 import { hasControlChar, isPlainObject, safeHubSpotUrl } from './shared/format.js';

@@ -22,13 +22,13 @@ from . import insight_recommendations
 from .pacing_charts import label_positions, pacing_bounds, pacing_ticks, pacing_window
 from .pulse_template import METRICS, data_contract, default_html, sanitize_template
 
-fmt = import_official_engine("revenue_pulse", "formatters")
-_rp_compute = import_official_engine("revenue_pulse", "compute")
+fmt = import_official_engine("sales_analytics", "formatters")
+_rp_compute = import_official_engine("sales_analytics", "compute")
 day = _rp_compute.day
 to_decimal = _rp_compute.decimal
 shift_quarter = _rp_compute.shift_quarter
-parse_instant = import_official_engine("revenue_pulse", "history").instant
-_rp_overview = import_official_engine("revenue_pulse", "overview")
+parse_instant = import_official_engine("sales_analytics", "history").instant
+_rp_overview = import_official_engine("sales_analytics", "overview")
 DEFAULT_COVERAGE_THRESHOLDS = _rp_overview.DEFAULT_COVERAGE_THRESHOLDS
 coverage_status_for = _rp_overview.coverage_status_for
 is_material_coverage = _rp_overview.is_material_coverage
@@ -3153,7 +3153,7 @@ def _movement_notes(win):
     if win["status"] != "ok":
         if win.get("history_syncing"):
             return [
-                "HubSpot deal property history is finishing its initial backfill in the background. Re-run Revenue Pulse in a minute for the full waterfall bridge."
+                "HubSpot deal property history is finishing its initial backfill in the background. Re-run Sales Analytics in a minute for the full waterfall bridge."
             ]
         reason = win.get("reason") or "History is unavailable for this window"
         return [f"{reason[:1].upper()}{reason[1:]}."]
@@ -4925,7 +4925,7 @@ def build_analyst_brief(views, *, pipeline_deals, has_goals=False, owner_labels=
             "id": "diagnose_conversion_drag",
             "title": f"Diagnose {t_name} ({t_dim}) stage & rep conversion",
             "rationale": f"{t_name} {why}; inspect stage drop-off on v_deal_stage_history and rep dispersion on v_deals.",
-            "next_step": "query_workspace or custom view on fork_package(source='revenue_pulse')",
+            "next_step": "query_workspace or custom view on fork_package(source='sales_analytics')",
         })
 
     if under_fed or risers or sweet_spots:
@@ -4958,7 +4958,7 @@ def build_analyst_brief(views, *, pipeline_deals, has_goals=False, owner_labels=
         explorations.append({
             "id": "optional_goal_coverage",
             "title": "Add team or rep targets when ready to track coverage",
-            "rationale": "Revenue Pulse runs out-of-the-box without quotas; setting targets with set_goals or goals.yaml unlocks opt-in Coverage and Quota Pacing views.",
+            "rationale": "Sales Analytics runs out-of-the-box without quotas; setting targets with set_goals or goals.yaml unlocks opt-in Coverage and Quota Pacing views.",
             "next_step": "set_goals",
         })
 
@@ -5077,8 +5077,8 @@ def _presentation_inner(result, *, template=None, contract=None, theme=None):
         "template": template,
         "contract": deepcopy(contract),
         "header": {
-            "title": result.get("saved_package", {}).get("display_name") or "Revenue Pulse",
-            "citation": result.get("citation") or "revenue_pulse@v1",
+            "title": result.get("saved_package", {}).get("display_name") or "Sales Analytics",
+            "citation": result.get("citation") or "sales_analytics@v1",
             "parent": result.get("parent"),
             "run_label": (
                 f"{result['citation']} · "

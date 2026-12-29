@@ -32,11 +32,11 @@ from forkops_core.protocols import ActorContext
 
 
 def _pulse_adapter():
-    return import_official_engine("revenue_pulse", "pulse_adapter")
+    return import_official_engine("sales_analytics", "pulse_adapter")
 
 
 def _ml_backtest():
-    return import_official_engine("ml_forecast", "backtest")
+    return import_official_engine("sales_forecast", "backtest")
 
 
 def test_v_deal_stage_history_reads_deal_versions_with_collapsing_soft_deletes_and_legacy_fallback(

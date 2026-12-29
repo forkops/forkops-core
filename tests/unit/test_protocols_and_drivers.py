@@ -73,7 +73,7 @@ def test_local_auth_role_simulation_and_demo_readonly():
     assert actor.row_scope == {"pipeline_id": "pipe_ent"}
     assert provider.check_capability(actor, "run") == (True, None)
     assert provider.check_capability(actor, "publish")[0] is False
-    assert provider.check_package_access(None, actor, "revenue_pulse", require_owner=True).allowed is False
+    assert provider.check_package_access(None, actor, "sales_analytics", require_owner=True).allowed is False
 
     demo = DemoReadOnlyAuthProvider()
     demo_actor = demo.resolve_actor()

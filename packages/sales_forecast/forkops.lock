@@ -1,0 +1,8 @@
+lock_version: 1
+package: sales_forecast
+upstream:
+  citation: sales_forecast@v1
+core_abi: '1.0'
+tier: L3
+compiled_spec_sha256: f217d785bc1d7b9fbbcc588a81a2d0dd8d2a69633fe4828aef801c19991126f2
+health_contract_sha256: d401e0a5f8594bd3fb0b79301f25b42b9de09bc525bc52a9c2c30521abe8fc92

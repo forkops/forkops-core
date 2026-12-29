@@ -116,7 +116,7 @@ def test_mcp_full_postgres_lifecycle_goals_visibility_and_rbac(pg_database_url: 
             owner_server,
             "fork_package",
             {
-                "source_package": "ml_forecast",
+                "source_package": "sales_forecast",
                 "new_name": "acme_forecast",
                 "title": "Acme Forecast",
             },
@@ -187,7 +187,7 @@ def test_mcp_full_postgres_lifecycle_goals_visibility_and_rbac(pg_database_url: 
         assert maya_run["package"]["name"] == "acme_forecast"
 
         with pytest.raises(Exception, match="capability|owner"):
-            _call(maya_server, "fork_package", {"source_package": "revenue_pulse", "new_name": "maya_fork"})
+            _call(maya_server, "fork_package", {"source_package": "sales_analytics", "new_name": "maya_fork"})
     finally:
         pool.close()
 
@@ -312,13 +312,10 @@ def test_mcp_postgres_configurable_forecast_category_labels_and_worst_case_alias
                 },
             )
 
-        # 5. Both human_forecast and forecast_call propagate configured category_labels
-        hf = _call(owner_server, "run_package", {"package": "human_forecast", "params": {"fiscal_period": "FY27 Q4"}, "include_ui": False}).structured_content
-        assert hf["diagnostics"]["category_labels"] == ["Worst Case", "Commit", "Best Case"]
-        assert hf["diagnostics"]["program_setup"]["category_labels"] == ["Worst Case", "Commit", "Best Case"]
-
-        fc = _call(owner_server, "run_package", {"package": "forecast_call", "params": {"fiscal_period": "FY27 Q4"}, "include_ui": False}).structured_content
-        assert fc["diagnostics"]["category_labels"] == ["Worst Case", "Commit", "Best Case"]
+        # 5. sales_forecast propagates configured category_labels cleanly
+        sf = _call(owner_server, "run_package", {"package": "sales_forecast", "params": {"fiscal_period": "FY27 Q4"}, "include_ui": False}).structured_content
+        assert sf["diagnostics"]["category_labels"] == ["Worst Case", "Commit", "Best Case"]
+        assert sf["diagnostics"]["program_setup"]["category_labels"] == ["Worst Case", "Commit", "Best Case"]
     finally:
         with pool.transaction(read_only=False) as conn:
             conn.execute("UPDATE public.forecast_programs SET is_active = FALSE WHERE team_id = %s", (team_id,))

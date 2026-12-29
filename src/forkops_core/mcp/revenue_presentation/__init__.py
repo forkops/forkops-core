@@ -1,4 +1,4 @@
-"""Server-side native Revenue Pulse presentation layer for the unified SEP-1865 shell."""
+"""Server-side native Sales Analytics presentation layer for the unified SEP-1865 shell."""
 
 from __future__ import annotations
 
@@ -17,11 +17,11 @@ def build_base_dashboard(
     *,
     metrics: Sequence[str] | None = None,
     resolved_theme: Mapping[str, Any] | None = None,
-    effective_title: str = "Revenue Pulse",
+    effective_title: str = "Sales Analytics",
     base_views: Mapping[str, Any] | None = None,
     preserve_overview_for_blocks: bool = True,
 ) -> dict[str, Any] | None:
-    """Build native Revenue Pulse `base_dashboard` (`hero`, `executive_kpis`, `cards`, etc.) for SEP-1865."""
+    """Build native Sales Analytics `base_dashboard` (`hero`, `executive_kpis`, `cards`, etc.) for SEP-1865."""
     avail = dash_result.get("views") or {}
     if not isinstance(avail, Mapping) or not avail:
         return None

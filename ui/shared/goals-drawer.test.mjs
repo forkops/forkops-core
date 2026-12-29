@@ -70,7 +70,7 @@ function makeOwnerPayload(overrides = {}) {
     can_edit: true,
     view_only: false,
     demo_public: false,
-    package_name: 'revenue_pulse',
+    package_name: 'sales_analytics',
     supports_hierarchy: false,
     active: {
       period: 'FY27 Q4',
@@ -335,14 +335,14 @@ test('buildGoalsCsv escapes RFC-4180 quotes and uses CRLF', () => {
 });
 
 test('buildBulkEditPrompt scopes main, dimension slice, and other metric slice prompts', () => {
-  const main = buildBulkEditPrompt({ periodLabel: 'FY27 Q4', pipelineLabel: 'New Business', packageLabel: 'Revenue Pulse', metricLabel: 'Closed won' });
-  assert.match(main, /Update the FY27 Q4 goals for New Business in Revenue Pulse\. Focus on Closed won\./);
+  const main = buildBulkEditPrompt({ periodLabel: 'FY27 Q4', pipelineLabel: 'New Business', packageLabel: 'Sales Analytics', metricLabel: 'Closed won' });
+  assert.match(main, /Update the FY27 Q4 goals for New Business in Sales Analytics\. Focus on Closed won\./);
   assert.match(main, /Keep unrelated goals intact\. Wait for my approval before saving\./);
 
-  const dim = buildBulkEditPrompt({ periodLabel: 'FY27 Q4', pipelineLabel: 'New Business', packageLabel: 'Revenue Pulse', metricLabel: 'Closed won', sliceLabel: 'Segment', isDimensionSlice: true });
+  const dim = buildBulkEditPrompt({ periodLabel: 'FY27 Q4', pipelineLabel: 'New Business', packageLabel: 'Sales Analytics', metricLabel: 'Closed won', sliceLabel: 'Segment', isDimensionSlice: true });
   assert.match(dim, /Focus on Segment · Closed won\./);
 
-  const other = buildBulkEditPrompt({ periodLabel: 'FY27 Q4', pipelineLabel: 'New Business', packageLabel: 'Revenue Pulse', metricLabel: 'Closed won', sliceLabel: 'Win rate', isOtherMetricSlice: true });
+  const other = buildBulkEditPrompt({ periodLabel: 'FY27 Q4', pipelineLabel: 'New Business', packageLabel: 'Sales Analytics', metricLabel: 'Closed won', sliceLabel: 'Win rate', isOtherMetricSlice: true });
   assert.match(other, /Focus on Win rate\./);
 });
 
@@ -838,7 +838,7 @@ test('Strict Viewer mode: workspace-wide (2-col) vs scoped owner (single-col, no
       can_edit: false,
       view_only: true,
       demo_public: false,
-      package_name: 'revenue_pulse',
+      package_name: 'sales_analytics',
       active: { period: 'FY27 Q4', period_label: 'FY27 Q4', pipeline_id: 'new_business', pipeline_label: 'New Business', metric: 'closed_won', metric_label: 'Closed won', unit: '$' },
       team_target: { effective: 5_000_000, formatted: '$5,000,000', provenance_label: 'Confirmed · v3', version: 3 },
       viewer_quota: { amount: 1_200_000, formatted: '$1,200,000', source: 'drawer' },
@@ -863,7 +863,7 @@ test('Strict Viewer mode: workspace-wide (2-col) vs scoped owner (single-col, no
       can_edit: false,
       view_only: true,
       demo_public: false,
-      package_name: 'revenue_pulse',
+      package_name: 'sales_analytics',
       active: { period: 'FY27 Q4', period_label: 'FY27 Q4', pipeline_id: 'new_business', pipeline_label: 'New Business', metric: 'closed_won', metric_label: 'Closed won', unit: '$' },
       team_target: null,
       viewer_quota: { amount: 1_200_000, formatted: '$1,200,000', source: 'drawer' },

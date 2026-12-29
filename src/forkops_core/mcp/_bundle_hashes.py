@@ -9,14 +9,14 @@ from __future__ import annotations
 
 PINNED_INNER_BOOTSTRAP_SHA256 = "Qhxb1mp6e4DNRgIp4tVf5BJIyKMjpJ4AsWH5X24cmMU="
 PINNED_VIZ_SCRIPT_SHA256 = "Xeykg2plV8iBPNE7j1JP3xJtQthNYTcHN6rse5/aLHA="
-PINNED_APP_SCRIPT_SHA256 = "Yw+V4T84FNHf6mjOCw6B6MUnKiSwrSNJ26KgLpyWAeE="
+PINNED_APP_SCRIPT_SHA256 = "BnpQFAwjUTIfdvxN4+HtS773iRJa8InMrZSuIo1qscc="
 
 PINNED_DIST_SHA256_HEX: dict[str, str] = {
-    "forkops-app.js": "630f95e13f3814d1dfea68ce0b0e81e8c5272a24b0ad2349dba2a02e9c9601e1",
+    "forkops-app.js": "067a50140c2351321f76fc4de3e1ed4bbef789125af089ccad94ae228d6ab1c7",
     "forkops-ds.css": "361b1f172a55dcb91295bc746acaa34ebc38649136c3ab3ee345a6b0f4ece10a",
     "forkops-inner.css": "ddab914bfdeacae3eab6c2db371dcaeda0769092ef42ff5cf6f96e85c70e1867",
     "forkops-viz.css": "573baf34fb5e4926e046518bbadb1bdf0ba8c016a2d374c2f71631b0e7a40b85",
     "forkops-viz.js": "5deca4836a6557c8813cd13b8f524fdf126d42d84d61370737aaec7b9fda2c70",
     "forkops-wordmark.txt": "e62d749fd225d16b7b7b1f1d4b7b0a5b681d4035f9b6b4c0cded721d95b12a13",
-    "forkops.css": "c91a0550a4cdf856782e00ab668a5008176a74fed3107dd3598922c9dea2f004",
+    "forkops.css": "df5b8b40838fd4f5d39d34f4284503811500ab32665a3c58fa39a2aef9ef3ed3",
 }

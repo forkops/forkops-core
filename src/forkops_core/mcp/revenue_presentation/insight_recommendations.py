@@ -1,6 +1,6 @@
 """Deterministic, server-side forward-looking RevOps & strategy analyst engine.
 
-Analyzes already-computed governed Revenue Pulse metrics, breakdowns, overview rows,
+Analyzes already-computed governed Sales Analytics metrics, breakdowns, overview rows,
 and projected workspace deals to surface 0-3 ranked, data-backed ``recommended_views``
 structured as **Outlook -> Driver -> Lever**, plus optional compact ``strategy_outlook``
 forward summary metrics when ``forward_strategy`` is available.
@@ -25,7 +25,7 @@ from typing import Any
 
 from forkops_core.packages.official import import_official_engine
 
-fmt = import_official_engine("revenue_pulse", "formatters")
+fmt = import_official_engine("sales_analytics", "formatters")
 
 MIN_SAMPLE = 5
 MAX_RECOMMENDATIONS = 3
@@ -389,7 +389,7 @@ def _detect_rep_pacing_dispersion(
             else f"{_fmt_pts(spread, signed=False)} spread"
         )
         prompt = (
-            "Add a 'Rep Attainment & Quota Gap' tab to my Revenue Pulse showing current trajectory, quota target, "
+            "Add a 'Rep Attainment & Quota Gap' tab to my Sales Analytics showing current trajectory, quota target, "
             "and required lift, a horizontal bar chart comparing each rep against individual quota, interactive "
             "controls to model a +10% close-rate lift on lagging reps, and a clickable HubSpot triage table of "
             "late-stage deals."
@@ -430,7 +430,7 @@ def _detect_rep_pacing_dispersion(
             f"({top[4]} leads at {_fmt_pct(top[0])} pace){sample_note} — broaden pipeline support to de-risk landing."
         )
         prompt = (
-            "Add a 'Rep Concentration & Quota Risk' tab to my Revenue Pulse showing closed-won bookings, quota "
+            "Add a 'Rep Concentration & Quota Risk' tab to my Sales Analytics showing closed-won bookings, quota "
             "target, and the gap on trailing reps, a horizontal bar chart of rep attainment against quota, "
             "interactive controls to filter trailing reps or model a +10% conversion lift, and a clickable "
             "HubSpot open-deal triage table."
@@ -529,7 +529,7 @@ def _detect_coverage_imbalance(
                 f"{len(rep_covs)} reps{sample_note} — rebalance open pipeline vs remaining quota."
             )
             prompt = (
-                "Add a 'Rep Pipeline Rebalance' tab to my Revenue Pulse showing team coverage, 3.0x target, and "
+                "Add a 'Rep Pipeline Rebalance' tab to my Sales Analytics showing team coverage, 3.0x target, and "
                 "pipeline gap, a horizontal bar chart comparing each rep's open pipeline against 3x remaining quota, "
                 "interactive controls to compare current vs. rebalanced inbound distribution, and a clickable "
                 "HubSpot deal-triage table."
@@ -608,7 +608,7 @@ def _detect_coverage_imbalance(
                 )
             )
             prompt = (
-                "Add a 'Coverage Gap & Pipeline Matrix' tab to my Revenue Pulse showing open pipeline, 3.0x target, "
+                "Add a 'Coverage Gap & Pipeline Matrix' tab to my Sales Analytics showing open pipeline, 3.0x target, "
                 "and creation lift needed, a rep-by-stage heatmap of open pipeline, interactive controls to filter "
                 "by stage or model conversion lift scenarios, and a clickable HubSpot late-stage deal-triage table."
             )
@@ -759,7 +759,7 @@ def _detect_win_rate_momentum(
         f"— align open-pipeline mix to capture the shift."
     )
     prompt = (
-        f"Add a '{dim_title} Win-Rate Shift & Mix Lever' tab to my Revenue Pulse grouped by {dim_title.lower()}, "
+        f"Add a '{dim_title} Win-Rate Shift & Mix Lever' tab to my Sales Analytics grouped by {dim_title.lower()}, "
         f"showing recent win rate vs. prior baseline and implied open-yield shift, a dumbbell chart comparing "
         f"prior vs. recent win rates by {dim_title.lower()}, interactive controls to filter segments or model "
         f"mix reallocation, and a clickable HubSpot open-deal triage table."
@@ -913,7 +913,7 @@ def _detect_win_rate_divergence(
         second_title = _dim_label(second_dim)
         title = f"{dim_title} × {second_title} Mix Matrix"
         prompt = (
-            f"Add a '{title}' tab to my Revenue Pulse showing blended open yield, sweet-spot benchmark, and "
+            f"Add a '{title}' tab to my Sales Analytics showing blended open yield, sweet-spot benchmark, and "
             f"mix-shift lift, a {dim_title.lower()} by {second_title.lower()} win-rate heatmap, interactive "
             f"controls to toggle open-pipeline alignment vs. closed win rate, and a clickable HubSpot open-deal "
             f"triage table."
@@ -922,7 +922,7 @@ def _detect_win_rate_divergence(
     else:
         title = f"{dim_title} Win-Rate & Mix Lever"
         prompt = (
-            f"Add a '{title}' tab to my Revenue Pulse grouped by {dim_title.lower()}, showing blended win rate, "
+            f"Add a '{title}' tab to my Sales Analytics grouped by {dim_title.lower()}, showing blended win rate, "
             f"top-segment benchmark, and mix-shift lift, a horizontal bar chart comparing segment win rates "
             f"against overall win rate, interactive controls to model open-mix reallocation, and a clickable "
             f"HubSpot open-deal triage table."
@@ -1009,7 +1009,7 @@ def _detect_pipeline_slippage_funnel(
                 f"— triage stuck late-stage deals to recover quarter landing."
             )
             prompt = (
-                "Add a 'Slipped Deal Rescue & Stage Funnel' tab to my Revenue Pulse showing slipped pipeline, "
+                "Add a 'Slipped Deal Rescue & Stage Funnel' tab to my Sales Analytics showing slipped pipeline, "
                 "recoverable target, and required rescue rate, a cumulative stage funnel with median stage dwell "
                 "time, interactive controls to filter by owner or stage, and a clickable HubSpot slipped-deal "
                 "triage table."
@@ -1048,7 +1048,7 @@ def _detect_pipeline_slippage_funnel(
                 f"{wlabel} — {_fmt_pct(erosion_pct)} of start open pipeline."
             )
             prompt = (
-                "Add a 'Pipeline Erosion & Conversion Funnel' tab to my Revenue Pulse showing starting open "
+                "Add a 'Pipeline Erosion & Conversion Funnel' tab to my Sales Analytics showing starting open "
                 "pipeline, net erosion, and replacement needed, a stage dwell and conversion funnel, interactive "
                 "controls by owner or segment, and a clickable HubSpot at-risk deal-triage table."
             )
@@ -1088,7 +1088,7 @@ def _detect_pipeline_slippage_funnel(
                     lever = f"Triage {len(recs):,} overdue deals and update close dates"
                     why_now = f"{title_txt} ({detail_txt})." if detail_txt else f"{title_txt}."
                     prompt = (
-                        "Add an 'At-Risk & Past-Due Deal Triage' tab to my Revenue Pulse showing flagged open "
+                        "Add an 'At-Risk & Past-Due Deal Triage' tab to my Sales Analytics showing flagged open "
                         "pipeline, realistic commit, and rescue gap, a stage dwell funnel, interactive controls "
                         "by owner or urgency, and a clickable HubSpot past-due deal-triage table."
                     )
@@ -1162,7 +1162,7 @@ def _detect_cycle_velocity_scatter(
                 f"{base_bit} ({subj.get('quarter', 'last quarter')}, n={subj_n})."
             )
             prompt = (
-                "Add a 'Sales Cycle Velocity & Close Feasibility' tab to my Revenue Pulse showing current median "
+                "Add a 'Sales Cycle Velocity & Close Feasibility' tab to my Sales Analytics showing current median "
                 "sales cycle, prior 4-quarter baseline, and aged open pipeline, a scatter plot of sales cycle days "
                 "vs. deal amount colored by won vs. lost with median lines, interactive segment and size filters, "
                 "and a clickable HubSpot aged open-deal triage table."
@@ -1237,7 +1237,7 @@ def _detect_cycle_velocity_scatter(
                 f"(n={len(won_cycles)} won, n={len(lost_cycles)} lost) — gate aged open deals."
             )
             prompt = (
-                "Add a 'Won vs Lost Cycle & Stall Triage' tab to my Revenue Pulse showing won median cycle, lost "
+                "Add a 'Won vs Lost Cycle & Stall Triage' tab to my Sales Analytics showing won median cycle, lost "
                 "median cycle, and aged open pipeline, a scatter plot of cycle days vs. deal amount for won vs. "
                 "lost deals with median lines, interactive age-threshold controls, and a clickable HubSpot "
                 "stalled-deal triage table."
@@ -1319,7 +1319,7 @@ def _detect_deal_size_distribution(
                 impact_label = f"{iqr_ratio:.1f}x P75/P25"
             lever = f"Track whales (>{fmt.money(p75, currency_code=currency_code)}) separately from core"
             prompt = (
-                "Add a 'Deal-Size Skew & Whale Risk' tab to my Revenue Pulse showing mean ACV, median ACV, and "
+                "Add a 'Deal-Size Skew & Whale Risk' tab to my Sales Analytics showing mean ACV, median ACV, and "
                 "top-decile open pipeline, a deal-size distribution chart grouped by size band or rep, interactive "
                 "controls to toggle with and without whale outliers, and a clickable HubSpot large-deal triage table."
             )
@@ -1369,7 +1369,7 @@ def _detect_deal_size_distribution(
                     f"({fmt.money(med_d, currency_code=currency_code)}, n={sample_n}) — track whale deals separately."
                 )
                 prompt = (
-                    "Add a 'Deal-Size Skew & Whale Risk' tab to my Revenue Pulse showing mean ACV, median ACV, and "
+                    "Add a 'Deal-Size Skew & Whale Risk' tab to my Sales Analytics showing mean ACV, median ACV, and "
                     "top-decile open pipeline, a deal-size distribution chart grouped by size band or rep, interactive "
                     "controls to toggle outlier exclusion, and a clickable HubSpot top-deal triage table."
                 )

@@ -117,14 +117,14 @@ def test_universal_mcp_surface_budgets_and_zero_retired_tools():
     assert len(serialized) <= 38_000, f"tools/list JSON exceeded 38 KB budget: {len(serialized)} bytes"
 
 
-def test_demo_mode_runs_all_7_official_packages_with_headless_parity():
+def test_demo_mode_runs_all_official_packages_with_headless_parity():
     server = create_server(demo=True)
 
-    # 1. list_packages exposes all 7 official packages routed through universal run_package.
+    # 1. list_packages exposes strictly the 2 official packages routed through universal run_package.
     list_res = _call_tool_sync(server, "list_packages")
     assert not list_res.is_error
     pkgs = list_res.structured_content["packages"]
-    assert {p["name"] for p in pkgs} == OFFICIAL_PACKAGE_NAMES
+    assert {p["name"] for p in pkgs} == OFFICIAL_PACKAGE_NAMES == frozenset({"sales_analytics", "sales_forecast"})
     assert all(p["tool"] == "run_package" for p in pkgs)
 
     # 2. Every official package executes cleanly in memory (zero Postgres, zero Docker)
@@ -159,7 +159,7 @@ def test_demo_mode_runs_all_7_official_packages_with_headless_parity():
         assert narrative["as_of"] == ui_res.structured_content["as_of"]
         assert isinstance(narrative["freshness"], dict)
         assert [o["id"] for o in narrative["outputs"]] == [o["id"] for o in ui_res.structured_content["outputs"]]
-        if slug == "revenue_pulse":
+        if slug == "sales_analytics":
             assert isinstance(narrative.get("executive_kpis"), list) and len(narrative["executive_kpis"]) >= 4
             assert isinstance(narrative.get("overview"), dict) and "calendar" in narrative["overview"]
             assert isinstance(narrative.get("strategy_outlook"), dict) and narrative["strategy_outlook"]
@@ -170,10 +170,10 @@ def test_demo_mode_runs_all_7_official_packages_with_headless_parity():
         assert unpacked["schema_version"] == 2
         assert unpacked["package"]["name"] == slug
         assert unpacked["is_demo"] is True
-        if slug == "revenue_pulse":
+        if slug == "sales_analytics":
             assert unpacked["workflows"] == []
             assert desc.structured_content.get("workflows", []) == []
-        elif slug == "ml_forecast":
+        elif slug == "sales_forecast":
             assert len(unpacked["workflows"]) >= 1
 
         # Exact numeric & contract parity between headless and UI runs!
@@ -201,7 +201,7 @@ def test_demo_mode_read_tools_and_fail_closed_write_enforcement():
     assert prof.structured_content["timezone"] == "America/Chicago"
     assert prof.structured_content["fiscal_year_start_month"] == 2
 
-    deals = _call_tool_sync(server, "get_package_deals", {"package": "revenue_pulse", "limit": 5})
+    deals = _call_tool_sync(server, "get_package_deals", {"package": "sales_analytics", "limit": 5})
     assert len(deals.structured_content["deals"]) == 5
 
     sync_st = _call_tool_sync(server, "get_sync_status")
@@ -216,24 +216,24 @@ def test_demo_mode_read_tools_and_fail_closed_write_enforcement():
     assert "v_quotas" not in guide
     assert "prompt_package_edit" not in guide
 
-    contract = json.loads(templates["forkops://packages/{package}/contract"].fn("ml_forecast"))
-    assert contract["name"] == "ml_forecast"
+    contract = json.loads(templates["forkops://packages/{package}/contract"].fn("sales_forecast"))
+    assert contract["name"] == "sales_forecast"
 
     # Every mutating tool MUST fail closed in Zero-Auth Demo Mode!
     write_calls = [
-        ("fork_package", {"source_package": "revenue_pulse", "new_name": "hacked_fork"}),
-        ("patch_package", {"package": "revenue_pulse", "ops": [{"op": "set_config", "config": {}}]}),
-        ("publish_package", {"package": "revenue_pulse"}),
-        ("discard_draft", {"package": "revenue_pulse"}),
-        ("set_package_version", {"package": "revenue_pulse", "version": "v1"}),
-        ("rename_package", {"package": "revenue_pulse", "title": "Hacked"}),
-        ("customize_package", {"package": "revenue_pulse", "preset": "navy"}),
+        ("fork_package", {"source_package": "sales_analytics", "new_name": "hacked_fork"}),
+        ("patch_package", {"package": "sales_analytics", "ops": [{"op": "set_config", "config": {}}]}),
+        ("publish_package", {"package": "sales_analytics"}),
+        ("discard_draft", {"package": "sales_analytics"}),
+        ("set_package_version", {"package": "sales_analytics", "version": "v1"}),
+        ("rename_package", {"package": "sales_analytics", "title": "Hacked"}),
+        ("customize_package", {"package": "sales_analytics", "preset": "navy"}),
         ("set_goals", {"goals": [{"period": "FY27 Q4", "dimension_type": "team", "amount": 100}]}),
         ("save_workspace_profile", {"timezone": "UTC"}),
         ("manage_forecast", {"action": "lock", "program": "default"}),
-        ("manage_package_access", {"package": "revenue_pulse", "action": "add", "email": "a@b.com"}),
-        ("update_package_layout", {"package": "revenue_pulse", "changes": [{"block_id": "x", "hidden": True}]}),
-        ("apply_package_edit", {"package": "revenue_pulse", "ops": [{"op": "set_config", "config": {}}]}),
+        ("manage_package_access", {"package": "sales_analytics", "action": "add", "email": "a@b.com"}),
+        ("update_package_layout", {"package": "sales_analytics", "changes": [{"block_id": "x", "hidden": True}]}),
+        ("apply_package_edit", {"package": "sales_analytics", "ops": [{"op": "set_config", "config": {}}]}),
     ]
     for tool_name, args in write_calls:
         with pytest.raises(Exception, match="read-only|capability"):
@@ -275,7 +275,8 @@ def test_http_discovery_health_and_fail_closed_401_auth():
 
         r_llms = client.get("/llms.txt")
         assert r_llms.status_code == 200
-        assert "revenue_pulse@v1" in r_llms.text
+        assert "sales_analytics@v1" in r_llms.text
+        assert "sales_forecast@v1" in r_llms.text
 
         # Missing Authorization -> 401 fail closed!
         mcp_req = {
@@ -368,8 +369,8 @@ def _unpack_v2_payload(tool_res) -> dict[str, Any]:
     return json.loads(gzip.decompress(base64.b64decode(packed["data"])).decode("utf-8"))
 
 
-def test_all_7_official_packages_populate_sep1865_shell_blocks_without_unavailable_or_stale():
-    """Regression guard: all 7 official packages render real SEP-1865 payloads with zero unavailable/stale."""
+def test_all_official_packages_populate_sep1865_shell_blocks_without_unavailable_or_stale():
+    """Regression guard: both official packages render real SEP-1865 payloads with zero unavailable/stale."""
     server = create_server(demo=True)
 
     for slug in sorted(OFFICIAL_PACKAGE_NAMES):
@@ -387,9 +388,9 @@ def test_all_7_official_packages_populate_sep1865_shell_blocks_without_unavailab
         datasets = payload["datasets"]
         queries = payload["queries"]
 
-        if slug == "revenue_pulse":
+        if slug == "sales_analytics":
             bd = payload.get("base_dashboard")
-            assert isinstance(bd, dict), "revenue_pulse missing base_dashboard for native SEP-1865 shell blocks"
+            assert isinstance(bd, dict), "sales_analytics missing base_dashboard for native SEP-1865 shell blocks"
             assert bd["header"]["stale"] is False
             assert bd["header"]["is_demo"] is True
 
@@ -403,13 +404,13 @@ def test_all_7_official_packages_populate_sep1865_shell_blocks_without_unavailab
             kpis = bd.get("executive_kpis")
             assert isinstance(kpis, list) and len(kpis) == 4
             for kpi in kpis:
-                assert kpi["value"] != "Unavailable", f"revenue_pulse KPI {kpi['id']} unavailable"
+                assert kpi["value"] != "Unavailable", f"sales_analytics KPI {kpi['id']} unavailable"
 
-            # Default Revenue Pulse view renders Story + KPI strip + 3 native cards
+            # Default Sales Analytics view renders Story + KPI strip + 3 native cards
             # (pacing, pipeline_movement, where_we_win); coverage & sales_trends are opt-in.
             rp_blocks = views[0].get("blocks") or []
             rp_native_metrics = [
-                b.get("metric") or str(b.get("card") or "").removeprefix("revenue_pulse:")
+                b.get("metric") or str(b.get("card") or "").removeprefix("sales_analytics:")
                 for b in rp_blocks
                 if b.get("kind") == "native_card"
             ]
@@ -483,8 +484,8 @@ def test_all_7_official_packages_populate_sep1865_shell_blocks_without_unavailab
                             f"{slug}/{view_def['id']}/{blk['id']} has 0 rows in dataset '{ds_name}'"
                         )
 
-            # Five-primitive forecast engines include populated diagnostics & outputs.
-            if slug in {"ml_forecast", "human_forecast", "forecast_call"}:
+            # Five-primitive unified forecast engine includes populated diagnostics & outputs.
+            if slug == "sales_forecast":
                 assert isinstance(payload.get("diagnostics"), dict)
                 assert payload["diagnostics"].get("status") == "ok"
                 assert len(payload["outputs"]) >= 4
@@ -505,7 +506,7 @@ def test_revenue_pulse_movement_range_and_owner_plan_q_plus_one_and_live_stalene
     mv_res = _call_tool_sync(
         server,
         "get_pipeline_movement_range",
-        {"start_date": "2026-11-12", "end_date": "2026-11-18", "package": "revenue_pulse"},
+        {"start_date": "2026-11-12", "end_date": "2026-11-18", "package": "sales_analytics"},
     )
     assert not mv_res.is_error
     mv = mv_res.structured_content
@@ -514,7 +515,7 @@ def test_revenue_pulse_movement_range_and_owner_plan_q_plus_one_and_live_stalene
     assert mv["period"] == "FY27 Q4"
     assert mv["meta"]["pipeline"]
 
-    # 2. Owner execution of revenue_pulse exposes Plan Q+1 recommendation inside base_dashboard.
+    # 2. Owner execution of sales_analytics exposes Plan Q+1 recommendation inside base_dashboard.
     auth = DemoMemoryAuthProvider()
     base_actor = auth.resolve_actor()
     owner_actor = ActorContext(
@@ -529,7 +530,7 @@ def test_revenue_pulse_movement_range_and_owner_plan_q_plus_one_and_live_stalene
     reader = DemoMemoryReader(owner_actor)
     # Mark non-demo workspace metadata so owner live path populates recommended_views cleanly
     reader._tables = {**reader._tables, "workspaces": [{**reader._tables["workspaces"][0], "metadata": {}}]}
-    ui_owner = execute_package(reader, package="revenue_pulse", include_ui=True)
+    ui_owner = execute_package(reader, package="sales_analytics", include_ui=True)
     packed = ui_owner["meta"]["package_v2_payload"]
     unpacked = json.loads(gzip.decompress(base64.b64decode(packed["data"])).decode("utf-8"))
     recs = unpacked["base_dashboard"].get("recommended_views") or []
@@ -562,7 +563,7 @@ def test_revenue_pulse_opt_in_coverage_and_sales_trends_for_forks():
 
     actor = DemoMemoryAuthProvider().resolve_actor()
     reader = DemoMemoryReader(actor)
-    rp_adapter = import_official_engine("revenue_pulse", "pulse_adapter")
+    rp_adapter = import_official_engine("sales_analytics", "pulse_adapter")
     rp_res = rp_adapter.run_revenue_pulse(reader, as_of="2026-11-18")
 
     # 1. Default fallback (metrics=None, base_views=None) keeps 3-card default.
@@ -613,19 +614,27 @@ def test_deferred_packages_absent_from_registry_mcp_and_cli(tmp_path):
     from forkops_core.mcp.discovery import official_packages_payload
     from forkops_core.packages.registry import BASE_ENGINE_NAMES, get_base_engine
 
-    expected_four = frozenset({"revenue_pulse", "ml_forecast", "human_forecast", "forecast_call"})
-    deferred = ("play_calling", "mbr_qbr", "territory_design")
+    expected_two = frozenset({"sales_analytics", "sales_forecast"})
+    retired_and_deferred = (
+        "revenue_pulse",
+        "ml_forecast",
+        "human_forecast",
+        "forecast_call",
+        "play_calling",
+        "mbr_qbr",
+        "territory_design",
+    )
 
-    assert OFFICIAL_PACKAGE_NAMES == expected_four
-    assert BASE_ENGINE_NAMES == expected_four - {"revenue_pulse"}
+    assert OFFICIAL_PACKAGE_NAMES == expected_two
+    assert BASE_ENGINE_NAMES == frozenset({"sales_forecast"})
 
     server = create_server(demo=True)
 
     async def _run():
         list_res = await server.call_tool("list_packages", {})
         listed = {p["name"] for p in list_res.structured_content["packages"]}
-        assert listed == expected_four
-        for slug in deferred:
+        assert listed == expected_two
+        for slug in retired_and_deferred:
             assert slug not in listed
             assert get_base_engine(slug) is None
             with pytest.raises(ToolError):
@@ -634,8 +643,8 @@ def test_deferred_packages_absent_from_registry_mcp_and_cli(tmp_path):
     asyncio.run(_run())
 
     catalog_names = {p["name"] for p in official_packages_payload()}
-    assert catalog_names == expected_four
-    for slug in deferred:
+    assert catalog_names == expected_two
+    for slug in retired_and_deferred:
         assert slug not in catalog_names
         buf = io.StringIO()
         rc = run_pull(package=slug, out_dir=tmp_path, stream=buf)
@@ -650,7 +659,7 @@ def test_revenue_pulse_presentation_polish_preserves_honesty():
 
     actor = DemoMemoryAuthProvider().resolve_actor()
     reader = DemoMemoryReader(actor)
-    rp_adapter = import_official_engine("revenue_pulse", "pulse_adapter")
+    rp_adapter = import_official_engine("sales_analytics", "pulse_adapter")
     rp_res = rp_adapter.run_revenue_pulse(reader, as_of="2026-11-18")
     bundle = dashboard_builder.build_revenue_pulse_bundle(reader, rp_res, metrics=None)
     cards = bundle["base_dashboard"]["cards"]

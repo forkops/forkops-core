@@ -38,8 +38,8 @@ def test_cli_full_postgres_roundtrip_init_push_pull_upgrade_and_export(pg_databa
             "schema_version": 2,
             "title": "My L2 Forecast",
             "summary": "Custom L2 forecast fork with governed SQL",
-            "extends": "ml_forecast@v1",
-            "parent": "ml_forecast@v1",
+            "extends": "sales_forecast@v1",
+            "parent": "sales_forecast@v1",
             "queries": {
                 "pipeline_by_stage": {
                     "sql": "SELECT dealstage, COUNT(*)::int AS deals, COALESCE(SUM(effective_amount), 0) AS total FROM v_deals GROUP BY 1",

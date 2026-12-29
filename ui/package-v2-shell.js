@@ -1,5 +1,5 @@
 // Unified outer shell for ForkOps Core SEP-1865 MCP App.
-// Renders branded header, Refresh/Edit/Manage controls, native Revenue Pulse views,
+// Renders branded header, Refresh/Edit/Manage controls, native Sales Analytics views,
 // 12-column declarative blocks via ./viz/index.js, lazy run_package_view tabs, Views ▾ menu,
 // global vs view-scoped filters, unified Source Deals drawer (with get_package_deals pagination),
 // and opaque-origin <iframe sandbox="allow-scripts" referrerpolicy="no-referrer"> for Tier-2 sandbox views.
@@ -51,7 +51,8 @@ const MIN_INLINE_IFRAME_HEIGHT = 50;
 const MAX_IFRAME_HEIGHT = 12000;
 const VERSION_RE = /^v[1-9]\d*$/;
 const cleanups = new WeakMap();
-const [CLK, T_STR, T_FN, RP_SLUG] = 'click|string|function|revenue_pulse'.split('|');
+const [CLK, T_STR, T_FN, RP_SLUG] = 'click|string|function|sales_analytics'.split('|');
+const RP_EXT = `${RP_SLUG}@v1`, RP_PFX = `${RP_SLUG}:`;
 
 export { THEME_PRESETS, safeHubSpotUrl, safeInviteUrl, safeLogoDataUri };
 
@@ -475,7 +476,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     const ctx = rec.context || {};
     const viewsList = isArr(ctx.views) && ctx.views.length
       ? ctx.views
-      : (isArr(payload.views) ? payload.views.map(v => ({ id: v.id, title: v.title || v.id, hidden: Boolean(v.hidden), is_base: v.id === RP_SLUG && payload.extends === 'revenue_pulse@v1' })) : []);
+      : (isArr(payload.views) ? payload.views.map(v => ({ id: v.id, title: v.title || v.id, hidden: Boolean(v.hidden), is_base: v.id === RP_SLUG && payload.extends === RP_EXT })) : []);
     const controls = inferTweakControls({ scope: rec.scope, block: ctx.block || null, recentEdit: rec });
     renderRelevantTweaks(document, recentEditBar, {
       viewId: rec.view_id || activeViewId || '',
@@ -485,7 +486,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       controls,
       busy,
       compact: true,
-      extendsRp: payload.extends === 'revenue_pulse@v1',
+      extendsRp: payload.extends === RP_EXT,
       pendingDeleteId: recentDeleteViewId,
       onPendingDeleteChange: (id) => { recentDeleteViewId = id; renderRecentEditBar(); },
       getDatasetFallback: (dsName) => {
@@ -637,7 +638,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
   function hiddenLayoutSummary(p = payload) {
     const tokens = [];
     let hasCustom = false;
-    if (p?.extends === 'revenue_pulse@v1' && !hasComposablePulseView(p)) {
+    if (p?.extends === RP_EXT && !hasComposablePulseView(p)) {
       const bl = effectiveBaseLayout(p);
       if (!bl.storyVisible) tokens.push('story');
       for (const k of BASE_KPI_IDS) if (bl.hiddenKpis.has(k)) tokens.push('kpi:' + k);
@@ -695,7 +696,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
   }
 
   function selectionArgs(p = payload) {
-    if (p?.extends !== 'revenue_pulse@v1' || !p.selection) return {};
+    if (p?.extends !== RP_EXT || !p.selection) return {};
     const sel = {};
     for (const k of ['period', 'compare', 'as_of']) if (p.selection[k]) sel[k] = p.selection[k];
     return Object.keys(sel).length ? { selection: sel } : {};
@@ -881,7 +882,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     if (flat.length) {
       for (const ft of flat) list.push(ft);
     } else if (hasImplicitBaseTab(p)) {
-      list.push({ id: RP_SLUG, title: 'Revenue Pulse', native: true, baseMetric: null });
+      list.push({ id: RP_SLUG, title: 'Sales Analytics', native: true, baseMetric: null });
     }
     for (const v of p.views) if (v.hidden !== true) list.push({ id: v.id, title: v.title, native: false, baseMetric: null });
     return list;
@@ -1440,16 +1441,20 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     editModeActive: Boolean(editCtrl?.getState?.().active),
   });
 
-  async function refreshForecastPayload({ force = false, scenario } = {}) {
+  async function refreshForecastPayload({ force = false, scenario, params: nextParams } = {}) {
     if (!hasTool() || payload.package.preview === true) return null;
     const isPinned = actions.pinnedVersion === true || payload.package.pinned_version === true;
     const hasScenario = scenario !== undefined;
+    const mergedParams = { ...(payload.params || {}), ...(nextParams || {}) };
+    for (const k of Object.keys(mergedParams)) {
+      if (mergedParams[k] === null || mergedParams[k] === undefined || mergedParams[k] === '') delete mergedParams[k];
+    }
     const nextPayload = await callUnpackedTool(
       'run_package',
       versionedArgs(
         {
           view: activeViewId,
-          params: payload.params || {},
+          params: mergedParams,
           ...selectionArgs(),
           ...(force ? { refresh: true } : {}),
           ...(hasScenario && scenario ? { scenario } : {}),
@@ -1668,7 +1673,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
   const syncLayoutDraftFromPayload = () => { layoutDraft = new Map(); };
 
   function collectLayoutItems(p = payload) {
-    const items = [], isRp = p.extends === 'revenue_pulse@v1' && !hasComposablePulseView(p);
+    const items = [], isRp = p.extends === RP_EXT && !hasComposablePulseView(p);
     if (isRp) {
       const bl = effectiveBaseLayout(p);
       items.push({ grp: 'Overview', key: 'base_story', label: 'Story summary', vis: bl.storyVisible, ch: v => ({ kind: 'base_story', hidden: !v }) });
@@ -1997,7 +2002,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     const baseDash = viewData.base_dashboard || payload.base_dashboard;
     if (!baseDash?.hero) return void ap(containerEl, el('div', 'Story summary unavailable.', 'fv-empty'));
     const ct = trimStr(block?.title, 128), cs = trimStr(block?.subtitle, 500);
-    const hasCov = isArr(viewDef?.blocks) && viewDef.blocks.some(b => b && !b.hidden && b.kind === 'native_card' && (str(b.card) || b.metric || '').replace(/^revenue_pulse:/, '') === 'coverage');
+    const hasCov = isArr(viewDef?.blocks) && viewDef.blocks.some(b => b && !b.hidden && b.kind === 'native_card' && ((str(b.card) || b.metric || '').startsWith(RP_PFX) ? (str(b.card) || b.metric || '').slice(16) : (str(b.card) || b.metric || '')) === 'coverage');
     mountNativeDash(containerEl, {
       hero: {
         ...baseDash.hero,
@@ -2026,7 +2031,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     for (const b of isArr(viewDef?.blocks) ? viewDef.blocks : []) {
       if (!b || b.hidden === true || b.kind !== 'native_card') continue;
       const raw = str(b.card) || (b.metric || '');
-      const m = raw.startsWith('revenue_pulse:') ? raw.slice(14) : raw;
+      const m = raw.startsWith(RP_PFX) ? raw.slice(16) : raw;
       if (m) mountedMetrics.add(m);
     }
     mountNativeDash(containerEl, { executive_kpis: kpis }, {
@@ -2053,12 +2058,12 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
 
   function mountNativeCardBlock(containerEl, block, viewData) {
     const rawId = str(block?.card) || (block?.metric || '');
-    const m = rawId.startsWith('revenue_pulse:') ? rawId.slice(14) : rawId;
+    const m = rawId.startsWith(RP_PFX) ? rawId.slice(16) : rawId;
     const cardObj = viewData.base_dashboard?.cards?.[m] || viewData.starter_cards?.[m] || payload.base_dashboard?.cards?.[m] || payload.starter_cards?.[m];
     if (!m || !cardObj) return void ap(containerEl, el('div', `Native card (${m || 'starter'}) unavailable.`, 'fv-empty'));
     const disp = block.display || 'both', lay = ['auto', 'stacked', 'side_by_side'].includes(block.layout) ? block.layout : undefined, ct = trimStr(block?.title, 128), cs = trimStr(block?.subtitle, 500);
     mountNativeDash(containerEl, {
-      contract: { schema_version: 1, metrics: { [m]: { definition_version: `revenue_pulse@v1:${m}` } } },
+      contract: { schema_version: 1, metrics: { [m]: { definition_version: `${RP_EXT}:${m}` } } },
       template: { language: 'forkops-slots@v1', layout: 'pulse-grid', slots: [{ metric: m, display: disp, ...(lay ? { layout: lay } : {}) }], html: `<main class="pulse-grid"><section data-metric="${m}" data-display="${disp}"></section></main>` },
       cards: {
         [m]: {
@@ -2455,7 +2460,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
       if (!b || (!isNC && !FLIP_C.has(b.kind))) return null;
       const cur = b.display || (isNC ? 'both' : 'chart'), st = p => ({ kind: 'block_style', view_id: t.view_id, id: t.id, patch: p });
       const items = [['chart', 'Chart'], ['both', 'Both'], ['table', 'Table']].map(([d, l]) => ({ label: l, action: 'display-' + d, active: cur === d, onClick: () => go(st({ display: d }), st({ display: cur })) }));
-      const m = isNC ? (b.metric || str(b.card).replace(/^revenue_pulse:/, '') || b.id) : '';
+      const m = isNC ? (b.metric || (str(b.card).startsWith(RP_PFX) ? str(b.card).slice(16) : str(b.card)) || b.id) : '';
       if (isNC && PROMO_KINDS[m]) items.push({ label: 'Reshape', action: 'promote', onClick: () => go({ kind: 'promote_native_card', view_id: t.view_id, id: m, target_kind: PROMO_KINDS[m] }) });
       else if (b.kind === 'bar') {
         const isH = /^(horizontal|ranked|bullet)$/.test(b.variant || '') || b.orientation === 'horizontal', nxt = isH ? 'vertical' : 'horizontal', prev = isH ? 'horizontal' : 'vertical';

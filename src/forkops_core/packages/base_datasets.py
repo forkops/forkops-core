@@ -1024,7 +1024,7 @@ def promote_native_card_block(
         raise ValueError(f"promote_native_card_block requires kind='native_card' (got {bkind!r})")
 
     metric = block.get("metric")
-    if not metric and isinstance(block.get("card"), str) and block["card"].startswith("revenue_pulse:"):
+    if not metric and isinstance(block.get("card"), str) and block["card"].startswith("sales_analytics:"):
         metric = block["card"].split(":", 1)[1]
     if not isinstance(metric, str) or metric not in BASE_DATASET_TITLES:
         raise ValueError(

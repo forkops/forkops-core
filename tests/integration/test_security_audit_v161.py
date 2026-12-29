@@ -376,7 +376,7 @@ def test_apply_package_edit_confirmation_and_multi_replica_pg_store(pg_database_
         fork_res = _call_tool(
             server_a,
             "fork_package",
-            {"source_package": "revenue_pulse", "new_name": "audit_pulse"},
+            {"source_package": "sales_analytics", "new_name": "audit_pulse"},
         ).structured_content
         assert fork_res["version"] == "v1"
 
@@ -637,7 +637,7 @@ def test_core_endpoints_and_cli_export_under_nobypassrls_roles(pg_database_url: 
         assert g_get["count"] == 1
 
         # fork_package + apply_package_edit(publish=True) with Postgres confirmation across 2 NOBYPASSRLS instances!
-        _call_tool(srv_1, "fork_package", {"source_package": "revenue_pulse", "new_name": "alpha_pulse"})
+        _call_tool(srv_1, "fork_package", {"source_package": "sales_analytics", "new_name": "alpha_pulse"})
         ops = [{"op": "set_config", "config": {"min_deal_amount": 2500}}]
         p_req = _call_tool(
             srv_1,

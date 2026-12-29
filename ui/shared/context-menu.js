@@ -13,8 +13,8 @@ export const PROMO_KINDS = { pacing: 'area', pipeline_movement: 'waterfall', cov
 export const baseSectionFlips = (t, run) => (
   t.kind === 'base_section' && PROMO_KINDS[t.id]
     ? [
-        { label: 'Reshape', action: 'promote-chart', onClick: () => run({ kind: 'promote_native_card', view_id: 'revenue_pulse', id: t.id, target_kind: PROMO_KINDS[t.id] }) },
-        { label: 'Table', action: 'promote-table', onClick: () => run({ kind: 'promote_native_card', view_id: 'revenue_pulse', id: t.id, target_kind: 'table' }) },
+        { label: 'Reshape', action: 'promote-chart', onClick: () => run({ kind: 'promote_native_card', view_id: 'sales_analytics', id: t.id, target_kind: PROMO_KINDS[t.id] }) },
+        { label: 'Table', action: 'promote-table', onClick: () => run({ kind: 'promote_native_card', view_id: 'sales_analytics', id: t.id, target_kind: 'table' }) },
       ]
     : null
 );
@@ -63,7 +63,7 @@ export function resolveContextTarget(node, root) {
     const vid = ga(m, 'data-view-id'), bm = ga(m, 'data-base-metric');
     lbl = m.firstChild?.textContent?.trim() || m.textContent?.trim() || vid;
     if (bm) return { kind: 'base_section', id: bm, label: lbl, node: m, subject: `the '${lbl}' section` };
-    if (vid && vid !== 'revenue_pulse') return { kind: 'view', id: vid, label: lbl, node: m, subject: `the '${lbl}' view (${vid})` };
+    if (vid && vid !== 'sales_analytics') return { kind: 'view', id: vid, label: lbl, node: m, subject: `the '${lbl}' view (${vid})` };
   }
   return null;
 }

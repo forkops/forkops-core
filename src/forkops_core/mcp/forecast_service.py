@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 from collections.abc import Callable, Mapping, Sequence
@@ -30,10 +31,10 @@ from forkops_core.packages.engine_helpers import (
 from forkops_core.packages.official import import_official_engine
 from forkops_core.time import DEFAULT_FY_START_MONTH
 
-_hf_cadence = import_official_engine("human_forecast", "cadence")
-_hf_hierarchy = import_official_engine("human_forecast", "hierarchy")
-_hf_notif = import_official_engine("human_forecast", "notifications")
-_hf_rollup = import_official_engine("human_forecast", "rollup")
+_hf_cadence = import_official_engine("sales_forecast", "cadence")
+_hf_hierarchy = import_official_engine("sales_forecast", "hierarchy")
+_hf_notif = import_official_engine("sales_forecast", "notifications")
+_hf_rollup = import_official_engine("sales_forecast", "rollup")
 normalize_primary_category = _hf_rollup.normalize_primary_category
 resolve_category_labels = _hf_rollup.resolve_category_labels
 validate_category_labels = _hf_rollup.validate_category_labels
@@ -49,6 +50,7 @@ resolve_zone = _hf_cadence.resolve_zone
 validate_layer_schedules = _hf_cadence.validate_layer_schedules
 
 HierarchyError = _hf_hierarchy.HierarchyError
+build_auto_derived_hierarchy = _hf_hierarchy.build_auto_derived_hierarchy
 descendant_node_keys = _hf_hierarchy.descendant_node_keys
 filter_hierarchy_for_row_scope = _hf_hierarchy.filter_hierarchy_for_row_scope
 index_children = _hf_hierarchy.index_children
@@ -129,6 +131,7 @@ SLUG_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 VALID_SOURCES: frozenset[str] = frozenset({"human_mcp", "hubspot_baseline", "carry_forward", "call_override"})
 VALID_SUBMISSION_KINDS: frozenset[str] = frozenset({"submission", "assessment"})
 VALID_ACTIONS: frozenset[str] = frozenset({"configure", "submit", "lock", "link_thread", "nudge"})
+VALID_ACTION_STATUSES: frozenset[str] = frozenset({"open", "done", "cancelled"})
 VALID_INSIGHT_TAGS: frozenset[str] = frozenset({"competitor", "pricing", "product", "timing", "general"})
 MAX_BULK_NUDGE_BATCH = 60
 MAX_FORECAST_AMOUNT = Decimal("100000000000000")  # < 10^14, matching MAX_ABS_GOAL_AMOUNT (F-13)
@@ -171,29 +174,169 @@ def _validate_deal_verdicts(raw: Any) -> list[dict[str, Any]]:
     return out
 
 
-def _validate_call_actions(raw: Any) -> list[dict[str, Any]]:
+def _stable_action_id(owner_email: str | None, deal_hid: str | None, action_txt: str) -> str:
+    raw = f"{(owner_email or '').strip().lower()}|{(deal_hid or '').strip()}|{action_txt.strip().lower()}"
+    return f"act_{hashlib.sha256(raw.encode('utf-8')).hexdigest()[:12]}"
+
+
+def _validate_call_actions(
+    raw: Any,
+    *,
+    existing: Sequence[Mapping[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
     if raw is None:
         return []
     if not isinstance(raw, list) or len(raw) > 100:
         raise QueryError("call_actions must be a list of at most 100 items.")
+    existing_by_id: dict[str, dict[str, Any]] = {}
+    for ex in existing or ():
+        if not isinstance(ex, Mapping):
+            continue
+        ex_act = str(ex.get("action") or "").strip()
+        if not ex_act:
+            continue
+        ex_owner = normalize_email(ex.get("owner_email"))
+        ex_deal = str(ex.get("deal_hubspot_id") or ex.get("hubspot_id") or "").strip() or None
+        ex_id = str(ex.get("id") or "").strip() or _stable_action_id(ex_owner, ex_deal, ex_act)
+        existing_by_id[ex_id] = {**dict(ex), "id": ex_id}
+
     out: list[dict[str, Any]] = []
     for idx, item in enumerate(raw):
         if not isinstance(item, Mapping):
             raise QueryError(f"call_actions[{idx}] must be an object.")
-        action_txt = str(item.get("action") or "").strip()
+        raw_id = str(item.get("id") or "").strip()[:64]
+        matched_prev = existing_by_id.get(raw_id) if raw_id else None
+        action_txt = str(item.get("action") or (matched_prev.get("action") if matched_prev else "") or "").strip()
         if not action_txt:
             raise QueryError(f"call_actions[{idx}] requires non-empty action text.")
+        raw_status = str(item.get("status") or (matched_prev.get("status") if matched_prev else "open") or "open").strip().lower()[:32]
+        if raw_status not in VALID_ACTION_STATUSES:
+            raise QueryError(
+                f"call_actions[{idx}].status must be one of: {', '.join(sorted(VALID_ACTION_STATUSES))}."
+            )
+        owner_em = normalize_email(item.get("owner_email")) or (
+            normalize_email(matched_prev.get("owner_email")) if matched_prev else None
+        )
+        deal_hid = str(
+            item.get("deal_hubspot_id")
+            or item.get("hubspot_id")
+            or (matched_prev.get("deal_hubspot_id") or matched_prev.get("hubspot_id") if matched_prev else "")
+            or ""
+        ).strip()[:128] or None
+        act_id = raw_id or _stable_action_id(owner_em, deal_hid, action_txt)
         entry: dict[str, Any] = {
+            "id": act_id,
             "action": action_txt[:500],
-            "status": str(item.get("status") or "open").strip().lower()[:32],
+            "status": raw_status,
         }
-        if item.get("owner_email"):
-            entry["owner_email"] = normalize_email(item.get("owner_email"))
-        for key in ("due_date", "deal_hubspot_id", "play_id"):
-            if item.get(key) not in (None, ""):
-                entry[key] = str(item[key]).strip()[:128]
+        if owner_em:
+            entry["owner_email"] = owner_em
+        if deal_hid:
+            entry["deal_hubspot_id"] = deal_hid
+        for key in ("due_date", "play_id"):
+            val = item.get(key) if item.get(key) not in (None, "") else (matched_prev.get(key) if matched_prev else None)
+            if val not in (None, ""):
+                entry[key] = str(val).strip()[:128]
         out.append(entry)
     return out
+
+
+def _merge_call_actions(
+    existing: Sequence[Mapping[str, Any]] | None,
+    incoming: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Non-destructively merge incoming call_actions by id or normalized (owner, deal, action)."""
+    merged: list[dict[str, Any]] = []
+    idx_by_id: dict[str, int] = {}
+    idx_by_sig: dict[tuple[str, str, str], int] = {}
+
+    def _norm_existing(item: Mapping[str, Any]) -> dict[str, Any] | None:
+        act_txt = str(item.get("action") or "").strip()
+        if not act_txt:
+            return None
+        owner_em = normalize_email(item.get("owner_email"))
+        deal_hid = str(item.get("deal_hubspot_id") or item.get("hubspot_id") or "").strip() or None
+        act_id = str(item.get("id") or "").strip()[:64] or _stable_action_id(owner_em, deal_hid, act_txt)
+        out_item: dict[str, Any] = {
+            "id": act_id,
+            "action": act_txt[:500],
+            "status": str(item.get("status") or "open").strip().lower()[:32],
+        }
+        if owner_em:
+            out_item["owner_email"] = owner_em
+        if deal_hid:
+            out_item["deal_hubspot_id"] = deal_hid
+        for key in ("due_date", "play_id"):
+            if item.get(key) not in (None, ""):
+                out_item[key] = str(item[key]).strip()[:128]
+        return out_item
+
+    for ex in existing or ():
+        if not isinstance(ex, Mapping):
+            continue
+        norm = _norm_existing(ex)
+        if norm is None:
+            continue
+        sig = (norm.get("owner_email") or "", norm.get("deal_hubspot_id") or "", norm["action"].lower())
+        if norm["id"] in idx_by_id:
+            merged[idx_by_id[norm["id"]]] = norm
+        elif sig in idx_by_sig:
+            merged[idx_by_sig[sig]] = norm
+        else:
+            pos = len(merged)
+            merged.append(norm)
+            idx_by_id[norm["id"]] = pos
+            idx_by_sig[sig] = pos
+
+    for inc in incoming:
+        if not isinstance(inc, Mapping):
+            continue
+        norm = _norm_existing(inc)
+        if norm is None:
+            continue
+        sig = (norm.get("owner_email") or "", norm.get("deal_hubspot_id") or "", norm["action"].lower())
+        if norm["id"] in idx_by_id:
+            pos = idx_by_id[norm["id"]]
+            merged[pos] = norm
+            idx_by_sig[sig] = pos
+        elif sig in idx_by_sig:
+            pos = idx_by_sig[sig]
+            merged[pos] = norm
+            idx_by_id[norm["id"]] = pos
+        else:
+            pos = len(merged)
+            merged.append(norm)
+            idx_by_id[norm["id"]] = pos
+            idx_by_sig[sig] = pos
+
+    return merged[-100:]
+
+
+def _merge_field_insights(
+    existing: Sequence[Mapping[str, Any]] | None,
+    incoming: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Non-destructively append incoming field_insights, deduplicating by (tag, note, deal_hubspot_id)."""
+    merged: list[dict[str, Any]] = []
+    idx_by_sig: dict[tuple[str, str, str], int] = {}
+    for src in (*(existing or ()), *incoming):
+        if not isinstance(src, Mapping):
+            continue
+        note_txt = str(src.get("note") or "").strip()[:280]
+        if not note_txt:
+            continue
+        tag = str(src.get("tag") or "general").strip().lower()
+        deal_hid = str(src.get("deal_hubspot_id") or "").strip()[:128]
+        entry: dict[str, Any] = {"tag": tag, "note": note_txt}
+        if deal_hid:
+            entry["deal_hubspot_id"] = deal_hid
+        sig = (tag, note_txt.lower(), deal_hid)
+        if sig in idx_by_sig:
+            merged[idx_by_sig[sig]] = entry
+        else:
+            idx_by_sig[sig] = len(merged)
+            merged.append(entry)
+    return merged[-20:]
 
 
 def _validate_field_insights(raw: Any) -> list[dict[str, Any]]:
@@ -792,6 +935,57 @@ def _load_program_and_nodes(reader, slug: str) -> tuple[dict[str, Any], list[dic
     raise QueryError("Database connection required for forecast submissions.")
 
 
+def _ensure_program_and_nodes(
+    reader,
+    slug: str,
+    *,
+    ctx: _AccessCtx,
+    now_dt: datetime,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Load program & active nodes; on Day-1 unconfigured 'default' program, auto-bootstrap for owners."""
+    try:
+        return _load_program_and_nodes(reader, slug)
+    except QueryError as exc:
+        if "is not configured yet" not in str(exc):
+            raise
+        if slug != "default":
+            raise
+        if ctx.role != "owner":
+            raise QueryError(
+                "Sales Forecast is not configured for this workspace yet. "
+                "Ask a workspace owner to click 'Set up team & schedule' (or run manage_forecast(action='configure')) first."
+            ) from None
+
+        # Owner Day-1 zero-cold-start auto-bootstrap matching auto_derived hierarchy node_keys
+        deals = list(reader.rows("deals"))
+        reps = list(reader.rows("reps"))
+        ws = reader.workspace() or {} if hasattr(reader, "workspace") else {}
+        profile = load_engine_semantic_profile(reader)
+        try:
+            state = {r["key"]: r["value"] for r in reader.rows("sync_state")}
+        except Exception:
+            state = {}
+        pipe_id = profile.get("default_pipeline_id") or state.get("hubspot.pipeline_id")
+        tz_name = str(ws.get("timezone") or "America/Chicago").strip() or "America/Chicago"
+        auto_nodes = build_auto_derived_hierarchy(deals, reps, program_title="Sales Forecast")
+        owner_em = normalize_email(ctx.email)
+        if owner_em and auto_nodes and _hf_hierarchy._EMAIL_RE.fullmatch(owner_em):
+            allowed_domains = _hf_hierarchy._allowed_email_domains()
+            if not allowed_domains or owner_em.rsplit("@", 1)[1] in allowed_domains:
+                auto_nodes[0] = {**auto_nodes[0], "owner_email": owner_em}
+        configure_forecast_program(
+            reader,
+            program=slug,
+            title="Sales Forecast",
+            pipeline_id=pipe_id,
+            timezone=tz_name,
+            nodes=auto_nodes,
+            updated_by=ctx.user_id,
+            now=now_dt,
+        )
+        return _load_program_and_nodes(reader, slug)
+
+
 def _get_or_create_cycle(
     reader,
     *,
@@ -986,6 +1180,8 @@ def submit_forecast(
     deal_verdicts: Sequence[Mapping[str, Any]] | None = None,
     call_actions: Sequence[Mapping[str, Any]] | None = None,
     field_insights: Sequence[Mapping[str, Any]] | None = None,
+    replace_call_actions: bool = False,
+    replace_field_insights: bool = False,
     fiscal_period: str | None = None,
     cycle_key: str | None = None,
     source: str | None = None,
@@ -997,8 +1193,9 @@ def submit_forecast(
 ) -> dict[str, Any]:
     """Submit or update a rep, manager, or leader forecast call for a cycle (append-only versioned)."""
     ctx = package_access.require_attributed(reader, action="submitting forecasts")
+    now_dt = _now_utc(now)
     slug = str(program or "default").strip().lower()
-    prog, nodes = _load_program_and_nodes(reader, slug)
+    prog, nodes = _ensure_program_and_nodes(reader, slug, ctx=ctx, now_dt=now_dt)
 
     id_to_key = {str(n["node_id"]): str(n["node_key"]) for n in nodes}
     enriched_nodes = [
@@ -1058,7 +1255,8 @@ def submit_forecast(
     verdicts_provided = deal_verdicts is not None
     clean_verdicts = _validate_deal_verdicts(deal_verdicts)
     actions_provided = call_actions is not None
-    clean_actions = _validate_call_actions(call_actions)
+    if actions_provided and (not isinstance(call_actions, list) or len(call_actions) > 100):
+        raise QueryError("call_actions must be a list of at most 100 items.")
     insights_provided = field_insights is not None
     clean_insights = _validate_field_insights(field_insights)
     if (
@@ -1066,8 +1264,8 @@ def submit_forecast(
         and ml_d is None
         and bc_d is None
         and not clean_verdicts
-        and not clean_actions
-        and not clean_insights
+        and not (actions_provided and (bool(call_actions) or replace_call_actions))
+        and not (insights_provided and (bool(clean_insights) or replace_field_insights))
     ):
         raise QueryError(
             "At least one of commit_amount, most_likely_amount, best_case_amount, "
@@ -1081,7 +1279,6 @@ def submit_forecast(
         if str(k).strip() and not str(k).strip().startswith("_")
     }
 
-    now_dt = _now_utc(now)
     profile = load_engine_semantic_profile(reader)
     fy_start_month = int(profile.get("fiscal_year_start_month") or DEFAULT_FY_START_MONTH)
 
@@ -1160,6 +1357,9 @@ def submit_forecast(
         clean_custom["_assessment"] = 1.0
         clean_custom["_owner_submitted"] = 0.0
 
+    prev_actions = prev_cur.get("call_actions") if isinstance(prev_cur, Mapping) else None
+    clean_actions = _validate_call_actions(call_actions, existing=prev_actions) if actions_provided else []
+
     if clean_verdicts:
         merged_verdicts = _merge_deal_verdicts(
             prev_cur.get("deal_verdicts") if isinstance(prev_cur, Mapping) else None,
@@ -1170,17 +1370,22 @@ def submit_forecast(
     else:
         merged_verdicts = []
 
-    if clean_actions:
+    if replace_call_actions and actions_provided:
         merged_actions = clean_actions
-    elif (not actions_provided or verdict_only_update) and isinstance(prev_cur, Mapping):
-        merged_actions = list(prev_cur.get("call_actions") or ())
+    elif clean_actions:
+        merged_actions = _merge_call_actions(prev_actions, clean_actions)
+    elif isinstance(prev_cur, Mapping):
+        merged_actions = _merge_call_actions(prev_actions, ())
     else:
         merged_actions = []
 
-    if insights_provided:
+    prev_insights = prev_cur.get("field_insights") if isinstance(prev_cur, Mapping) else None
+    if replace_field_insights and insights_provided:
         merged_insights = clean_insights
+    elif clean_insights:
+        merged_insights = _merge_field_insights(prev_insights, clean_insights)
     elif isinstance(prev_cur, Mapping):
-        merged_insights = list(prev_cur.get("field_insights") or ())
+        merged_insights = list(prev_insights or ())
     else:
         merged_insights = []
 
@@ -1431,8 +1636,9 @@ def link_claude_thread(
 ) -> dict[str, Any]:
     """Save or clear a user's standing Claude thread/project URL for weekly check-in reminders."""
     ctx = package_access.require_attributed(reader, action="linking Claude check-in threads")
+    now_dt = _now_utc(now)
     slug = str(program or "default").strip().lower()
-    prog, nodes = _load_program_and_nodes(reader, slug)
+    prog, nodes = _ensure_program_and_nodes(reader, slug, ctx=ctx, now_dt=now_dt)
 
     is_owner = ctx.role == "owner"
     caller_email = normalize_email(ctx.email)
@@ -1464,7 +1670,6 @@ def link_claude_thread(
     except HierarchyError as exc:
         raise QueryError(str(exc)) from None
 
-    now_dt = _now_utc(now)
     stub = _stub_store(reader)
     if stub is not None:
         for stored in stub.forecast_hierarchy_nodes:
@@ -2286,6 +2491,8 @@ def prepare_manage_forecast(
                 deal_verdicts=data.get("deal_verdicts"),
                 call_actions=data.get("call_actions"),
                 field_insights=data.get("field_insights"),
+                replace_call_actions=bool(data.get("replace_call_actions", False)),
+                replace_field_insights=bool(data.get("replace_field_insights", False)),
                 fiscal_period=data.get("fiscal_period"),
                 cycle_key=data.get("cycle_key"),
                 source=data.get("source"),

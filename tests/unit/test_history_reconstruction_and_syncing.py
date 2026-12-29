@@ -315,7 +315,7 @@ def test_pipeline_movement_reconstructs_history_and_auto_anchors_mid_quarter(pg_
     # to mirror already-backfilled workspaces where deal_history_meta & pipeline_stages exist!
     team_id, _store, _now, _pipe_id = _seed_history_workspace(pg_conn, backfill_completed_at=None)
     reader = Reader(pg_conn, team_id)
-    rp_adapter = import_official_engine("revenue_pulse", "pulse_adapter")
+    rp_adapter = import_official_engine("sales_analytics", "pulse_adapter")
 
     mv = rp_adapter.run_pipeline_movement(reader, quarter="FY27 Q4", as_of="2026-12-14")
     assert mv["status"] == "ok"
@@ -399,7 +399,7 @@ def test_pipeline_movement_syncing_loading_state_gates_partial_history(pg_conn, 
         store.set_state(state_key, state_val, now)
 
     reader = Reader(pg_conn, team_id)
-    rp_adapter = import_official_engine("revenue_pulse", "pulse_adapter")
+    rp_adapter = import_official_engine("sales_analytics", "pulse_adapter")
 
     # Even though deal_property_history rows exist, history_syncing MUST gate Step 4 so partial history never leaks.
     mv = rp_adapter.run_pipeline_movement(reader, quarter="FY27 Q4", as_of="2026-12-14")

@@ -60,7 +60,7 @@ function samplePayload(overrides = {}) {
       title: 'Enterprise Pipeline View',
       summary: 'Weighted coverage and executive deal breakdown.',
       version: 'v2',
-      parent: 'revenue_pulse@v1',
+      parent: 'sales_analytics@v1',
       citation: 'enterprise_pipeline@v2',
       role: 'owner',
       preview: false,
@@ -482,7 +482,7 @@ test('header, version/Preview pill, owner-only Manage hook, view tabs, and More 
   assert.equal(root.querySelector('.package-footer'), null);
   assert.match(
     root.querySelector('.more-menu__ctx').textContent,
-    /enterprise_pipeline@v2 · from revenue_pulse@v1 · Enterprise Sales · As of 2026-11-18 · HubSpot · read-only/,
+    /enterprise_pipeline@v2 · from sales_analytics@v1 · Enterprise Sales · As of 2026-11-18 · HubSpot · read-only/,
   );
 
   // Switch tabs -> remounts iframe, ignores late messages from old iframe.
@@ -1078,8 +1078,8 @@ test('Manage drawer People tab loads, adds members with invite copy + fallback, 
     },
   ];
   const versions = [
-    { version: 'v2', parent: 'revenue_pulse@v1', note: '<script>pwn()</script>Added executive breakdown', created_at: '2026-11-18T14:30:00Z', is_active: true },
-    { version: 'v1', parent: 'revenue_pulse@v1', note: 'Initial save', created_at: '2026-11-15T09:00:00Z', is_active: false },
+    { version: 'v2', parent: 'sales_analytics@v1', note: '<script>pwn()</script>Added executive breakdown', created_at: '2026-11-18T14:30:00Z', is_active: true },
+    { version: 'v1', parent: 'sales_analytics@v1', note: 'Initial save', created_at: '2026-11-15T09:00:00Z', is_active: false },
   ];
 
   let nextAddMode = 'email_sent';
@@ -1335,12 +1335,12 @@ test('Manage drawer Versions tab rolls back via set_package_version and refreshe
     ],
   });
   const versionsV2 = [
-    { version: 'v2', parent: 'revenue_pulse@v1', note: '<script>x</script>Latest', created_at: '2026-11-18T14:30:00Z', is_active: true },
-    { version: 'v1', parent: 'revenue_pulse@v1', note: 'Original baseline', created_at: '2026-11-15T09:15:00Z', is_active: false },
+    { version: 'v2', parent: 'sales_analytics@v1', note: '<script>x</script>Latest', created_at: '2026-11-18T14:30:00Z', is_active: true },
+    { version: 'v1', parent: 'sales_analytics@v1', note: 'Original baseline', created_at: '2026-11-15T09:15:00Z', is_active: false },
   ];
   const versionsV1 = [
-    { version: 'v2', parent: 'revenue_pulse@v1', note: '<script>x</script>Latest', created_at: '2026-11-18T14:30:00Z', is_active: false },
-    { version: 'v1', parent: 'revenue_pulse@v1', note: 'Original baseline', created_at: '2026-11-15T09:15:00Z', is_active: true },
+    { version: 'v2', parent: 'sales_analytics@v1', note: '<script>x</script>Latest', created_at: '2026-11-18T14:30:00Z', is_active: false },
+    { version: 'v1', parent: 'sales_analytics@v1', note: 'Original baseline', created_at: '2026-11-15T09:15:00Z', is_active: true },
   ];
 
   const { root } = mountShell(v2Payload, {
@@ -1422,8 +1422,8 @@ test('Manage drawer rollback retries run_package without view when activeViewId 
             action: 'list',
             members: [],
             versions: [
-              { version: 'v2', parent: 'revenue_pulse@v1', note: 'Added by_rep tab', created_at: '2026-11-18T14:30:00Z', is_active: true },
-              { version: 'v1', parent: 'revenue_pulse@v1', note: 'Initial', created_at: '2026-11-15T09:00:00Z', is_active: false },
+              { version: 'v2', parent: 'sales_analytics@v1', note: 'Added by_rep tab', created_at: '2026-11-18T14:30:00Z', is_active: true },
+              { version: 'v1', parent: 'sales_analytics@v1', note: 'Initial', created_at: '2026-11-15T09:00:00Z', is_active: false },
             ],
             invite_url: null,
             email_sent: false,
@@ -1439,8 +1439,8 @@ test('Manage drawer rollback retries run_package without view when activeViewId 
             previous_version: 'v2',
             active_version: 'v1',
             versions: [
-              { version: 'v2', parent: 'revenue_pulse@v1', note: 'Added by_rep tab', created_at: '2026-11-18T14:30:00Z', is_active: false },
-              { version: 'v1', parent: 'revenue_pulse@v1', note: 'Initial', created_at: '2026-11-15T09:00:00Z', is_active: true },
+              { version: 'v2', parent: 'sales_analytics@v1', note: 'Added by_rep tab', created_at: '2026-11-18T14:30:00Z', is_active: false },
+              { version: 'v1', parent: 'sales_analytics@v1', note: 'Initial', created_at: '2026-11-15T09:00:00Z', is_active: true },
             ],
             message: 'Switched to v1.',
           },
@@ -1487,14 +1487,14 @@ function sampleBaseDashboard() {
     contract: {
       schema_version: 1,
       metrics: {
-        pacing: { view: 'pacing', fields: ['closed_won'], dimensions: ['team'], definition_version: 'revenue_pulse@v1:pacing' },
+        pacing: { view: 'pacing', fields: ['closed_won'], dimensions: ['team'], definition_version: 'sales_analytics@v1:pacing' },
       },
       pipeline_id: 'default',
       as_of: '2026-11-18',
       periods: {},
     },
     header: {
-      title: 'Revenue Pulse',
+      title: 'Sales Analytics',
       pipeline: 'Enterprise Sales',
       as_of: '18 Nov 2026',
       period: 'FY27 Q4',
@@ -1515,7 +1515,7 @@ function sampleBaseDashboard() {
         stats: [{ label: 'of FY27 Q4 goal', value: '42.5%', context: '$425,000 won / $1,000,000 goal' }],
         quality: [],
         table_label: 'View data & source deals · 1 row',
-        footer: 'revenue_pulse@v1:pacing · Enterprise Sales · as of 2026-11-18 · n=1',
+        footer: 'sales_analytics@v1:pacing · Enterprise Sales · as of 2026-11-18 · n=1',
         table: {
           columns: [{ key: 'name', label: 'Rep / team' }],
           rows: [{ id: '0', cells: { name: { value: 'Team', display: 'Team' } }, evidence: [] }],
@@ -1525,10 +1525,10 @@ function sampleBaseDashboard() {
   };
 }
 
-test('extends payload allows empty views[], validates theme/logo, and defaults to revenue_pulse', async () => {
+test('extends payload allows empty views[], validates theme/logo, and defaults to sales_analytics', async () => {
   const extended = samplePayload({
-    package: { ...samplePayload().package, active_view: 'revenue_pulse' },
-    extends: 'revenue_pulse@v1',
+    package: { ...samplePayload().package, active_view: 'sales_analytics' },
+    extends: 'sales_analytics@v1',
     base_dashboard: sampleBaseDashboard(),
     views: [],
     theme: {
@@ -1540,14 +1540,14 @@ test('extends payload allows empty views[], validates theme/logo, and defaults t
     },
   });
   const decoded = await unpackPackageV2Payload(packMeta(extended));
-  assert.equal(decoded.package.active_view, 'revenue_pulse');
+  assert.equal(decoded.package.active_view, 'sales_analytics');
   assert.deepEqual(decoded.views, []);
-  assert.equal(decoded.extends, 'revenue_pulse@v1');
+  assert.equal(decoded.extends, 'sales_analytics@v1');
   assert.equal(decoded.goals_worksheet_url, undefined);
   assert.equal(decoded.theme.preset, 'navy');
   assert.equal(decoded.theme.logo_data_uri, SAMPLE_PNG_URI);
 
-  // With 0 custom views, L1 tabs stay hidden so embedded Revenue Pulse keeps its primary underline toolbar.
+  // With 0 custom views, L1 tabs stay hidden so embedded Sales Analytics keeps its primary underline toolbar.
   const { document } = parseHTML('<!doctype html><html><head><style id="forkops-font"></style></head><body><div id="package-root"></div></body></html>');
   const root = document.getElementById('package-root');
   renderPackageV2(document, root, decoded, {});
@@ -1562,11 +1562,11 @@ test('extends payload allows empty views[], validates theme/logo, and defaults t
   assert.equal(safeLogoDataUri('javascript:alert(1)'), null);
 });
 
-test('extends mounts native Revenue Pulse in outer shell (zero iframe) and toggles cleanly to sandboxed custom tab', () => {
+test('extends mounts native Sales Analytics in outer shell (zero iframe) and toggles cleanly to sandboxed custom tab', () => {
   const opened = [];
   const extended = samplePayload({
-    package: { ...samplePayload().package, role: 'owner', preview: false, manage_enabled: true, active_view: 'revenue_pulse' },
-    extends: 'revenue_pulse@v1',
+    package: { ...samplePayload().package, role: 'owner', preview: false, manage_enabled: true, active_view: 'sales_analytics' },
+    extends: 'sales_analytics@v1',
     base_dashboard: sampleBaseDashboard(),
     theme: {
       preset: 'navy',
@@ -1599,18 +1599,18 @@ test('extends mounts native Revenue Pulse in outer shell (zero iframe) and toggl
   assert.equal(root.querySelector('.report-context'), null);
   assert.equal(root.querySelector('.title-row'), null);
 
-  // Revenue Pulse base tab is active first, renders native Revenue Pulse without an iframe and without duplicate <h1>!
+  // Sales Analytics base tab is active first, renders native Sales Analytics without an iframe and without duplicate <h1>!
   const tabs = root.querySelectorAll('.pkg-tabs .view-tab');
   assert.equal(tabs.length, 2);
-  assert.equal(tabs[0].getAttribute('data-view-id'), 'revenue_pulse');
-  assert.equal(tabs[0].textContent, 'Revenue Pulse');
+  assert.equal(tabs[0].getAttribute('data-view-id'), 'sales_analytics');
+  assert.equal(tabs[0].textContent, 'Sales Analytics');
   assert.equal(tabs[0].getAttribute('aria-selected'), 'true');
   assert.equal(tabs[1].getAttribute('data-view-id'), 'geo_map');
   assert.equal(root.querySelector('iframe.sandbox-frame'), null);
   const nativeHost = root.querySelector('.native-dashboard-host');
   assert.ok(nativeHost);
   assert.equal(nativeHost.classList.contains('has-parent-tabs'), true);
-  assert.equal(nativeHost.querySelector('.view-nav')?.getAttribute('aria-label'), 'Revenue Pulse views');
+  assert.equal(nativeHost.querySelector('.view-nav')?.getAttribute('aria-label'), 'Sales Analytics views');
   assert.equal(nativeHost.querySelector('.view-button[aria-pressed="true"]')?.textContent, 'Overview');
   assert.ok(root.querySelector('.native-dashboard-host .pulse-card[data-metric="pacing"]'));
   assert.equal(root.querySelectorAll('h1').length, 1);
@@ -1627,8 +1627,8 @@ test('extends mounts native Revenue Pulse in outer shell (zero iframe) and toggl
   assert.match(iframe.srcdoc, /--accent:#0f4c81/);
   assert.equal(root.querySelector('.native-dashboard-host'), null);
 
-  // Switching back to Overview unmounts iframe and restores native Revenue Pulse!
-  root.querySelector('.pkg-tabs .view-tab[data-view-id="revenue_pulse"]').click();
+  // Switching back to Overview unmounts iframe and restores native Sales Analytics!
+  root.querySelector('.pkg-tabs .view-tab[data-view-id="sales_analytics"]').click();
   assert.equal(root.querySelector('iframe.sandbox-frame'), null);
   assert.ok(root.querySelector('.native-dashboard-host .pulse-card[data-metric="pacing"]'));
 });
@@ -1826,12 +1826,12 @@ test('extends Overview tab avoids duplicate Refresh/Goals/Customize/Share toolba
     stats: [],
     quality: [],
     table_label: 'View data & source deals · 0 rows',
-    footer: 'revenue_pulse@v1:coverage',
+    footer: 'sales_analytics@v1:coverage',
     table: { columns: [{ key: 'name', label: 'Rep / team' }], rows: [] },
   };
   baseDash.template.slots.push({ metric: 'coverage', display: 'both' });
   baseDash.template.html = '<main class="pulse-grid"><section data-metric="pacing" data-display="both"></section><section data-metric="coverage" data-display="both"></section></main>';
-  baseDash.contract.metrics.coverage = { view: 'coverage', fields: [], dimensions: ['team'], definition_version: 'revenue_pulse@v1:coverage' };
+  baseDash.contract.metrics.coverage = { view: 'coverage', fields: [], dimensions: ['team'], definition_version: 'sales_analytics@v1:coverage' };
   baseDash.executive_kpis = [
     { id: 'qtd_won', label: 'QTD Closed Won', value: '$425,000', tone: 'positive', context: 'FY27 Q4 · 10 wins', metric: 'pacing' },
   ];
@@ -1840,8 +1840,8 @@ test('extends Overview tab avoids duplicate Refresh/Goals/Customize/Share toolba
   ];
 
   const extended = samplePayload({
-    package: { ...samplePayload().package, role: 'owner', preview: false, manage_enabled: true, active_view: 'revenue_pulse' },
-    extends: 'revenue_pulse@v1',
+    package: { ...samplePayload().package, role: 'owner', preview: false, manage_enabled: true, active_view: 'sales_analytics' },
+    extends: 'sales_analytics@v1',
     base_dashboard: baseDash,
     theme: { preset: 'olive', colors: { ...THEME_PRESETS.olive } },
     views: [],
@@ -1918,11 +1918,11 @@ test('list_packages renders interactive Package Library launcher and opens selec
     ],
   });
   const directoryPackages = [
-    { name: 'revenue_pulse', version: 'v1', active_version: 'v1', title: 'Revenue Pulse', source: 'repo', schema_version: 1, role: 'owner', tool: 'run_revenue_pulse' },
+    { name: 'sales_analytics', version: 'v1', active_version: 'v1', title: 'Sales Analytics', source: 'repo', schema_version: 1, role: 'owner', tool: 'run_revenue_pulse' },
     { name: 'quota_pacing', version: 'v1', active_version: 'v1', title: 'Official quota pacing', source: 'repo', schema_version: 1, role: 'owner', tool: 'get_pacing' },
     { name: 'pipeline_coverage', version: 'v1', active_version: 'v1', title: 'Pipeline coverage vs same time last quarter', source: 'repo', schema_version: 1, role: 'owner', tool: 'get_coverage_vs_stlq' },
-    { name: 'board_pulse', version: 'v1', active_version: 'v2', title: 'Board Pulse', source: 'workspace', schema_version: 2, extends: 'revenue_pulse@v1', views: [{ id: 'geo', title: 'Geo Heatmap' }], theme_summary: { preset: 'terracotta', accent: '#b8502c', has_logo: true }, role: 'owner', tool: 'run_revenue_pulse', updated_at: '2026-11-26T20:00:00Z' },
-    { name: 'board_pulse', version: 'v2', active_version: 'v2', title: 'Board Pulse', source: 'workspace', schema_version: 2, extends: 'revenue_pulse@v1', views: [{ id: 'geo', title: 'Geo Heatmap' }], theme_summary: { preset: 'terracotta', accent: '#b8502c', has_logo: true }, role: 'owner', tool: 'run_revenue_pulse', updated_at: '2026-11-26T20:00:00Z' },
+    { name: 'board_pulse', version: 'v1', active_version: 'v2', title: 'Board Pulse', source: 'workspace', schema_version: 2, extends: 'sales_analytics@v1', views: [{ id: 'geo', title: 'Geo Heatmap' }], theme_summary: { preset: 'terracotta', accent: '#b8502c', has_logo: true }, role: 'owner', tool: 'run_revenue_pulse', updated_at: '2026-11-26T20:00:00Z' },
+    { name: 'board_pulse', version: 'v2', active_version: 'v2', title: 'Board Pulse', source: 'workspace', schema_version: 2, extends: 'sales_analytics@v1', views: [{ id: 'geo', title: 'Geo Heatmap' }], theme_summary: { preset: 'terracotta', accent: '#b8502c', has_logo: true }, role: 'owner', tool: 'run_revenue_pulse', updated_at: '2026-11-26T20:00:00Z' },
     { name: 'coverage_fork', version: 'v1', active_version: 'v1', title: 'Coverage Fork', source: 'workspace', schema_version: 2, views: [{ id: 'cov_table', title: 'Coverage Table' }], role: 'owner', tool: 'run_package', updated_at: '2026-11-26T19:00:00Z' },
   ];
   vm.runInNewContext(entrySource, {
@@ -1948,16 +1948,16 @@ test('list_packages renders interactive Package Library launcher and opens selec
   const root = document.getElementById('package-root');
   assert.equal(root.hidden, false);
   assert.equal(root.querySelector('h1').textContent, 'Your packages');
-  // Deduplicates v1 + v2 into a single active Board Pulse card + Coverage Fork + official Revenue Pulse card.
+  // Deduplicates v1 + v2 into a single active Board Pulse card + Coverage Fork + official Sales Analytics card.
   const cards = root.querySelectorAll('.pkg-card');
   assert.equal(cards.length, 3);
   assert.equal(cards[0].getAttribute('data-package'), 'board_pulse');
   assert.match(cards[0].textContent, /Board Pulse/);
   assert.match(cards[0].textContent, /1 custom view/);
   assert.equal(cards[1].getAttribute('data-package'), 'coverage_fork');
-  assert.equal(cards[2].getAttribute('data-package'), 'revenue_pulse');
+  assert.equal(cards[2].getAttribute('data-package'), 'sales_analytics');
 
-  // Clicking Open -> on a Revenue Pulse fork calls universal run_package and transitions to the live Package v2 view with custom tabs!
+  // Clicking Open -> on a Sales Analytics fork calls universal run_package and transitions to the live Package v2 view with custom tabs!
   cards[0].querySelector('.pkg-card-open').click();
   await new Promise(r => setTimeout(r, 20));
   assert.equal(calls.length, 1);
@@ -1986,13 +1986,13 @@ test('list_packages renders interactive Package Library launcher and opens selec
   assert.equal(root.querySelector('h1').textContent, 'Your packages');
 });
 
-test('extends Revenue Pulse fork Refresh re-runs same fork (omitting active version so latest publishes load), period/compare via universal run_package and keeps all custom tabs', async () => {
+test('extends Sales Analytics fork Refresh re-runs same fork (omitting active version so latest publishes load), period/compare via universal run_package and keeps all custom tabs', async () => {
   const calls = [];
   const baseDash = sampleBaseDashboard();
   const makeFork = (asOf) => samplePayload({
     as_of: asOf,
-    package: { name: 'acme_pulse', title: 'Acme Pulse', version: 'v3', citation: 'acme_pulse@v3', parent: 'revenue_pulse@v1', role: 'owner', preview: false, manage_enabled: true, active_view: 'revenue_pulse' },
-    extends: 'revenue_pulse@v1',
+    package: { name: 'acme_pulse', title: 'Acme Pulse', version: 'v3', citation: 'acme_pulse@v3', parent: 'sales_analytics@v1', role: 'owner', preview: false, manage_enabled: true, active_view: 'sales_analytics' },
+    extends: 'sales_analytics@v1',
     base_dashboard: baseDash,
     params_schema: [],
     params: {},
@@ -2016,7 +2016,7 @@ test('extends Revenue Pulse fork Refresh re-runs same fork (omitting active vers
 
   // Switch to custom tab first, then click Refresh -> preserves custom tab, all tabs, selection, and calls run_package!
   const tabsBefore = [...root.querySelectorAll('.view-tab')].map(el => el.textContent);
-  assert.deepEqual(tabsBefore, ['Revenue Pulse', 'Sold by state', 'Top deals']);
+  assert.deepEqual(tabsBefore, ['Sales Analytics', 'Sold by state', 'Top deals']);
   root.querySelector('.view-tab[data-view-id="sold_by_state"]').click();
   assert.equal(root.querySelector('.view-tab[data-view-id="sold_by_state"]').getAttribute('aria-selected'), 'true');
 
@@ -2029,7 +2029,7 @@ test('extends Revenue Pulse fork Refresh re-runs same fork (omitting active vers
     arguments: { package: 'acme_pulse', view: 'sold_by_state', params: {}, selection: { period: 'FY27 Q3', compare: 'month' }, refresh: true },
   });
   const tabsAfter = [...root.querySelectorAll('.view-tab')].map(el => el.textContent);
-  assert.deepEqual(tabsAfter, ['Revenue Pulse', 'Sold by state', 'Top deals']);
+  assert.deepEqual(tabsAfter, ['Sales Analytics', 'Sold by state', 'Top deals']);
   assert.equal(root.querySelector('.view-tab[data-view-id="sold_by_state"]').getAttribute('aria-selected'), 'true');
   assert.equal(document.querySelector('.custom-views-note'), null);
   assert.equal(root.textContent.includes('also includes'), false);
@@ -2161,14 +2161,14 @@ test('Package v2 fork with placeholder goals shows small placeholder flag in Sto
       start_label: '$0',
       end_label: '$4.20M placeholder goal',
     },
-    provenance: 'revenue_pulse@v1 / pacing · placeholder goals',
+    provenance: 'sales_analytics@v1 / pacing · placeholder goals',
     sample: { label: 'Placeholder goals', text: "Sample goals: each rep's FY27 Q3 closed won +10%. Not real goals." },
     action: 'goals',
     note_tone: 'neutral',
   };
   const extended = samplePayload({
-    package: { ...samplePayload().package, name: 'revpulse_base', title: 'RevPulse Base', role: 'owner', preview: false, manage_enabled: true, active_view: 'revenue_pulse' },
-    extends: 'revenue_pulse@v1',
+    package: { ...samplePayload().package, name: 'revpulse_base', title: 'RevPulse Base', role: 'owner', preview: false, manage_enabled: true, active_view: 'sales_analytics' },
+    extends: 'sales_analytics@v1',
     base_dashboard: baseDash,
     views: [],
   });
@@ -2495,7 +2495,7 @@ test('package-v2 entry wires app.sendMessage and app.updateModelContext into ren
   assert.match(sent[0].content[0].text, /run_workflow/);
 });
 
-test('Wave 2 flat_base_tabs promotes Revenue Pulse base views to peer tabs alongside custom views without iframe overhead', () => {
+test('Wave 2 flat_base_tabs promotes Sales Analytics base views to peer tabs alongside custom views without iframe overhead', () => {
   const baseDash = sampleBaseDashboard();
   baseDash.cards.coverage = {
     id: 'coverage',
@@ -2509,16 +2509,16 @@ test('Wave 2 flat_base_tabs promotes Revenue Pulse base views to peer tabs along
     stats: [],
     quality: [],
     table_label: 'View data',
-    footer: 'revenue_pulse@v1:coverage',
+    footer: 'sales_analytics@v1:coverage',
     table: { columns: [{ key: 'name', label: 'Rep' }], rows: [] },
   };
   baseDash.template.slots.push({ metric: 'coverage', display: 'both' });
   baseDash.template.html = '<main class="pulse-grid"><section data-metric="pacing" data-display="both"></section><section data-metric="coverage" data-display="both"></section></main>';
-  baseDash.contract.metrics.coverage = { view: 'coverage', fields: [], dimensions: ['team'], definition_version: 'revenue_pulse@v1:coverage' };
+  baseDash.contract.metrics.coverage = { view: 'coverage', fields: [], dimensions: ['team'], definition_version: 'sales_analytics@v1:coverage' };
 
   const payload = samplePayload({
     package: { ...samplePayload().package, active_view: 'pacing' },
-    extends: 'revenue_pulse@v1',
+    extends: 'sales_analytics@v1',
     flat_base_tabs: true,
     base_dashboard: baseDash,
     views: [{ id: 'geo', title: 'By State', html: '<div id="g"></div>', css: '', js: '' }],
@@ -2663,7 +2663,7 @@ test('Wave 4 blocks view renders 12-col grid in #package-root, hydrates native_c
         title: 'Executive Grid',
         mode: 'blocks',
         blocks: [
-          { id: 'native_pacing', kind: 'native_card', card: 'revenue_pulse:pacing', span: 6, display: 'both' },
+          { id: 'native_pacing', kind: 'native_card', card: 'sales_analytics:pacing', span: 6, display: 'both' },
           { id: 'kpi_block', kind: 'kpi_strip', dataset: 'rep_ds', span: 6, items: [{ label: 'Top Rep', field: 'closed', format: 'money' }] },
           { id: 'custom_slot', kind: 'custom_sandbox', title: 'Custom Slot', span: 12, html: '<div id="c"></div>', css: '', js: 'console.log(1);' },
         ],
@@ -3147,10 +3147,10 @@ test('Lazy run_package_view hydrates view-scoped options_query selects without w
   assert.deepEqual([...repSelCached.options].map(o => o.value), ['maya@test.com', 'sam@test.com']);
 });
 
-test('runHeaderRefresh on extends=revenue_pulse@v1 draft routes through run_package with draft=true and innerDataEnvelope resolves preset colors', async () => {
+test('runHeaderRefresh on extends=sales_analytics@v1 draft routes through run_package with draft=true and innerDataEnvelope resolves preset colors', async () => {
   const calls = [];
   const draftRp = samplePayload({
-    extends: 'revenue_pulse@v1',
+    extends: 'sales_analytics@v1',
     params_schema: [],
     params: {},
     draft: { is_draft: true, base_version: 'v1', note: 'Owner draft' },
@@ -4293,20 +4293,20 @@ test('Gap 1 (Chl-15): active secondary blocks view is never poisoned in viewCach
       error: null,
     },
   });
-  const makeShellPayload = ({ version = 'v2', activeView = 'revenue_pulse', draft = null, withGeo = true, ds = {}, subtitle = null } = {}) => samplePayload({
+  const makeShellPayload = ({ version = 'v2', activeView = 'sales_analytics', draft = null, withGeo = true, ds = {}, subtitle = null } = {}) => samplePayload({
     package: {
       name: 'acme_rp_geo',
       title: 'Acme RP Geo',
       summary: 'RP fork',
       version,
-      parent: 'revenue_pulse@v1',
+      parent: 'sales_analytics@v1',
       citation: `acme_rp_geo@${version}`,
       role: 'owner',
       preview: false,
       manage_enabled: true,
       active_view: activeView,
     },
-    extends: 'revenue_pulse@v1',
+    extends: 'sales_analytics@v1',
     base_dashboard: baseDash,
     params_schema: [],
     params: {},
@@ -4317,7 +4317,7 @@ test('Gap 1 (Chl-15): active secondary blocks view is never poisoned in viewCach
     theme: { preset: 'forkops', colors: { ...THEME_PRESETS.forkops }, ...(subtitle ? { subtitle } : {}) },
   });
 
-  const initialPublished = makeShellPayload({ version: 'v2', activeView: 'revenue_pulse', ds: {} });
+  const initialPublished = makeShellPayload({ version: 'v2', activeView: 'sales_analytics', ds: {} });
   let curVersion = 'v2';
   let curDraft = null;
   let curRev = 120000;
@@ -4347,7 +4347,7 @@ test('Gap 1 (Chl-15): active secondary blocks view is never poisoned in viewCach
         curVersion = 'v3';
         return {
           isError: false,
-          _meta: packMeta(makeShellPayload({ version: 'v3', activeView: 'revenue_pulse', ds: {}, subtitle: 'Board Q4' })),
+          _meta: packMeta(makeShellPayload({ version: 'v3', activeView: 'sales_analytics', ds: {}, subtitle: 'Board Q4' })),
         };
       }
       if (req.name === 'discard_draft') {
@@ -4355,7 +4355,7 @@ test('Gap 1 (Chl-15): active secondary blocks view is never poisoned in viewCach
         curVersion = 'v3';
         return {
           isError: false,
-          _meta: packMeta(makeShellPayload({ version: 'v3', activeView: 'revenue_pulse', draft: null, ds: {} })),
+          _meta: packMeta(makeShellPayload({ version: 'v3', activeView: 'sales_analytics', draft: null, ds: {} })),
         };
       }
       if (req.name === 'publish_package') {
@@ -4363,7 +4363,7 @@ test('Gap 1 (Chl-15): active secondary blocks view is never poisoned in viewCach
         curVersion = 'v4';
         return {
           isError: false,
-          _meta: packMeta(makeShellPayload({ version: 'v4', activeView: 'revenue_pulse', draft: null, ds: {} })),
+          _meta: packMeta(makeShellPayload({ version: 'v4', activeView: 'sales_analytics', draft: null, ds: {} })),
         };
       }
       if (req.name === 'manage_package_access') {
@@ -4389,7 +4389,7 @@ test('Gap 1 (Chl-15): active secondary blocks view is never poisoned in viewCach
   assert.equal(root.querySelectorAll('[data-block-id="b_geo"] svg rect').length, 2);
   assert.equal(root.textContent.includes('No matching data available.'), false);
 
-  // 3. Manage -> Appearance -> Save appearance returns active_view='revenue_pulse', datasets={} -> must reload geo_view instead of poisoning viewCache!
+  // 3. Manage -> Appearance -> Save appearance returns active_view='sales_analytics', datasets={} -> must reload geo_view instead of poisoning viewCache!
   root.querySelector('.manage-button').click();
   await new Promise(r => setTimeout(r, 20));
   root.querySelector('.manage-tab[data-manage-tab="appearance"]').click();
@@ -4404,7 +4404,7 @@ test('Gap 1 (Chl-15): active secondary blocks view is never poisoned in viewCach
 
   // Switch away to Overview and back to Geo View -> 0ms cache hit, bars stay intact!
   const beforeSwitchCount = calls.length;
-  root.querySelector('.view-tab[data-view-id="revenue_pulse"]').click();
+  root.querySelector('.view-tab[data-view-id="sales_analytics"]').click();
   await new Promise(r => setTimeout(r, 15));
   root.querySelector('.view-tab[data-view-id="geo_view"]').click();
   await new Promise(r => setTimeout(r, 15));
@@ -4416,7 +4416,7 @@ test('Gap 1 (Chl-15): active secondary blocks view is never poisoned in viewCach
   const draftShell = parseHTML('<!doctype html><html><head><style id="forkops-font"></style></head><body><div id="package-root"></div></body></html>');
   const dRoot = draftShell.document.getElementById('package-root');
   const dCalls = [];
-  renderPackageV2(draftShell.document, dRoot, makeShellPayload({ version: 'v3-draft', activeView: 'revenue_pulse', draft: curDraft, ds: {} }), {
+  renderPackageV2(draftShell.document, dRoot, makeShellPayload({ version: 'v3-draft', activeView: 'sales_analytics', draft: curDraft, ds: {} }), {
     callServerTool: async (req) => {
       dCalls.push(req);
       if (req.name === 'run_package_view') {
@@ -4425,12 +4425,12 @@ test('Gap 1 (Chl-15): active secondary blocks view is never poisoned in viewCach
       if (req.name === 'discard_draft') {
         curDraft = null;
         curVersion = 'v3';
-        return { isError: false, _meta: packMeta(makeShellPayload({ version: 'v3', activeView: 'revenue_pulse', draft: null, ds: {} })) };
+        return { isError: false, _meta: packMeta(makeShellPayload({ version: 'v3', activeView: 'sales_analytics', draft: null, ds: {} })) };
       }
       if (req.name === 'publish_package') {
         curDraft = null;
         curVersion = 'v4';
-        return { isError: false, _meta: packMeta(makeShellPayload({ version: 'v4', activeView: 'revenue_pulse', draft: null, ds: {} })) };
+        return { isError: false, _meta: packMeta(makeShellPayload({ version: 'v4', activeView: 'sales_analytics', draft: null, ds: {} })) };
       }
       throw new Error(`Unexpected tool ${req.name}`);
     },
@@ -4452,7 +4452,7 @@ test('Gap 1 (Chl-15): active secondary blocks view is never poisoned in viewCach
   const pShell = parseHTML('<!doctype html><html><head><style id="forkops-font"></style></head><body><div id="package-root"></div></body></html>');
   const pRoot = pShell.document.getElementById('package-root');
   const pCalls = [];
-  renderPackageV2(pShell.document, pRoot, makeShellPayload({ version: 'v3-draft', activeView: 'revenue_pulse', draft: curDraft, ds: {} }), {
+  renderPackageV2(pShell.document, pRoot, makeShellPayload({ version: 'v3-draft', activeView: 'sales_analytics', draft: curDraft, ds: {} }), {
     callServerTool: async (req) => {
       pCalls.push(req);
       if (req.name === 'run_package_view') {
@@ -4461,7 +4461,7 @@ test('Gap 1 (Chl-15): active secondary blocks view is never poisoned in viewCach
       if (req.name === 'publish_package') {
         curDraft = null;
         curVersion = 'v4';
-        return { isError: false, _meta: packMeta(makeShellPayload({ version: 'v4', activeView: 'revenue_pulse', draft: null, ds: {} })) };
+        return { isError: false, _meta: packMeta(makeShellPayload({ version: 'v4', activeView: 'sales_analytics', draft: null, ds: {} })) };
       }
       throw new Error(`Unexpected tool ${req.name}`);
     },
@@ -4480,12 +4480,12 @@ test('Gap 1 (Chl-15): active secondary blocks view is never poisoned in viewCach
   assert.equal(pCalls.at(-1).arguments.version, 'v4');
   assert.equal(pRoot.querySelectorAll('[data-block-id="b_geo"] svg rect').length, 2);
 
-  // 5. Removed draft tab fallback: discard_draft removes geo_view -> falls back cleanly to revenue_pulse without requesting removed geo_view.
+  // 5. Removed draft tab fallback: discard_draft removes geo_view -> falls back cleanly to sales_analytics without requesting removed geo_view.
   curDraft = { is_draft: true, base_version: 'v4', note: 'Temp geo tab' };
   const rShell = parseHTML('<!doctype html><html><head><style id="forkops-font"></style></head><body><div id="package-root"></div></body></html>');
   const rRoot = rShell.document.getElementById('package-root');
   const rCalls = [];
-  renderPackageV2(rShell.document, rRoot, makeShellPayload({ version: 'v4-draft', activeView: 'revenue_pulse', draft: curDraft, ds: {} }), {
+  renderPackageV2(rShell.document, rRoot, makeShellPayload({ version: 'v4-draft', activeView: 'sales_analytics', draft: curDraft, ds: {} }), {
     callServerTool: async (req) => {
       rCalls.push(req);
       if (req.name === 'run_package_view') {
@@ -4493,7 +4493,7 @@ test('Gap 1 (Chl-15): active secondary blocks view is never poisoned in viewCach
       }
       if (req.name === 'discard_draft') {
         curDraft = null;
-        return { isError: false, _meta: packMeta(makeShellPayload({ version: 'v4', activeView: 'revenue_pulse', withGeo: false, draft: null, ds: {} })) };
+        return { isError: false, _meta: packMeta(makeShellPayload({ version: 'v4', activeView: 'sales_analytics', withGeo: false, draft: null, ds: {} })) };
       }
       throw new Error(`Unexpected tool ${req.name}`);
     },
@@ -4566,11 +4566,11 @@ test('Gap 1 (Chl-17): mixed blocks + unannotated sandbox package hydrates sandbo
   await new Promise(r => setTimeout(r, 10));
   assert.equal(calls.length, 1);
 
-  // 2. Mixed extends=revenue_pulse@v1 package on unannotated v_sandbox: Refresh routes via run_package (not run_revenue_pulse)!
+  // 2. Mixed extends=sales_analytics@v1 package on unannotated v_sandbox: Refresh routes via run_package (not run_revenue_pulse)!
   const rpMixedCalls = [];
   const rpMixedInitial = samplePayload({
-    package: { ...samplePayload().package, name: 'rp_mixed', active_view: 'revenue_pulse' },
-    extends: 'revenue_pulse@v1',
+    package: { ...samplePayload().package, name: 'rp_mixed', active_view: 'sales_analytics' },
+    extends: 'sales_analytics@v1',
     base_dashboard: sampleBaseDashboard(),
     params_schema: [],
     params: {},
@@ -4617,14 +4617,14 @@ test('Gap 1 (Chl-17): mixed blocks + unannotated sandbox package hydrates sandbo
   assert.equal(legacyCalls.length, 0);
 });
 
-test('Gap 2 (Chl-17): header Refresh on extends=revenue_pulse@v1 preserves active_scenario via run_package on both Overview and sandbox tabs', async () => {
+test('Gap 2 (Chl-17): header Refresh on extends=sales_analytics@v1 preserves active_scenario via run_package on both Overview and sandbox tabs', async () => {
   const scenarios = [
     { id: 'base', title: 'Base', description: 'Default' },
     { id: 'big', title: 'Big Only', description: 'Large deals' },
   ];
   const makeScenPayload = (views, activeView, activeScenario = 'big') => samplePayload({
     package: { ...samplePayload().package, name: 'rp_scen', version: 'v2', citation: 'rp_scen@v2', active_view: activeView },
-    extends: 'revenue_pulse@v1',
+    extends: 'sales_analytics@v1',
     base_dashboard: sampleBaseDashboard(),
     params_schema: [],
     params: {},
@@ -4635,7 +4635,7 @@ test('Gap 2 (Chl-17): header Refresh on extends=revenue_pulse@v1 preserves activ
 
   // 1. Overview active with active_scenario='big' -> Refresh calls run_package with scenario='big', NOT run_revenue_pulse!
   const ovCalls = [];
-  const ovInit = makeScenPayload([{ id: 'v_blk', title: 'Blocks', mode: 'blocks', blocks: [{ id: 'c1', kind: 'callout', text: 'OK' }] }], 'revenue_pulse', 'big');
+  const ovInit = makeScenPayload([{ id: 'v_blk', title: 'Blocks', mode: 'blocks', blocks: [{ id: 'c1', kind: 'callout', text: 'OK' }] }], 'sales_analytics', 'big');
   const ovDoc = parseHTML('<!doctype html><html><head><style id="forkops-font"></style></head><body><div id="package-root"></div></body></html>');
   const ovRoot = ovDoc.document.getElementById('package-root');
   renderPackageV2(ovDoc.document, ovRoot, ovInit, {
@@ -4649,7 +4649,7 @@ test('Gap 2 (Chl-17): header Refresh on extends=revenue_pulse@v1 preserves activ
   await new Promise(r => setTimeout(r, 20));
   assert.equal(ovCalls.length, 1);
   assert.equal(ovCalls[0].name, 'run_package');
-  assert.deepEqual(ovCalls[0].arguments, { package: 'rp_scen', scenario: 'big', view: 'revenue_pulse', params: {}, refresh: true });
+  assert.deepEqual(ovCalls[0].arguments, { package: 'rp_scen', scenario: 'big', view: 'sales_analytics', params: {}, refresh: true });
   assert.equal(ovRoot.querySelector('.scenario-pill[data-scenario-id="big"]').getAttribute('aria-pressed'), 'true');
 
   // 2. Unannotated legacy sandbox view active with active_scenario='big' -> Refresh also preserves scenario='big' via run_package!
@@ -4703,7 +4703,7 @@ test('Chl-18 Gaps 1 & 3: unannotated sandbox view-scoped filter fallback + RP fo
   assert.ok(fRoot.querySelector('select[name="stage_pick"]'));
   assert.ok(fRoot.querySelector('input[name="sb_sql_fb"]'));
 
-  // 2. Gap 3: extends=revenue_pulse@v1 with selection={ period, compare } on blocks tab routes Refresh via universal run_package + reloads active blocks view with refresh=true
+  // 2. Gap 3: extends=sales_analytics@v1 with selection={ period, compare } on blocks tab routes Refresh via universal run_package + reloads active blocks view with refresh=true
   const rpCalls = [];
   const baseDash = sampleBaseDashboard();
   const blkView = {
@@ -4713,9 +4713,9 @@ test('Chl-18 Gaps 1 & 3: unannotated sandbox view-scoped filter fallback + RP fo
     datasets: { ds_ext: { kind: 'sql', sql: 'SELECT segment, 100 AS rev FROM v_deals' } },
     blocks: [{ id: 'b_ext', kind: 'bar', dataset: 'ds_ext', x: 'segment', y: 'rev', span: 12 }],
   };
-  const makeRpSelPayload = (activeView = 'revenue_pulse', ds = {}) => samplePayload({
+  const makeRpSelPayload = (activeView = 'sales_analytics', ds = {}) => samplePayload({
     package: { ...samplePayload().package, name: 'rp_sel_fork', version: 'v1', citation: 'rp_sel_fork@v1', active_view: activeView },
-    extends: 'revenue_pulse@v1',
+    extends: 'sales_analytics@v1',
     base_dashboard: baseDash,
     selection: { period: 'FY27 Q3', compare: 'year' },
     params_schema: [],
@@ -4729,7 +4729,7 @@ test('Chl-18 Gaps 1 & 3: unannotated sandbox view-scoped filter fallback + RP fo
   };
   const rpDoc = parseHTML('<!doctype html><html><head><style id="forkops-font"></style></head><body><div id="package-root"></div></body></html>');
   const rpRoot = rpDoc.document.getElementById('package-root');
-  renderPackageV2(rpDoc.document, rpRoot, makeRpSelPayload('revenue_pulse', {}), {
+  renderPackageV2(rpDoc.document, rpRoot, makeRpSelPayload('sales_analytics', {}), {
     callServerTool: async (req) => {
       rpCalls.push(req);
       if (req.name === 'run_package_view') return { isError: false, _meta: packMeta(makeRpSelPayload('v_blk_ext', dsOut)) };
@@ -4757,9 +4757,9 @@ test('Chl-19 Gap 3: Refresh, filter, and scenario actions preserve selection on 
     datasets: { ds_seg: { kind: 'sql', sql: 'SELECT segment, COUNT(*)::int AS cnt FROM v_deals GROUP BY 1' } },
     blocks: [{ id: 'b_seg', kind: 'bar', dataset: 'ds_seg', x: 'segment', y: 'cnt', span: 12 }],
   };
-  const makeParamRp = ({ activeView = 'revenue_pulse', params = { seg_pick: 'Enterprise' }, draft = null, activeScenario = null } = {}) => samplePayload({
+  const makeParamRp = ({ activeView = 'sales_analytics', params = { seg_pick: 'Enterprise' }, draft = null, activeScenario = null } = {}) => samplePayload({
     package: { ...samplePayload().package, name: 'rp_chr_sel2', version: draft ? 'v2-draft' : 'v2', citation: draft ? 'rp_chr_sel2@v2-draft' : 'rp_chr_sel2@v2', active_view: activeView },
-    extends: 'revenue_pulse@v1',
+    extends: 'sales_analytics@v1',
     base_dashboard: baseDash,
     selection: { period: 'FY27 Q1', compare: 'quarter', as_of: '2026-03-15' },
     params_schema: [
@@ -4785,7 +4785,7 @@ test('Chl-19 Gap 3: Refresh, filter, and scenario actions preserve selection on 
         return {
           isError: false,
           _meta: packMeta(makeParamRp({
-            activeView: req.arguments.view || 'revenue_pulse',
+            activeView: req.arguments.view || 'sales_analytics',
             params: req.arguments.params || { seg_pick: 'Enterprise' },
             activeScenario: req.arguments.scenario || null,
           })),
@@ -4857,7 +4857,7 @@ test('Package v2 right-aligned Packages and Views menus clamp inside Claude inli
   }), {
     listPackages: async () => [
       { name: 'board_pkg', title: 'Executive Board Package', version: 'v2', source: 'workspace', schema_version: 2 },
-      { name: 'revenue_pulse', title: 'Revenue Pulse', version: 'v1', source: 'repo' },
+      { name: 'sales_analytics', title: 'Sales Analytics', version: 'v1', source: 'repo' },
     ],
     selectPackage: async () => {},
   });
@@ -4902,7 +4902,7 @@ test('Package v2 right-aligned Packages and Views menus clamp inside Claude inli
   assert.equal(vmMenu.getBoundingClientRect().right, 236);
 });
 
-test('PR A2: custom movement range Apply on forked Revenue Pulse calls get_pipeline_movement_range without ReferenceError', async () => {
+test('PR A2: custom movement range Apply on forked Sales Analytics calls get_pipeline_movement_range without ReferenceError', async () => {
   const calls = [];
   const baseDash = sampleBaseDashboard();
   baseDash.cards.pipeline_movement = {
@@ -4917,7 +4917,7 @@ test('PR A2: custom movement range Apply on forked Revenue Pulse calls get_pipel
     stats: [],
     quality: [],
     table_label: 'Movement rows',
-    footer: 'revenue_pulse@v1:pipeline_movement',
+    footer: 'sales_analytics@v1:pipeline_movement',
     table: { columns: [{ key: 'bucket', label: 'Bucket' }], rows: [] },
     movement_bounds: { min_date: '2026-08-01', max_date: '2026-11-18' },
     bridge: {
@@ -4940,12 +4940,12 @@ test('PR A2: custom movement range Apply on forked Revenue Pulse calls get_pipel
     view: 'pipeline_movement',
     fields: [],
     dimensions: ['window'],
-    definition_version: 'revenue_pulse@v1:pipeline_movement',
+    definition_version: 'sales_analytics@v1:pipeline_movement',
   };
 
   const payload = samplePayload({
-    package: { ...samplePayload().package, name: 'acme_pulse', active_view: 'revenue_pulse' },
-    extends: 'revenue_pulse@v1',
+    package: { ...samplePayload().package, name: 'acme_pulse', active_view: 'sales_analytics' },
+    extends: 'sales_analytics@v1',
     base_dashboard: baseDash,
     views: [],
   });
@@ -4991,7 +4991,7 @@ test('PR A2: custom movement range Apply on forked Revenue Pulse calls get_pipel
   assert.equal(dateBar.querySelector('.fo-date-note')?.classList.contains('is-error'), false);
 });
 
-test('PR A2: Day-1 official Revenue Pulse restores Customize & Share for Owners, gates for Members, surfaces openLink errors, and displays honest refresh notice', async () => {
+test('PR A2: Day-1 official Sales Analytics restores Customize & Share for Owners, gates for Members, surfaces openLink errors, and displays honest refresh notice', async () => {
   function mountOfficialEntry({ isOwner, openLinkImpl, refreshOutcome, toolHandler }) {
     const { document } = parseHTML('<html><body><p id="status"></p><div id="package-root" hidden></div></body></html>');
     let appInstance;
@@ -5072,7 +5072,7 @@ test('PR A2: Day-1 official Revenue Pulse restores Customize & Share for Owners,
       ownerCalls.push(req);
       return {
         isError: false,
-        structuredContent: { package: 'acme_revenue_pulse', title: 'Acme Revenue Pulse', auto_forked: true },
+        structuredContent: { package: 'acme_sales_analytics', title: 'Acme Sales Analytics', auto_forked: true },
       };
     },
   });
@@ -5083,9 +5083,9 @@ test('PR A2: Day-1 official Revenue Pulse restores Customize & Share for Owners,
   const custBtn = root.querySelector('.customize-button');
   const shareBtn = root.querySelector('.share-button');
   const goalsBtn = root.querySelector('.goals-toolbar-button');
-  assert.ok(custBtn, 'Owner must see Customize on Day-1 official Revenue Pulse');
-  assert.ok(shareBtn, 'Owner must see Share on Day-1 official Revenue Pulse');
-  assert.ok(goalsBtn, 'Owner must see native Goals Drawer button on Day-1 official Revenue Pulse');
+  assert.ok(custBtn, 'Owner must see Customize on Day-1 official Sales Analytics');
+  assert.ok(shareBtn, 'Owner must see Share on Day-1 official Sales Analytics');
+  assert.ok(goalsBtn, 'Owner must see native Goals Drawer button on Day-1 official Sales Analytics');
   assert.equal(goalsBtn.tagName, 'BUTTON');
   assert.equal(goalsBtn.textContent.trim(), 'Add goals');
   assert.equal(/docs\.google\.com|spreadsheets/i.test(root.outerHTML), false, 'Zero external Google Sheets URLs');
@@ -5113,7 +5113,7 @@ test('PR A2: Day-1 official Revenue Pulse restores Customize & Share for Owners,
   // Clicking Customize opens top-anchored customize drawer and saves via customize_package
   custBtn.click();
   const drawer = ownerEnv.document.querySelector('.customize-drawer');
-  assert.ok(drawer, 'Customize drawer should open on Day-1 official Revenue Pulse');
+  assert.ok(drawer, 'Customize drawer should open on Day-1 official Sales Analytics');
   const saveBtn = drawer.querySelector('.drawer-primary');
   assert.ok(saveBtn);
   saveBtn.click();
@@ -5200,7 +5200,7 @@ test('Wave B2: Package v2 shell syncs semantic_profile currency into declarative
 
   const eurPayload = validatePackageV2Payload(samplePayload({
     package: { ...samplePayload().package, role: 'owner', preview: false, manage_enabled: true, active_view: 'summary' },
-    extends: 'revenue_pulse@v1',
+    extends: 'sales_analytics@v1',
     base_dashboard: baseDash,
     semantic_profile: { currency_code: 'EUR', fiscal_year_start_month: 1 },
     datasets: {
@@ -5251,8 +5251,8 @@ test('Wave B2: Package v2 shell syncs semantic_profile currency into declarative
   assert.match(drawerEl.textContent, /€75,000/);
   assert.doesNotMatch(drawerEl.textContent, /\$75,000/);
 
-  // Switch to native Revenue Pulse tab and confirm calibration with 1 click
-  const rpTab = [...root.querySelectorAll('.view-tab')].find(t => /Revenue Pulse|Overview/i.test(t.textContent));
+  // Switch to native Sales Analytics tab and confirm calibration with 1 click
+  const rpTab = [...root.querySelectorAll('.view-tab')].find(t => /Sales Analytics|Overview/i.test(t.textContent));
   assert.ok(rpTab);
   rpTab.click();
   await new Promise(r => setTimeout(r, 15));
@@ -5509,7 +5509,7 @@ test('Right-click hides KPI tiles, Story, sections, custom blocks & tabs with Un
   const sentMessages = [];
   const modelContexts = [];
 
-  const makePayload = ({ baseViews = {}, views, version = 'v1', draft = null, role = 'owner', preview = false, activeView = 'revenue_pulse' } = {}) => {
+  const makePayload = ({ baseViews = {}, views, version = 'v1', draft = null, role = 'owner', preview = false, activeView = 'sales_analytics' } = {}) => {
     const bv = baseViews || {};
     const hiddenKpis = new Set(bv.hidden_kpis || []);
     const hiddenSec = new Set(bv.hidden || []);
@@ -5532,7 +5532,7 @@ test('Right-click hides KPI tiles, Story, sections, custom blocks & tabs with Un
     }
     const baseDash = {
       schema_version: 1,
-      contract: { schema_version: 1, metrics: Object.fromEntries(allSlots.map(m => [m, { definition_version: `revenue_pulse@v1:${m}` }])) },
+      contract: { schema_version: 1, metrics: Object.fromEntries(allSlots.map(m => [m, { definition_version: `sales_analytics@v1:${m}` }])) },
       template: {
         language: 'forkops-slots@v1',
         layout: 'pulse-grid',
@@ -5544,16 +5544,16 @@ test('Right-click hides KPI tiles, Story, sections, custom blocks & tabs with Un
       cards,
     };
     return samplePayload({
-      extends: 'revenue_pulse@v1',
+      extends: 'sales_analytics@v1',
       base_views: bv,
       base_dashboard: baseDash,
       draft,
       package: {
         ...samplePayload().package,
-        name: 'acme_revenue_pulse',
-        title: 'Acme Revenue Pulse',
+        name: 'acme_sales_analytics',
+        title: 'Acme Sales Analytics',
         version,
-        citation: `acme_revenue_pulse@${version}`,
+        citation: `acme_sales_analytics@${version}`,
         role,
         preview,
         manage_enabled: role === 'owner' && !preview,
@@ -5651,7 +5651,7 @@ test('Right-click hides KPI tiles, Story, sections, custom blocks & tabs with Un
             }
           }
         }
-        const nextP = makePayload({ baseViews: stateBv, views: stateViews, version: `v${verNum}`, activeView: req.arguments.view || 'revenue_pulse' });
+        const nextP = makePayload({ baseViews: stateBv, views: stateViews, version: `v${verNum}`, activeView: req.arguments.view || 'sales_analytics' });
         return { isError: false, _meta: packMeta(nextP), structuredContent: { saved: true, changed: true, version: `v${verNum}`, note } };
       }
       if (req.name === 'run_package_view') {
@@ -5798,7 +5798,7 @@ test('Right-click hides KPI tiles, Story, sections, custom blocks & tabs with Un
 test('validatePackageV2Payload hydrates deduplicated starter_cards from base_dashboard.cards while preserving overrides', async () => {
   const baseDash = sampleBaseDashboard();
   const payload = samplePayload({
-    extends: 'revenue_pulse@v1',
+    extends: 'sales_analytics@v1',
     base_dashboard: baseDash,
     starter_cards: {},
   });
@@ -5809,7 +5809,7 @@ test('validatePackageV2Payload hydrates deduplicated starter_cards from base_das
   // Explicit starter_cards entry overrides base_dashboard.cards without mutating base_dashboard.
   const customCard = { ...structuredClone(baseDash.cards.pacing), headline: 'Custom override headline' };
   const overridden = await unpackPackageV2Payload(packMeta(samplePayload({
-    extends: 'revenue_pulse@v1',
+    extends: 'sales_analytics@v1',
     base_dashboard: baseDash,
     starter_cards: { pacing: customCard },
   })));
@@ -5875,13 +5875,13 @@ test('package-v2 entry auto-rehydrates stripped _meta once and renders actionabl
       title: 'Exec Pulse',
       version: 'v2',
       citation: 'exec_pulse@v2',
-      parent: 'revenue_pulse@v1',
+      parent: 'sales_analytics@v1',
       role: 'owner',
       preview: false,
       manage_enabled: true,
-      active_view: 'revenue_pulse',
+      active_view: 'sales_analytics',
     },
-    extends: 'revenue_pulse@v1',
+    extends: 'sales_analytics@v1',
     base_dashboard: sampleBaseDashboard(),
   });
   const env1 = createEntryEnv({
@@ -5899,7 +5899,7 @@ test('package-v2 entry auto-rehydrates stripped _meta once and renders actionabl
     structuredContent: {
       schema_version: 2,
       package: { name: 'exec_pulse', version: 'v2' },
-      extends: 'revenue_pulse@v1',
+      extends: 'sales_analytics@v1',
     },
   });
   assert.equal(env1.calls.length, 1);
@@ -5915,7 +5915,7 @@ test('package-v2 entry auto-rehydrates stripped _meta once and renders actionabl
     toolImpl: async (req) => {
       if (req.name === 'run_package') {
         attempt++;
-        if (attempt === 1) return { isError: false, structuredContent: { schema_version: 2, package: { name: 'exec_pulse', version: 'v2' }, extends: 'revenue_pulse@v1' } };
+        if (attempt === 1) return { isError: false, structuredContent: { schema_version: 2, package: { name: 'exec_pulse', version: 'v2' }, extends: 'sales_analytics@v1' } };
         return { isError: false, _meta: packMeta(goodPayload) };
       }
       return { recorded: true };
@@ -5987,7 +5987,7 @@ test('package-v2 entry auto-rehydrates stripped _meta once and renders actionabl
   assert.match(envConnFail.document.getElementById('status').textContent, /Claude Settings → Connectors/);
 });
 
-test('Phase 2: composable revenue_pulse tab mixes native_story, native_kpi_strip, native_card, and custom SQL table with zero duplicate tabs', () => {
+test('Phase 2: composable sales_analytics tab mixes native_story, native_kpi_strip, native_card, and custom SQL table with zero duplicate tabs', () => {
   const baseDash = sampleBaseDashboard();
   baseDash.hero = {
     label_role: 'FY27 Q4',
@@ -6020,8 +6020,8 @@ test('Phase 2: composable revenue_pulse tab mixes native_story, native_kpi_strip
 
   const payload = validatePackageV2Payload({
     ...samplePayload(),
-    package: { ...samplePayload().package, name: 'exec_pulse', title: 'Exec Pulse', role: 'owner', manage_enabled: true, active_view: 'revenue_pulse' },
-    extends: 'revenue_pulse@v1',
+    package: { ...samplePayload().package, name: 'exec_pulse', title: 'Exec Pulse', role: 'owner', manage_enabled: true, active_view: 'sales_analytics' },
+    extends: 'sales_analytics@v1',
     base_dashboard: baseDash,
     datasets: {
       monthly_targets: {
@@ -6037,8 +6037,8 @@ test('Phase 2: composable revenue_pulse tab mixes native_story, native_kpi_strip
     },
     views: [
       {
-        id: 'revenue_pulse',
-        title: 'Revenue Pulse',
+        id: 'sales_analytics',
+        title: 'Sales Analytics',
         mode: 'blocks',
         blocks: [
           { id: 'story', kind: 'native_story', span: 12 },
@@ -6067,7 +6067,7 @@ test('Phase 2: composable revenue_pulse tab mixes native_story, native_kpi_strip
   const root = document.getElementById('package-root');
   renderPackageV2(document, root, payload, {});
 
-  // Single tab (no duplicate implicit Revenue Pulse tab => .pkg-tabs hidden), zero iframe!
+  // Single tab (no duplicate implicit Sales Analytics tab => .pkg-tabs hidden), zero iframe!
   assert.equal(root.querySelector('iframe.sandbox-frame'), null);
   const tabsHost = root.querySelector('.pkg-tabs');
   assert.equal(tabsHost.hidden, true);
@@ -6098,7 +6098,7 @@ test('Phase 2: composable revenue_pulse tab mixes native_story, native_kpi_strip
   assert.match(tblBlk.textContent, /Nov 2026/);
   assert.match(tblBlk.textContent, /Jan 2027/);
 
-  // Adding a second tab yields exactly 2 tabs (no duplicate implicit Revenue Pulse tab)
+  // Adding a second tab yields exactly 2 tabs (no duplicate implicit Sales Analytics tab)
   // and Manage -> Layout lists composable Tab 1 blocks instead of duplicate base_views toggles.
   const twoTabPayload = validatePackageV2Payload({
     ...payload,
@@ -6117,15 +6117,15 @@ test('Phase 2: composable revenue_pulse tab mixes native_story, native_kpi_strip
   renderPackageV2(dom2.document, root2, twoTabPayload, { callServerTool: async () => ({ _meta: {} }) });
   const tabs2 = [...root2.querySelectorAll('.pkg-tabs .view-tab')];
   assert.equal(root2.querySelector('.pkg-tabs').hidden, false);
-  assert.deepEqual(tabs2.map(t => t.getAttribute('data-view-id')), ['revenue_pulse', 'win_matrix']);
+  assert.deepEqual(tabs2.map(t => t.getAttribute('data-view-id')), ['sales_analytics', 'win_matrix']);
 
   root2.querySelector('.manage-button').click();
   root2.querySelector('[data-manage-tab="layout"]').click();
   const layoutKeys = [...root2.querySelectorAll('[data-layout-key]')].map(n => n.getAttribute('data-layout-key'));
-  assert.ok(layoutKeys.includes('block:revenue_pulse::story'));
-  assert.ok(layoutKeys.includes('block:revenue_pulse::kpis'));
-  assert.ok(layoutKeys.includes('block:revenue_pulse::pacing'));
-  assert.ok(layoutKeys.includes('block:revenue_pulse::monthly_tbl'));
+  assert.ok(layoutKeys.includes('block:sales_analytics::story'));
+  assert.ok(layoutKeys.includes('block:sales_analytics::kpis'));
+  assert.ok(layoutKeys.includes('block:sales_analytics::pacing'));
+  assert.ok(layoutKeys.includes('block:sales_analytics::monthly_tbl'));
   assert.ok(!layoutKeys.includes('base_story'));
   assert.ok(!layoutKeys.some(k => k.startsWith('base_section:')));
 });
@@ -6209,19 +6209,19 @@ test('Zero-Drift native_story, native_kpi_strip, and native_card apply block.tit
   };
   const payload = validatePackageV2Payload({
     ...samplePayload(),
-    package: { ...samplePayload().package, name: 'exec_custom', title: 'Custom Exec Pulse', role: 'owner', preview: false, active_view: 'revenue_pulse' },
-    extends: 'revenue_pulse@v1',
+    package: { ...samplePayload().package, name: 'exec_custom', title: 'Custom Exec Pulse', role: 'owner', preview: false, active_view: 'sales_analytics' },
+    extends: 'sales_analytics@v1',
     base_dashboard: baseDash,
     views: [
       {
-        id: 'revenue_pulse',
-        title: 'Revenue Pulse',
+        id: 'sales_analytics',
+        title: 'Sales Analytics',
         mode: 'blocks',
         blocks: [
           { id: 'story', kind: 'native_story', span: 12, title: 'Q2 Enterprise Summary', subtitle: 'Includes 25/30/45 back-loaded plan' },
           { id: 'kpis', kind: 'native_kpi_strip', span: 12, title: 'Core Executive KPIs', subtitle: 'Updated daily from HubSpot' },
-          { id: 'pacing', kind: 'native_card', card: 'revenue_pulse:pacing', span: 12, title: 'Enterprise Bookings Pace', subtitle: 'Excludes renewals' },
-          { id: 'movement', kind: 'native_card', card: 'revenue_pulse:pipeline_movement', span: 12, title: 'Weekly Pipeline Shifts', subtitle: 'Tracked across active stages' },
+          { id: 'pacing', kind: 'native_card', card: 'sales_analytics:pacing', span: 12, title: 'Enterprise Bookings Pace', subtitle: 'Excludes renewals' },
+          { id: 'movement', kind: 'native_card', card: 'sales_analytics:pipeline_movement', span: 12, title: 'Weekly Pipeline Shifts', subtitle: 'Tracked across active stages' },
         ],
       },
     ],
@@ -6628,7 +6628,7 @@ test('AC-PLT-31: Editorial HTML inert template sanitizer strips <script>, <ifram
   assert.equal(document.getElementById('safe_v').textContent, '$55,000');
 });
 
-test('AC-PLT-32: package-v2-entry standalone revenue_pulse wires Owner-only Edit Mode, auto-forks on first save, and keeps viz/inner free of editor tokens', async () => {
+test('AC-PLT-32: package-v2-entry standalone sales_analytics wires Owner-only Edit Mode, auto-forks on first save, and keeps viz/inner free of editor tokens', async () => {
   for (const tok of ['apply_package_edit', 'get_package_editor_state', 'edit-inspector']) {
     assert.equal(builtVizBundle.includes(tok), false, `forkops-viz.js must not include ${tok}`);
     assert.equal(INNER_BOOTSTRAP.includes(tok), false, `INNER_BOOTSTRAP must not include ${tok}`);
@@ -6650,9 +6650,9 @@ test('AC-PLT-32: package-v2-entry standalone revenue_pulse wires Owner-only Edit
           return Promise.resolve({
             isError: false,
             structuredContent: {
-              package: { name: 'revenue_pulse', title: 'Revenue Pulse', version: 'v1', active_version: 'v1', has_draft: false, is_official: true, is_shared: false, extends: null },
-              active_view: 'revenue_pulse',
-              views: [{ id: 'revenue_pulse', title: 'Revenue Pulse', mode: 'blocks', hidden: false, is_virtual_overview: true, blocks: [{ id: 'pacing', kind: 'native_card', metric: 'pacing', span: 12 }], datasets_meta: {} }],
+              package: { name: 'sales_analytics', title: 'Sales Analytics', version: 'v1', active_version: 'v1', has_draft: false, is_official: true, is_shared: false, extends: null },
+              active_view: 'sales_analytics',
+              views: [{ id: 'sales_analytics', title: 'Sales Analytics', mode: 'blocks', hidden: false, is_virtual_overview: true, blocks: [{ id: 'pacing', kind: 'native_card', metric: 'pacing', span: 12 }], datasets_meta: {} }],
               config: { pacing: { curve: { type: 'linear' } } },
               config_overrides: {},
               config_schema: { type: 'object', properties: { pacing: { type: 'object', properties: { curve: { type: 'object' } } } } },
@@ -6662,10 +6662,10 @@ test('AC-PLT-32: package-v2-entry standalone revenue_pulse wires Owner-only Edit
         }
         if (req.name === 'apply_package_edit') {
           const forked = samplePayload({
-            package: { name: 'my_rev_pulse', title: 'My Revenue Pulse', version: 'v1', citation: 'my_rev_pulse@v1', parent: 'revenue_pulse@v1', role: 'owner', preview: false, manage_enabled: true, active_view: 'revenue_pulse' },
-            extends: 'revenue_pulse@v1',
+            package: { name: 'my_rev_pulse', title: 'My Sales Analytics', version: 'v1', citation: 'my_rev_pulse@v1', parent: 'sales_analytics@v1', role: 'owner', preview: false, manage_enabled: true, active_view: 'sales_analytics' },
+            extends: 'sales_analytics@v1',
             base_dashboard: sampleBaseDashboard(),
-            views: [{ id: 'revenue_pulse', title: 'Revenue Pulse', mode: 'blocks', blocks: [{ id: 'pacing', kind: 'native_card', metric: 'pacing', span: 6 }] }],
+            views: [{ id: 'sales_analytics', title: 'Sales Analytics', mode: 'blocks', blocks: [{ id: 'pacing', kind: 'native_card', metric: 'pacing', span: 6 }] }],
           });
           return Promise.resolve({
             isError: false,
@@ -6674,9 +6674,9 @@ test('AC-PLT-32: package-v2-entry standalone revenue_pulse wires Owner-only Edit
               ok: true, saved: true, saved_to: 'published', auto_forked: true, version: 'v1', has_draft: false, package: 'my_rev_pulse',
               edit_summary: 'Updated pacing width to 6/12',
               editor_state: {
-                package: { name: 'my_rev_pulse', title: 'My Revenue Pulse', version: 'v1', active_version: 'v1', has_draft: false, is_official: false, is_shared: false, extends: 'revenue_pulse@v1' },
-                active_view: 'revenue_pulse',
-                views: [{ id: 'revenue_pulse', title: 'Revenue Pulse', mode: 'blocks', hidden: false, is_virtual_overview: false, blocks: [{ id: 'pacing', kind: 'native_card', metric: 'pacing', span: 6 }], datasets_meta: {} }],
+                package: { name: 'my_rev_pulse', title: 'My Sales Analytics', version: 'v1', active_version: 'v1', has_draft: false, is_official: false, is_shared: false, extends: 'sales_analytics@v1' },
+                active_view: 'sales_analytics',
+                views: [{ id: 'sales_analytics', title: 'Sales Analytics', mode: 'blocks', hidden: false, is_virtual_overview: false, blocks: [{ id: 'pacing', kind: 'native_card', metric: 'pacing', span: 6 }], datasets_meta: {} }],
                 config: { pacing: { curve: { type: 'linear' } } },
                 config_overrides: {},
                 config_schema: { type: 'object', properties: {} },
@@ -6699,7 +6699,7 @@ test('AC-PLT-32: package-v2-entry standalone revenue_pulse wires Owner-only Edit
     baseDash.is_owner = isOwner;
     await appInstance.ontoolresult({
       isError: false,
-      structuredContent: { is_owner: isOwner, saved_package: { name: 'revenue_pulse', display_name: 'Revenue Pulse' } },
+      structuredContent: { is_owner: isOwner, saved_package: { name: 'sales_analytics', display_name: 'Sales Analytics' } },
       _meta: { dashboard_payload: { encoding: 'gzip+base64', data: gzipSync(JSON.stringify({ dashboard_data: baseDash })).toString('base64') } },
     });
     return { document, root: document.getElementById('package-root'), calls, ctxs };
@@ -6720,7 +6720,7 @@ test('AC-PLT-32: package-v2-entry standalone revenue_pulse wires Owner-only Edit
   owner.root.querySelector('.edit-inspector [data-edit-span="6"]').click();
   await new Promise(r => setTimeout(r, 25));
   assert.equal(owner.calls[1].name, 'apply_package_edit');
-  assert.equal(owner.root.querySelector('.fo-masthead__title, .pkg-switcher-trigger')?.textContent?.trim(), 'My Revenue Pulse');
+  assert.equal(owner.root.querySelector('.fo-masthead__title, .pkg-switcher-trigger')?.textContent?.trim(), 'My Sales Analytics');
   assert.equal(owner.root.querySelector('.edit-topbar').hidden, false);
   assert.equal(owner.root.querySelector('.edit-mode-button').getAttribute('aria-pressed'), 'true');
   assert.ok(owner.ctxs.some(c => /Updated pacing width/.test(c.content[0].text)));
@@ -6757,12 +6757,12 @@ test('Issue 1: headless include_ui=false and non-error structuredContent never r
   const env = createEntry();
   const headlessEvent = {
     isError: false,
-    content: [{ type: 'text', text: 'revenue_pulse@v1: Bookings are 9.7% ahead of prior-quarter pace · elapsed days' }],
+    content: [{ type: 'text', text: 'sales_analytics@v1: Bookings are 9.7% ahead of prior-quarter pace · elapsed days' }],
     structuredContent: {
       schema_version: 2,
       include_ui: false,
       headline: 'Bookings are 9.7% ahead of prior-quarter pace · elapsed days',
-      package: { name: 'revenue_pulse', version: 'v1', citation: 'revenue_pulse@v1' },
+      package: { name: 'sales_analytics', version: 'v1', citation: 'sales_analytics@v1' },
     },
   };
   assert.equal(env.isPlainErrorContent(headlessEvent), '');
@@ -6781,10 +6781,10 @@ test('Issue 1: headless include_ui=false and non-error structuredContent never r
   // 3. Fallback to package.citation when headline is blank; also works when structuredContent is stripped and include_ui:false is in JSON content.
   await env.app.ontoolresult({
     isError: false,
-    content: [{ type: 'text', text: JSON.stringify({ include_ui: false, package: { citation: 'revenue_pulse@v1' } }) }],
+    content: [{ type: 'text', text: JSON.stringify({ include_ui: false, package: { citation: 'sales_analytics@v1' } }) }],
   });
   assert.equal(statusEl.getAttribute('role'), 'status');
-  assert.equal(statusEl.textContent, 'revenue_pulse@v1');
+  assert.equal(statusEl.textContent, 'sales_analytics@v1');
   assert.equal(env.calls.length, 0);
 
   // 4. Non-error structuredContent WITHOUT include_ui=false (stripped _meta + plain summary text) does NOT show tool error card; it auto-rehydrates cleanly.
@@ -6795,7 +6795,7 @@ test('Issue 1: headless include_ui=false and non-error structuredContent never r
   });
   await rehydrateEnv.app.ontoolresult({
     isError: false,
-    content: [{ type: 'text', text: 'revenue_pulse@v1: Bookings are 9.7% ahead of prior-quarter pace · elapsed days' }],
+    content: [{ type: 'text', text: 'sales_analytics@v1: Bookings are 9.7% ahead of prior-quarter pace · elapsed days' }],
     structuredContent: {
       schema_version: 2,
       include_ui: true,
@@ -6871,7 +6871,7 @@ test('Issue 2: Pipeline Movement "syncing" state validates and renders calm .fo-
     view: 'pipeline_movement',
     fields: [],
     dimensions: ['window'],
-    definition_version: 'revenue_pulse@v1:pipeline_movement',
+    definition_version: 'sales_analytics@v1:pipeline_movement',
   };
   dash.cards.pipeline_movement = {
     id: 'pipeline_movement',
@@ -6949,11 +6949,11 @@ test('Issue 2: Pipeline Movement "syncing" state validates and renders calm .fo-
   assert.match(builtDsCss, /prefers-reduced-motion:\s*reduce/);
 });
 
-test('Wave 1A + Revenue Pulse shell CSS: .sr-only geometry, global dark-theme parity, calm KPI chip, clip-free .fo-drow & unified block rhythm', () => {
+test('Wave 1A + Sales Analytics shell CSS: .sr-only geometry, global dark-theme parity, calm KPI chip, clip-free .fo-drow & unified block rhythm', () => {
   const builtCss = readFileSync(new URL('./dist/forkops.css', import.meta.url), 'utf8');
   const builtDsCss = readFileSync(new URL('./dist/forkops-ds.css', import.meta.url), 'utf8');
   assert.match(builtCss, /\.sr-only,#status\.sr-only\{position:absolute;top:0;left:0;width:1px;height:1px;margin:0;padding:0;border:0;/);
-  // Global dark theme parity applies to both revenue_pulse and Forecast Suite (not scoped to body.is-forecast-surface)
+  // Global dark theme parity applies to both sales_analytics and Forecast Suite (not scoped to body.is-forecast-surface)
   assert.match(builtDsCss, /html\[data-host-theme=dark\]\{[^}]*--surface:\s*#191a1c/i);
   assert.match(builtDsCss, /prefers-color-scheme:\s*dark\)\{html:not\(\[data-host-theme=light\]\)\{[^}]*--surface:\s*#191a1c/i);
   assert.match(builtCss, /html\[data-host-theme=dark\] \.fo-wordmark\{filter:/i);
@@ -6965,20 +6965,20 @@ test('Wave 1A + Revenue Pulse shell CSS: .sr-only geometry, global dark-theme pa
   assert.match(builtCss, /\.blocks-grid-host>\.fv-grid\{row-gap:22px\}/);
 });
 
-test('Revenue Pulse Visual Polish (P0 #1/#5/#7, P1 #8/#9, P2 #13/#14): toolbar/done dedupe, non-dead coverage KPI, demo_public header, Table label, focus hygiene, switcher fallback & pace projection label', async () => {
+test('Sales Analytics Visual Polish (P0 #1/#5/#7, P1 #8/#9, P2 #13/#14): toolbar/done dedupe, non-dead coverage KPI, demo_public header, Table label, focus hygiene, switcher fallback & pace projection label', async () => {
   const makeRpBase = (extraCard = false, extraPkg = {}) => ({
     schema_version: 2,
-    view_id: 'revenue_pulse',
-    package: { name: 'revenue_pulse', title: 'Revenue Pulse', version: 'v1', citation: 'revenue_pulse@v1', role: 'owner', preview: false, ...extraPkg },
+    view_id: 'sales_analytics',
+    package: { name: 'sales_analytics', title: 'Sales Analytics', version: 'v1', citation: 'sales_analytics@v1', role: 'owner', preview: false, ...extraPkg },
     views: [{
-      id: 'revenue_pulse',
-      title: 'Revenue Pulse',
+      id: 'sales_analytics',
+      title: 'Sales Analytics',
       mode: 'blocks',
       blocks: [
         { id: 'story', kind: 'native_story', span: 12 },
         { id: 'kpis', kind: 'native_kpi_strip', span: 12 },
-        { id: 'pace', kind: 'native_card', card: 'revenue_pulse:bookings_pace', span: 12 },
-        ...(extraCard ? [{ id: 'cov', kind: 'native_card', card: 'revenue_pulse:coverage', span: 12 }] : []),
+        { id: 'pace', kind: 'native_card', card: 'sales_analytics:bookings_pace', span: 12 },
+        ...(extraCard ? [{ id: 'cov', kind: 'native_card', card: 'sales_analytics:coverage', span: 12 }] : []),
       ],
     }],
     base_dashboard: {
@@ -7021,7 +7021,7 @@ test('Revenue Pulse Visual Polish (P0 #1/#5/#7, P1 #8/#9, P2 #13/#14): toolbar/d
   const root1 = dom1.document.getElementById('root');
   renderPackageV2(dom1.document, root1, makeRpBase(false, { _root: { theme: { preset: 'forkops', colors: { ...THEME_PRESETS.forkops } } } }), {
     sendMessage: () => {},
-    callServerTool: async () => ({ isError: false, content: [{ type: 'text', text: JSON.stringify({ package: { name: 'revenue_pulse', version: 'v1', title: 'Revenue Pulse' }, views: [] }) }] }),
+    callServerTool: async () => ({ isError: false, content: [{ type: 'text', text: JSON.stringify({ package: { name: 'sales_analytics', version: 'v1', title: 'Sales Analytics' }, views: [] }) }] }),
   });
   assert(!root1.style.getPropertyValue('--ink'), 'Default forkops theme must NOT stamp inline --ink light hex (would clobber dark mode)');
   assert(!root1.style.getPropertyValue('--surface'), 'Default forkops theme must NOT stamp inline --surface light hex (would clobber dark mode)');
@@ -7053,20 +7053,20 @@ test('Revenue Pulse Visual Polish (P0 #1/#5/#7, P1 #8/#9, P2 #13/#14): toolbar/d
   assert.equal(root3.querySelector('.fo-wordmark'), null);
   assert.equal(root3.querySelector('.fo-masthead__sep'), null);
   assert(!root3.querySelector('.fo-masthead').textContent.includes('Demo'));
-  assert(root3.querySelector('.fo-masthead').textContent.includes('Revenue Pulse'));
+  assert(root3.querySelector('.fo-masthead').textContent.includes('Sales Analytics'));
 
   // 4. P2 #13: Package switcher renders active package cleanly when listPackages() returns []
   const dom4 = parseHTML('<!doctype html><html><body><div id="h"></div></body></html>');
   const sw = mountPackageSwitcher(dom4.document, {
-    currentSlug: 'revenue_pulse',
-    buttonLabel: 'Revenue Pulse',
+    currentSlug: 'sales_analytics',
+    buttonLabel: 'Sales Analytics',
     listPackages: async () => [],
   });
   dom4.document.getElementById('h').append(sw.element);
   sw.element.querySelector('.pkg-switcher-trigger').click();
   await new Promise(r => setTimeout(r, 10));
   assert(!sw.element.textContent.includes('No packages available yet.'));
-  assert(sw.element.textContent.includes('Revenue Pulse') && sw.element.textContent.includes('Active'));
+  assert(sw.element.textContent.includes('Sales Analytics') && sw.element.textContent.includes('Active'));
 
   // 5. P0 #5: Focus hygiene skips programmatic .focus() when navigator.userActivation.isActive === false, and focuses when isActive === true
   const dom5 = parseHTML('<!doctype html><html><body><div id="mount"></div><section id="det"></section></body></html>');
@@ -7101,8 +7101,8 @@ test('Revenue Pulse Visual Polish (P0 #1/#5/#7, P1 #8/#9, P2 #13/#14): toolbar/d
 function sampleGoalsDrawerPayload(overrides = {}) {
   return {
     ok: true,
-    package_name: 'revenue_pulse',
-    package_label: 'Revenue Pulse',
+    package_name: 'sales_analytics',
+    package_label: 'Sales Analytics',
     can_edit: true,
     demo_public: false,
     supports_hierarchy: false,
@@ -7141,7 +7141,7 @@ function mountPr4Shell(payload, actions = {}) {
   return { document, root };
 }
 
-test('Core PR 4: Revenue Pulse entry points open Native Goals Drawer with exact focus targets and safe Escape unwind', async () => {
+test('Core PR 4: Sales Analytics entry points open Native Goals Drawer with exact focus targets and safe Escape unwind', async () => {
   const toolCalls = [];
   const baseDash = sampleBaseDashboard();
   baseDash.goals_entry_points = {
@@ -7172,12 +7172,12 @@ test('Core PR 4: Revenue Pulse entry points open Native Goals Drawer with exact 
     charts: [], stats: [], table: { columns: [], rows: [] },
   };
   baseDash.cards.coverage = covCard;
-  baseDash.contract.metrics.coverage = { definition_version: 'revenue_pulse@v1:coverage' };
+  baseDash.contract.metrics.coverage = { definition_version: 'sales_analytics@v1:coverage' };
   baseDash.template.slots = [...baseDash.template.slots, { metric: 'coverage', display: 'both' }];
   baseDash.template.html = baseDash.template.html.replace('</main>', '<section data-metric="coverage" data-display="both"></section></main>');
 
   const p = samplePayload({
-    extends: 'revenue_pulse@v1',
+    extends: 'sales_analytics@v1',
     base_dashboard: baseDash,
     views: [],
   });
@@ -7277,7 +7277,7 @@ test('Core PR 4: Save & Restore preserve active view/params/selection on refresh
   let failSaveOnce = true;
   let currentVersions = [{ version: 1, saved_at: '2026-10-01T12:00:00Z', saved_by: 'owner@acme.io', summary: 'Initial targets' }];
   const p = samplePayload({
-    extends: 'revenue_pulse@v1',
+    extends: 'sales_analytics@v1',
     base_dashboard: sampleBaseDashboard(),
     package: { name: 'acme_pulse', title: 'Acme Pulse', version: 'v2', citation: 'acme_pulse@v2', role: 'owner', preview: false, manage_enabled: true, active_view: 'exec_tab' },
     params: { period: 'FY27-Q4', pipeline_id: 'enterprise' },
@@ -7354,7 +7354,7 @@ test('Core PR 4: Save & Restore preserve active view/params/selection on refresh
   assert.equal(calls.filter(c => c.name === 'run_package').length, 2, 'Restore must also refresh dashboard');
 });
 
-test('Core PR 4: ML Forecast, Human Forecast, and Forecast Call wire Goals button + Options menu with hierarchy context & refresh', async () => {
+test('Core PR 4: Sales Forecast wires Goals button + Options menu with hierarchy context & refresh', async () => {
   const makeFcPayload = (engine, title, viewId) => ({
     schema_version: 2,
     package: { name: engine, title, version: 'v1', citation: `${engine}@v1`, role: 'owner', preview: false, manage_enabled: false, active_view: viewId },
@@ -7364,19 +7364,14 @@ test('Core PR 4: ML Forecast, Human Forecast, and Forecast Call wire Goals butto
     params: { period: 'FY27-Q4', pipeline_id: 'enterprise' },
     summary: { engine, fiscal_period: 'FY27-Q4', pipeline_id: 'enterprise', cycle_key: '2026-W46', program_slug: 'default', total_quota: 5000000, closed_won: 2100000 },
     outputs: [
-      { id: 'forecast_summary', rows: [{ fiscal_period: 'FY27-Q4', pipeline_id: 'enterprise', p50: 4600000, p10: 3800000, p90: 5400000, quota: 5000000, closed_won: 2100000, expected_from_open: 2500000 }] },
-      { id: 'rollup_summary', rows: [{ fiscal_period: 'FY27-Q4', pipeline_id: 'enterprise', total_quota: 5000000, closed_won: 2100000, commit: 4400000, most_likely: 4800000, best_case: 5100000 }] },
-      { id: 'call_brief', rows: [{ fiscal_period: 'FY27-Q4', pipeline_id: 'enterprise', total_quota: 5000000, closed_won: 2100000, commit: 4400000, most_likely: 4800000, best_case: 5100000 }] },
-      { id: 'agenda_queue', rows: [] },
-      { id: 'hierarchy_rollup', rows: [{ node_key: 'org_root', display_name: 'CRO Org', role_label: 'CRO', node_type: 'org', level: 0, closed_won: 2100000, commit: 4400000, most_likely: 4800000, best_case: 5100000, quota: 5000000 }] },
+      { id: 'call_brief', rows: [{ fiscal_period: 'FY27-Q4', pipeline_id: 'enterprise', quota: 5000000, closed_won_qtd: 2100000, model_p10: 3800000, model_p50: 4600000, model_p90: 5400000, model_open_pipeline: 2500000, actor_scope_tier: 'org', actor_node_key: 'org_root' }] },
+      { id: 'agenda_queue', rows: [{ node_key: 'org_root', display_name: 'CRO Org', layer_label: 'CRO', node_type: 'rollup', layer_depth: 0, closed_won_qtd: 2100000, commit_amount: 4400000, most_likely_amount: 4800000, best_case_amount: 5100000, human_call: 4800000, model_p50: 4600000, quota: 5000000 }] },
     ],
     views: [{ id: viewId, title: 'Overview', mode: 'blocks', blocks: [] }],
   });
 
   for (const [engine, title, viewId, supportsHier] of [
-    ['ml_forecast', 'ML Forecast', 'forecast_overview', false],
-    ['human_forecast', 'Human Forecast', 'rollup_overview', true],
-    ['forecast_call', 'Weekly Forecast Call', 'call_command_center', true],
+    ['sales_forecast', 'Sales Forecast', 'forecast_command_center', true],
   ]) {
     const calls = [];
     const payload = makeFcPayload(engine, title, viewId);
@@ -7444,7 +7439,7 @@ test('Core PR 4: ML Forecast, Human Forecast, and Forecast Call wire Goals butto
   }
 });
 
-test('Core PR 4: Standalone Revenue Pulse wires ResizeObserver height sync, MUTATING_TOOLS invalidation, Bulk Edit ui/message, Viewer isolation, /demo guardrails, and bundle security', async () => {
+test('Core PR 4: Standalone Sales Analytics wires ResizeObserver height sync, MUTATING_TOOLS invalidation, Bulk Edit ui/message, Viewer isolation, /demo guardrails, and bundle security', async () => {
   // Static security & CSS asset checks
   const builtCss = readFileSync(new URL('./dist/forkops.css', import.meta.url), 'utf8');
   assert.match(builtCss, /\.fo-gd-split/, 'goals-drawer.css must be compiled into dist/forkops.css');
@@ -7484,7 +7479,7 @@ test('Core PR 4: Standalone Revenue Pulse wires ResizeObserver height sync, MUTA
           bd.demo_public = demoPublic;
           return Promise.resolve({
             isError: false,
-            structuredContent: { is_owner: isOwner, demo_public: demoPublic, compare: 'year', saved_package: { name: 'revenue_pulse', display_name: 'Revenue Pulse' } },
+            structuredContent: { is_owner: isOwner, demo_public: demoPublic, compare: 'year', saved_package: { name: 'sales_analytics', display_name: 'Sales Analytics' } },
             _meta: { dashboard_payload: { encoding: 'gzip+base64', data: gzipSync(JSON.stringify({ dashboard_data: bd })).toString('base64') } },
           });
         }
@@ -7501,10 +7496,10 @@ test('Core PR 4: Standalone Revenue Pulse wires ResizeObserver height sync, MUTA
     bd.is_owner = isOwner;
     bd.demo_public = demoPublic;
     bd.goals_entry_points = { period: 'FY27-Q4', pipeline_id: 'default', metric: 'closed_won', goal_basis: 'explicit_team', is_sample: false };
-    appInstance.ontoolinput?.({ arguments: { package: 'revenue_pulse', params: { period: 'FY27-Q4', pipeline_id: 'default' }, selection: { compare: 'year' } } });
+    appInstance.ontoolinput?.({ arguments: { package: 'sales_analytics', params: { period: 'FY27-Q4', pipeline_id: 'default' }, selection: { compare: 'year' } } });
     await appInstance.ontoolresult({
       isError: false,
-      structuredContent: { is_owner: isOwner, demo_public: demoPublic, compare: 'year', saved_package: { name: 'revenue_pulse', display_name: 'Revenue Pulse' } },
+      structuredContent: { is_owner: isOwner, demo_public: demoPublic, compare: 'year', saved_package: { name: 'sales_analytics', display_name: 'Sales Analytics' } },
       _meta: { dashboard_payload: { encoding: 'gzip+base64', data: gzipSync(JSON.stringify({ dashboard_data: bd })).toString('base64') } },
     });
     return { document, root: document.getElementById('package-root'), calls, sizes, sentMsgs, triggerRo: () => roCb?.() };
@@ -7536,7 +7531,7 @@ test('Core PR 4: Standalone Revenue Pulse wires ResizeObserver height sync, MUTA
   owner.root.querySelector('.fo-gd .save').click();
   await new Promise(r => setTimeout(r, 25));
   const rerun = owner.calls.find(c => c.name === 'run_package');
-  assert.ok(rerun, 'Save in standalone Revenue Pulse must reload via run_package');
+  assert.ok(rerun, 'Save in standalone Sales Analytics must reload via run_package');
   assert.deepEqual(rerun.arguments.params, { period: 'FY27-Q4', pipeline_id: 'default' });
   assert.equal(rerun.arguments.selection?.compare, 'year');
 
@@ -7544,7 +7539,7 @@ test('Core PR 4: Standalone Revenue Pulse wires ResizeObserver height sync, MUTA
   const viewer = await runStandaloneGoals({
     isOwner: false, demoPublic: false,
     drawerPayload: {
-      ok: true, package_name: 'revenue_pulse', package_label: 'Revenue Pulse', can_edit: false, demo_public: false,
+      ok: true, package_name: 'sales_analytics', package_label: 'Sales Analytics', can_edit: false, demo_public: false,
       active: { period: 'FY27-Q4', period_label: 'FY27 Q4', pipeline_id: 'default', pipeline_label: 'Sales Pipeline', metric: 'closed_won', metric_label: 'Closed Won', unit: '$' },
       team_target: { effective: 5000000, formatted: '$5,000,000' },
       viewer_quota: { amount: 1200000, formatted: '$1,200,000' },
@@ -7576,14 +7571,14 @@ test('Core PR 4: Standalone Revenue Pulse wires ResizeObserver height sync, MUTA
   assert.equal(demo.sentMsgs.length, 0);
 });
 
-test('Core PR 4 regressions: 1200px split CSS geometry, default Revenue Pulse missing Q+1 fallback mount, and Viewer/Demo role hygiene', async () => {
+test('Core PR 4 regressions: 1200px split CSS geometry, default Sales Analytics missing Q+1 fallback mount, and Viewer/Demo role hygiene', async () => {
   // 1) CSS regression: 1200px split adds side breathing room & sticky sheet without stretching .body over 1,000px
   const gdCss = readFileSync(new URL('./design-system/goals-drawer.css', import.meta.url), 'utf8');
   assert.match(gdCss, /\.fo-gd-side\s*\{[^}]*padding-right:\s*20px;/s);
   assert.match(gdCss, /\.fo-gd-side\s*\+\s*\.fo-gd\s+\.sheet\s*\{[^}]*position:\s*sticky;/s);
   assert.doesNotMatch(gdCss, /\.fo-gd-side\s*\+\s*\.fo-gd\s+\.sheet\s+\.body\s*\{\s*flex:\s*1/s);
 
-  // 2) Default Revenue Pulse (slots = pacing/pipeline_movement/where_we_win, NO coverage slot) still mounts missing Q+1 callout
+  // 2) Default Sales Analytics (slots = pacing/pipeline_movement/where_we_win, NO coverage slot) still mounts missing Q+1 callout
   const defaultDash = sampleBaseDashboard();
   defaultDash.goals_entry_points = {
     period: 'FY27-Q4', pipeline_id: 'default', metric: 'closed_won',
@@ -7603,7 +7598,7 @@ test('Core PR 4 regressions: 1200px split CSS geometry, default Revenue Pulse mi
 
   const openCalls = [];
   const { document: dDef, root: rDef } = mountPr4Shell(samplePayload({
-    extends: 'revenue_pulse@v1', base_dashboard: defaultDash, views: [],
+    extends: 'sales_analytics@v1', base_dashboard: defaultDash, views: [],
   }), {
     callServerTool: async (req) => {
       openCalls.push(req);
@@ -7611,7 +7606,7 @@ test('Core PR 4 regressions: 1200px split CSS geometry, default Revenue Pulse mi
     },
   });
   const defQ1 = rDef.querySelector('.fo-q1-goal-callout');
-  assert.ok(defQ1, 'Default Revenue Pulse without coverage slot must render missing Q+1 callout');
+  assert.ok(defQ1, 'Default Sales Analytics without coverage slot must render missing Q+1 callout');
   assert.equal(rDef.querySelectorAll('.fo-q1-goal-callout').length, 1);
   let focusedKey = '';
   const origCreate = dDef.createElement.bind(dDef);
@@ -7631,7 +7626,7 @@ test('Core PR 4 regressions: 1200px split CSS geometry, default Revenue Pulse mi
   // 3) Role hygiene: Viewer (role='viewer') and /demo (demo_public=true) see 'Goals' (never 'Add goals') and ZERO write CTAs
   for (const [label, pkgRole, demoPub] of [['Viewer', 'viewer', false], ['Demo', 'owner', true]]) {
     const restricted = samplePayload({
-      extends: 'revenue_pulse@v1',
+      extends: 'sales_analytics@v1',
       demo_public: demoPub,
       package: { name: 'acme_pulse', title: 'Acme Pulse', version: 'v1', citation: 'acme_pulse@v1', role: pkgRole, preview: false, manage_enabled: false, active_view: 'overview' },
       base_dashboard: { ...defaultDash, is_owner: pkgRole === 'owner', demo_public: demoPub },

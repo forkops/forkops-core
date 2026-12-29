@@ -1,4 +1,4 @@
-"""Wheel-safe and dev-checkout-safe loader & registrar for the 4 Official ForkOps Packages."""
+"""Wheel-safe and dev-checkout-safe loader & registrar for the 2 Official ForkOps Packages."""
 
 from __future__ import annotations
 
@@ -42,106 +42,46 @@ def import_official_engine(slug: str, submodule: str | None = None) -> ModuleTyp
 
 
 def register_official_base_engines(*, force: bool = False) -> None:
-    """Register all 3 non-Revenue-Pulse BaseEngines cleanly into the global PackageRegistry."""
+    """Register the official `sales_forecast@v1` BaseEngine cleanly into the global PackageRegistry."""
     global _LOADED
     if _LOADED and not force:
         return
 
-    ml = import_official_engine("ml_forecast")
-    hf = import_official_engine("human_forecast")
-    fc = import_official_engine("forecast_call")
+    sf = import_official_engine("sales_forecast")
 
-    engines = (
+    register_base_engine(
         BaseEngine(
-            name="ml_forecast",
+            name="sales_forecast",
             version="v1",
-            title="Pipeline Forecast",
+            title="Sales Forecast",
             summary=(
-                "Multi-model statistical quarter-end landing forecast (Empirical Bayes stage+slip, "
-                "create-and-close composite, historical pacing run-rate), deal risk scoring, and multi-quarter backtesting."
+                "Unified Sales Forecast joining arbitrary N-layer human forecast roll-ups, cascading "
+                "cadence deadlines, Empirical Bayes stage+slip quarter-end landing distributions "
+                "(P10/P50/P90 + create-and-close composite), bitemporal What-Moved pipeline movement, "
+                "prioritized deal inspection docket, live decisions ledger, and trailing accuracy."
             ),
             when_to_use=(
-                "Use to forecast quarter-end bookings (P10/P50/P90 + create-and-close composite + pacing run-rate), "
-                "score open deals by Empirical Bayes stage+slip win probability and risk flags, audit historical "
-                "backtest accuracy, run slip/upside what-if scenarios, or materialize forecast outputs for Revenue Pulse and Forecast Calls."
-            ),
-            execution_mode="async_capable",
-            config_schema=ml.ML_FORECAST_CONFIG_SCHEMA,
-            default_config=ml.ML_FORECAST_DEFAULT_CONFIG,
-            outputs_schema=ml.ML_FORECAST_OUTPUTS_SCHEMA,
-            default_scenarios=ml.ML_FORECAST_DEFAULT_SCENARIOS,
-            default_views=ml.ML_FORECAST_DEFAULT_VIEWS,
-            default_workflows=ml.ML_FORECAST_DEFAULT_WORKFLOWS,
-            context=ml.ML_FORECAST_CONTEXT,
-            compute_fn=ml.compute_ml_forecast,
-            params=(
-                {"name": "as_of", "label": "As-of Date (YYYY-MM-DD)", "type": "date", "default": None, "scope": "global"},
-                {"name": "period", "label": "Fiscal Period (e.g. FY27 Q4)", "type": "period", "default": None, "scope": "global"},
-            ),
-        ),
-        BaseEngine(
-            name="human_forecast",
-            version="v1",
-            title="Human Forecast Roll-Up",
-            summary=(
-                "Arbitrary N-layer human forecast roll-up with configurable weekly cadence, "
-                "cascading layer deadlines, manager override tracking, WoW call waterfall, Human-vs-Model variance, "
-                "and longitudinal forecast accuracy."
-            ),
-            when_to_use=(
-                "Use to run human forecast roll-ups across arbitrary org layers (Rep -> Manager -> Leader), "
-                "track cascading submission deadlines and stale roll-ups, inspect week-over-week call movement "
-                "and Human-vs-Model variance, or audit historical forecast accuracy across locked quarters."
-            ),
-            execution_mode="async_capable",
-            config_schema=hf.HUMAN_FORECAST_CONFIG_SCHEMA,
-            default_config=hf.HUMAN_FORECAST_DEFAULT_CONFIG,
-            outputs_schema=hf.HUMAN_FORECAST_OUTPUTS_SCHEMA,
-            default_scenarios=hf.HUMAN_FORECAST_DEFAULT_SCENARIOS,
-            default_views=hf.HUMAN_FORECAST_DEFAULT_VIEWS,
-            default_workflows=hf.HUMAN_FORECAST_DEFAULT_WORKFLOWS,
-            context=hf.HUMAN_FORECAST_CONTEXT,
-            compute_fn=hf.compute_human_forecast,
-            params=(
-                {"name": "as_of", "label": "As-of Date (YYYY-MM-DD)", "type": "date", "default": None, "scope": "global"},
-                {"name": "period", "label": "Fiscal Period (e.g. FY27 Q4)", "type": "period", "default": None, "scope": "global"},
-                {"name": "cycle_key", "label": "Forecast Cycle Key", "type": "string", "default": None, "scope": "global"},
-            ),
-        ),
-        BaseEngine(
-            name="forecast_call",
-            version="v1",
-            title="Weekly Forecast Call Agent",
-            summary=(
-                "Composite Weekly Forecast Call orchestrator joining Revenue Pulse, "
-                "ml_forecast@v1, human_forecast@v1, and built-in deal inspection signals into a prioritized "
-                "agenda queue, deal inspection docket, live call decisions ledger, and 3-phase BYO-token "
-                "workflows (Prepare, Run Live, Follow-up & Lock)."
-            ),
-            when_to_use=(
-                "Use to prepare, facilitate live, and follow up on a business's weekly forecast call: "
-                "chase overdue/stale roll-ups, inspect the highest-variance leaders and deals first, "
-                "record live overrides/verdicts/actions via manage_forecast, and lock the weekly cycle."
+                "Use for weekly sales forecasting, submitting or reviewing N-layer team calls, "
+                "inspecting Empirical Bayes P10/P50/P90 landing ranges and model backtests, "
+                "running live forecast calls, chasing overdue/stale roll-ups, recording deal verdicts "
+                "and follow-up actions via manage_forecast, and locking weekly forecast cycles."
             ),
             execution_mode="sync",
-            config_schema=fc.FORECAST_CALL_CONFIG_SCHEMA,
-            default_config=fc.FORECAST_CALL_DEFAULT_CONFIG,
-            outputs_schema=fc.FORECAST_CALL_OUTPUTS_SCHEMA,
-            default_scenarios=fc.FORECAST_CALL_DEFAULT_SCENARIOS,
-            default_views=fc.FORECAST_CALL_DEFAULT_VIEWS,
-            default_workflows=fc.FORECAST_CALL_DEFAULT_WORKFLOWS,
-            context=fc.FORECAST_CALL_CONTEXT,
-            compute_fn=fc.compute_forecast_call,
+            config_schema=sf.SALES_FORECAST_CONFIG_SCHEMA,
+            default_config=sf.SALES_FORECAST_DEFAULT_CONFIG,
+            outputs_schema=sf.SALES_FORECAST_OUTPUTS_SCHEMA,
+            default_scenarios=sf.SALES_FORECAST_DEFAULT_SCENARIOS,
+            default_views=sf.SALES_FORECAST_DEFAULT_VIEWS,
+            default_workflows=sf.SALES_FORECAST_DEFAULT_WORKFLOWS,
+            context=sf.SALES_FORECAST_CONTEXT,
+            compute_fn=sf.compute_sales_forecast,
             params=(
                 {"name": "as_of", "label": "As-of Date (YYYY-MM-DD)", "type": "date", "default": None, "scope": "global"},
                 {"name": "period", "label": "Fiscal Period (e.g. FY27 Q4)", "type": "period", "default": None, "scope": "global"},
                 {"name": "cycle_key", "label": "Forecast Cycle Key", "type": "string", "default": None, "scope": "global"},
             ),
-        ),
+        )
     )
-
-    for eng in engines:
-        register_base_engine(eng)
     _LOADED = True
 
 

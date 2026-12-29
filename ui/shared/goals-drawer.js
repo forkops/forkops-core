@@ -70,7 +70,7 @@ const mkPrompt = (p, b, pk, f) =>
 
 export const buildBulkEditPrompt = (o = {}) => {
   const ml = o.metricLabel || 'Closed won', sl = o.sliceLabel || '';
-  return mkPrompt(o.periodLabel || '', o.pipelineLabel || '', o.packageLabel || 'Revenue Pulse', o.isDimensionSlice ? `${sl} · ${ml}` : o.isOtherMetricSlice ? sl : ml);
+  return mkPrompt(o.periodLabel || '', o.pipelineLabel || '', o.packageLabel || 'Sales Analytics', o.isDimensionSlice ? `${sl} · ${ml}` : o.isOtherMetricSlice ? sl : ml);
 };
 
 export const buildGoalsCsv = (rows = []) =>
@@ -122,7 +122,7 @@ export function createGoalsDrawer(doc, mountEl, o = {}) {
   let open, hero, tree = [], seq = 0, loading, lErr, sErr, busy, savedV;
   let prev, showAll, q, seeded, gd, un, tTid, toastEl, perL, pip, pipL, metL, add0, nPer, nPerL, ms, ds, od, vers, pLbl;
   const win = doc.defaultView || globalThis, sym = cSym(o), branches = new Set(), bTids = new Set();
-  const req = { period: o.initialPeriod ?? Z, pipeline_id: o.initialPipelineId ?? Z, metric: o.initialMetric || CW, package_name: o.packageName || 'revenue_pulse', include_all_owners: false };
+  const req = { period: o.initialPeriod ?? Z, pipeline_id: o.initialPipelineId ?? Z, metric: o.initialMetric || CW, package_name: o.packageName || 'sales_analytics', include_all_owners: false };
 
   const qsa = (s, r = mountEl) => [...r.querySelectorAll(s)];
   const inert = (n, v) => n && (sa(n, 'inert', v ? '' : Z), n.inert = !!v);

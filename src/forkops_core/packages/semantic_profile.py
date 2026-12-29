@@ -2,7 +2,7 @@
 
 Zero database or network I/O. Pure validation, canonical deal revenue extraction,
 unified RevOps dimension intuition, and read-only portal auditing so ForkOps can
-render Revenue Pulse immediately on Day 1 while surfacing light, evidence-backed
+render Sales Analytics immediately on Day 1 while surfacing light, evidence-backed
 calibration questions when a HubSpot portal has genuine business-rule ambiguities.
 """
 
@@ -681,7 +681,7 @@ def _audit_revenue_and_currency(
                 "prompt": (
                     f"Core `amount` is {amount_fill:.0f}% filled ({_format_money(amount_total)} total), "
                     f"while `{top['label']}` (`{top['property']}`) is {top['fill_rate_pct']:.0f}% filled "
-                    f"({_format_money(top_total)} total). Which should drive Revenue Pulse?"
+                    f"({_format_money(top_total)} total). Which should drive Sales Analytics?"
                 ),
                 "evidence": {
                     "amount_fill_pct": amount_fill,
@@ -762,7 +762,7 @@ def _audit_pipelines_dealtypes_stages(
             "prompt": (
                 f"Tracking '{active_pipe_row['label']}' ({active_count} deals), "
                 f"and '{top_other['label']}' also has {top_other['deal_count']} active deals. "
-                "Is this the right primary pipeline for Revenue Pulse?"
+                "Is this the right primary pipeline for Sales Analytics?"
             ),
             "evidence": {
                 "active_pipeline": active_pipe_row,

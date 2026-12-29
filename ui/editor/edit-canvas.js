@@ -25,8 +25,8 @@ export function resolveCanvasTarget(node, canvasHost, editorState, fallbackViewI
     const vid = fv.closest('[data-view-id]')?.getAttribute('data-view-id') || fallbackViewId || editorState?.active_view || '';
     return bid ? { node: fv, viewId: vid, blockId: bid } : null;
   }
-  const rpV = (editorState?.views || []).find(v => v && (v.id === 'revenue_pulse' || v.is_virtual_overview));
-  const rpId = rpV?.id || fallbackViewId || 'revenue_pulse';
+  const rpV = (editorState?.views || []).find(v => v && (v.id === 'sales_analytics' || v.is_virtual_overview));
+  const rpId = rpV?.id || fallbackViewId || 'sales_analytics';
   const story = node.closest('.fo-story');
   if (story && canvasHost.contains(story)) return { node: story, viewId: rpId, blockId: rpV?.blocks?.find(b => b?.kind === 'native_story' || b?.id === 'story')?.id || 'story' };
   const kpis = node.closest('.fo-kpis,.exec-kpi-strip');
@@ -34,7 +34,7 @@ export function resolveCanvasTarget(node, canvasHost, editorState, fallbackViewI
   const pc = node.closest('.pulse-card[data-metric]');
   if (pc && canvasHost.contains(pc)) {
     const m = pc.getAttribute('data-metric') || '';
-    if (m) return { node: pc, viewId: rpId, blockId: rpV?.blocks?.find(b => b && (b.id === m || b.metric === m || b.card === 'revenue_pulse:' + m))?.id || m };
+    if (m) return { node: pc, viewId: rpId, blockId: rpV?.blocks?.find(b => b && (b.id === m || b.metric === m || b.card === 'sales_analytics:' + m))?.id || m };
   }
   return null;
 }
@@ -49,7 +49,7 @@ export function findCanvasNodeForBlock(canvasHost, viewId, blockId, editorState)
   const blk = (editorState?.views || []).find(v => v?.id === viewId)?.blocks?.find(b => b?.id === blockId);
   if (blockId === 'story' || blk?.kind === 'native_story') return canvasHost.querySelector?.('.fo-story') || null;
   if (blockId === 'kpis' || blk?.kind === 'native_kpi_strip') return canvasHost.querySelector?.('.fo-kpis,.exec-kpi-strip') || null;
-  const m = blk?.metric || (typeof blk?.card === 'string' ? blk.card.replace(/^revenue_pulse:/, '') : '') || blockId;
+  const m = blk?.metric || (typeof blk?.card === 'string' ? blk.card.replace(/^sales_analytics:/, '') : '') || blockId;
   return canvasHost.querySelector?.(`.pulse-card[data-metric="${m}"]`) || null;
 }
 

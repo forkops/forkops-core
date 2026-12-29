@@ -1,0 +1,92 @@
+schema_version: 2
+name: sales_forecast
+version: v1
+title: Sales Forecast
+summary: Unified Sales Forecast joining arbitrary N-layer human forecast roll-ups, cascading cadence deadlines,
+  Empirical Bayes stage+slip quarter-end landing distributions (P10/P50/P90 + create-and-close composite),
+  bitemporal What-Moved pipeline movement, prioritized deal inspection docket, live decisions ledger,
+  and trailing accuracy.
+when_to_use: Use for weekly sales forecasting, submitting or reviewing N-layer team calls, inspecting
+  Empirical Bayes P10/P50/P90 landing ranges and model backtests, running live forecast calls, chasing
+  overdue/stale roll-ups, recording deal verdicts and follow-up actions via manage_forecast, and locking
+  weekly forecast cycles.
+extends: sales_forecast@v1
+requires:
+  core_abi: '>=1.0,<2.0'
+starter_metrics: []
+params:
+- name: as_of
+  label: As-of Date (YYYY-MM-DD)
+  type: date
+  default: null
+  scope: global
+- name: period
+  label: Fiscal Period (e.g. FY27 Q4)
+  type: period
+  default: null
+  scope: global
+- name: cycle_key
+  label: Forecast Cycle Key
+  type: string
+  default: null
+  scope: global
+scenarios:
+- id: standard_call
+  title: Weekly Forecast (Base)
+  description: Standard weekly forecast combining N-layer human roll-ups, Empirical Bayes stage+slip model,
+    and since-last-lock movement.
+  config:
+    movement_window_mode: since_last_locked_cycle
+    max_docket_deals: 25
+    slip_discount_pct: 0.0
+    win_rate_multiplier: 1.0
+    include_create_and_close: true
+- id: conservative
+  title: Conservative (-15% slip)
+  description: Models 15% additional slippage across open pipeline and in-quarter create-and-close velocity.
+  config:
+    slip_discount_pct: 15.0
+    win_rate_multiplier: 1.0
+    include_create_and_close: true
+- id: upside
+  title: Upside (+10% win rate)
+  description: Models a 10% conversion lift from executive deal focus across open pipeline.
+  config:
+    slip_discount_pct: 0.0
+    win_rate_multiplier: 1.1
+    include_create_and_close: true
+- id: open_pipe_only
+  title: Open Pipe Only
+  description: Excludes in-quarter create-and-close velocity; models strictly from existing open pipeline.
+  config:
+    slip_discount_pct: 0.0
+    win_rate_multiplier: 1.0
+    include_create_and_close: false
+- id: executive_deep_dive
+  title: Executive Deep Dive ($75K+)
+  description: Focuses the inspection docket strictly on large deals >= $75K with heavy Human-vs-Model
+    gap weighting.
+  config:
+    min_docket_deal_amount: 75000.0
+    max_docket_deals: 15
+    agenda_weights:
+      model_gap_weight: 2.0
+      wow_drop_weight: 1.5
+      risk_weight: 1.0
+      overdue_bonus: 50000.0
+- id: end_of_quarter_war_room
+  title: End-of-Quarter War Room
+  description: Trailing 7-day movement bridge focused on floor-tier reliability and urgent closing risks.
+  config:
+    primary_call_category: commit
+    movement_window_mode: trailing_7d
+    min_docket_deal_amount: 15000.0
+    max_docket_deals: 40
+view_order:
+- forecast_command_center
+- model_forecast
+- decisions_and_accuracy
+workflow_order:
+- forecast_prepare
+- forecast_run
+- forecast_followup

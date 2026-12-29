@@ -44,7 +44,7 @@ from forkops_core.packages.theme import THEME_FIELD_SET, validate_theme
 from forkops_core.time import period_bounds
 
 SCHEMA_VERSION = 2
-DEFAULT_PARENT = "revenue_pulse@v1"
+DEFAULT_PARENT = "sales_analytics@v1"
 OFFICIAL_RESERVED_NAMES: frozenset[str] = OFFICIAL_PACKAGE_NAMES
 STARTER_METRICS: tuple[str, ...] = (
     "pacing",
@@ -128,16 +128,14 @@ _CALLOUT_DS_REF_RE = re.compile(
 )
 
 ALLOWED_EXTENDS: frozenset[str] = frozenset({
-    "revenue_pulse@v1",
-    "ml_forecast@v1",
-    "human_forecast@v1",
-    "forecast_call@v1",
+    "sales_analytics@v1",
+    "sales_forecast@v1",
 })
 PARAM_SCOPES: frozenset[str] = frozenset({"global", "view"})
 VIEW_MODES: frozenset[str] = frozenset({"blocks", "sandbox", "editorial"})
 DATASET_KINDS: frozenset[str] = frozenset({"sql"})
 LOCAL_CONTROL_TYPES: frozenset[str] = frozenset({"segmented", "pills", "select"})
-NATIVE_CARDS: frozenset[str] = frozenset(f"revenue_pulse:{m}" for m in STARTER_METRICS)
+NATIVE_CARDS: frozenset[str] = frozenset(f"sales_analytics:{m}" for m in STARTER_METRICS)
 NATIVE_CARD_DISPLAYS: frozenset[str] = frozenset({"both", "chart", "table"})
 NATIVE_CARD_LAYOUTS: frozenset[str] = frozenset({"auto", "stacked", "side_by_side"})
 _NATIVE_LAYOUT_ALIASES: dict[str, str] = {
@@ -745,7 +743,7 @@ def _validate_base_views(raw: Any, *, extends: str | None) -> dict[str, Any] | N
     if raw is None:
         return None
     if extends is None:
-        raise PackageError("base_views is only allowed when extends is set (e.g. 'revenue_pulse@v1')")
+        raise PackageError("base_views is only allowed when extends is set (e.g. 'sales_analytics@v1')")
     if not isinstance(raw, Mapping):
         raise PackageError("base_views must be an object")
     extra = sorted(set(raw.keys()) - BASE_VIEWS_FIELD_SET)
@@ -1347,7 +1345,7 @@ def _validate_editorial_tags(
             metric_nm = ref_val.split(":", 1)[1]
             raise PackageError(
                 f"{label} <{tag_name}> {attr_name}='{ref_val}' references built-in dataset '{ref_val}', "
-                f"which requires extends='revenue_pulse@v1' or '{metric_nm}' in starter_metrics."
+                f"which requires extends='sales_analytics@v1' or '{metric_nm}' in starter_metrics."
             )
         raise PackageError(
             f"{label} <{tag_name}> references undeclared {attr_name} '{ref_val}'. "
@@ -1407,7 +1405,7 @@ def _validate_editorial_tags(
                 if available_starter_metrics is not None and sm_attr not in available_starter_metrics:
                     raise PackageError(
                         f"{label} <fo-val> references starter-metric '{sm_attr}', "
-                        f"which requires extends='revenue_pulse@v1' or '{sm_attr}' in starter_metrics."
+                        f"which requires extends='sales_analytics@v1' or '{sm_attr}' in starter_metrics."
                     )
             col_attr = (attrs.get("col") or attrs.get("field") or "").strip()
             if not col_attr:
@@ -2016,7 +2014,7 @@ def _validate_block(
                 raise PackageError(
                     f"View '{view_id}' native_card block '{bid}' has unknown metric {metric!r}; allowed: {', '.join(STARTER_METRICS)}"
                 )
-            if card is not None and card != f"revenue_pulse:{metric}":
+            if card is not None and card != f"sales_analytics:{metric}":
                 raise PackageError(
                     f"View '{view_id}' native_card block '{bid}' card '{card}' conflicts with metric '{metric}'"
                 )
@@ -2064,7 +2062,7 @@ def _validate_block(
                 metric_nm = ds_clean.split(":", 1)[1]
                 raise PackageError(
                     f"View '{view_id}' block '{bid}' references built-in dataset '{ds_clean}', "
-                    f"which requires extends='revenue_pulse@v1' or '{metric_nm}' in starter_metrics"
+                    f"which requires extends='sales_analytics@v1' or '{metric_nm}' in starter_metrics"
                 )
             raise PackageError(
                 f"View '{view_id}' block '{bid}' references undeclared dataset '{ds_clean}'"
@@ -2678,7 +2676,7 @@ def _validate_block(
                         metric_nm = ds_ref.split(":", 1)[1]
                         raise PackageError(
                             f"View '{view_id}' callout '{bid}' template references built-in dataset '{ds_ref}', "
-                            f"which requires extends='revenue_pulse@v1' or '{metric_nm}' in starter_metrics"
+                            f"which requires extends='sales_analytics@v1' or '{metric_nm}' in starter_metrics"
                         )
                     raise PackageError(
                         f"View '{view_id}' callout '{bid}' template references undeclared dataset '{ds_ref}'"
@@ -2755,7 +2753,7 @@ def _validate_block(
                                 metric_nm = r_clean.split(":", 1)[1]
                                 raise PackageError(
                                     f"View '{view_id}' custom_sandbox '{bid}' references built-in dataset '{r_clean}', "
-                                    f"which requires extends='revenue_pulse@v1' or '{metric_nm}' in starter_metrics"
+                                    f"which requires extends='sales_analytics@v1' or '{metric_nm}' in starter_metrics"
                                 )
                             raise PackageError(
                                 f"View '{view_id}' custom_sandbox '{bid}' references undeclared dataset '{r_clean}'"
@@ -2827,7 +2825,7 @@ def _validate_block(
                                 metric_nm = r_clean.split(":", 1)[1]
                                 raise PackageError(
                                     f"View '{view_id}' editorial_html '{bid}' references built-in dataset '{r_clean}', "
-                                    f"which requires extends='revenue_pulse@v1' or '{metric_nm}' in starter_metrics"
+                                    f"which requires extends='sales_analytics@v1' or '{metric_nm}' in starter_metrics"
                                 )
                             raise PackageError(
                                 f"View '{view_id}' editorial_html '{bid}' references undeclared dataset '{r_clean}'"
@@ -2900,11 +2898,11 @@ def validate_spec(
     else:
         if not isinstance(raw_extends, str) or not CITATION_RE.fullmatch(raw_extends):
             raise PackageError(
-                "extends must be a valid package citation such as 'revenue_pulse@v1' or '<workspace_pkg>@v1'"
+                "extends must be a valid package citation such as 'sales_analytics@v1' or '<workspace_pkg>@v1'"
             )
         if raw_extends.split("@", 1)[0] in {"quota_pacing", "pipeline_coverage"}:
             raise PackageError(
-                f"Retired starter wrapper {raw_extends!r} is not supported in ForkOps Core v1; extend 'revenue_pulse@v1' instead."
+                f"Retired starter wrapper {raw_extends!r} is not supported in ForkOps Core v1; extend 'sales_analytics@v1' instead."
             )
         extends = raw_extends
 
@@ -2914,7 +2912,7 @@ def validate_spec(
         parent = default_parent
     else:
         if not isinstance(raw_parent, str) or not CITATION_RE.fullmatch(raw_parent):
-            raise PackageError("parent must be an exact package citation such as revenue_pulse@v1")
+            raise PackageError("parent must be an exact package citation such as sales_analytics@v1")
         parent = raw_parent
 
     base_views = _validate_base_views(spec.get("base_views"), extends=extends)
@@ -3070,11 +3068,11 @@ def validate_spec(
     )
     base_dataset_ids: frozenset[str] = (
         BASE_DATASET_IDS
-        if extends == "revenue_pulse@v1"
+        if extends == "sales_analytics@v1"
         else frozenset(f"base:{m}" for m in starter_metrics if f"base:{m}" in BASE_DATASET_IDS)
     )
     available_starter_metrics: frozenset[str] = (
-        STARTER_METRIC_SET if extends == "revenue_pulse@v1" else frozenset(starter_metrics)
+        STARTER_METRIC_SET if extends == "sales_analytics@v1" else frozenset(starter_metrics)
     )
     raw_views = spec.get("views")
     if extends is not None:
@@ -3223,9 +3221,9 @@ def validate_spec(
                     f"View '{vid}' references more than {MAX_VIEW_DATASETS} datasets/queries"
                 )
             # Preserve exact legacy dict shape {id, title, html, css, js} when mode & Wave 4 keys are omitted.
-            if extends == "revenue_pulse@v1" and vid == "revenue_pulse":
+            if extends == "sales_analytics@v1" and vid == "sales_analytics":
                 raise PackageError(
-                    "Custom view id 'revenue_pulse' is reserved for composable mode='blocks' views when extends is 'revenue_pulse@v1'"
+                    "Custom view id 'sales_analytics' is reserved for composable mode='blocks' views when extends is 'sales_analytics@v1'"
                 )
             v_entry: dict[str, Any] = {
                 "id": vid,
@@ -3266,9 +3264,9 @@ def validate_spec(
                 raise PackageError(
                     f"Editorial view '{vid}' exceeds the {MAX_VIEW_BYTES // 1024} KiB combined html+css limit ({view_bytes} bytes)"
                 )
-            if extends == "revenue_pulse@v1" and vid == "revenue_pulse":
+            if extends == "sales_analytics@v1" and vid == "sales_analytics":
                 raise PackageError(
-                    "Custom view id 'revenue_pulse' is reserved for composable mode='blocks' views when extends is 'revenue_pulse@v1'"
+                    "Custom view id 'sales_analytics' is reserved for composable mode='blocks' views when extends is 'sales_analytics@v1'"
                 )
             ed_label = f"Editorial view '{vid}'"
             validate_html_css_security(html, css, label=ed_label)
@@ -3361,14 +3359,14 @@ def validate_spec(
     visible_custom_views = [v for v in views if v.get("hidden") is not True]
     if extends is None and not visible_custom_views:
         raise PackageError("At least one view must remain visible")
-    if extends == "revenue_pulse@v1":
+    if extends == "sales_analytics@v1":
         bv_eff = base_views if isinstance(base_views, Mapping) else {}
         if "enabled" in bv_eff:
             vis_base = [m for m in bv_eff["enabled"] if m not in set(bv_eff.get("hidden") or ())]
         else:
             vis_base = [m for m in DEFAULT_BASE_SECTIONS if m not in set(bv_eff.get("hidden") or ())]
         if not vis_base and not visible_custom_views:
-            raise PackageError("base_views must leave at least one Revenue Pulse view or custom view visible")
+            raise PackageError("base_views must leave at least one Sales Analytics view or custom view visible")
 
     if len(queries) + total_view_datasets > MAX_QUERIES:
         raise PackageError(
@@ -3385,12 +3383,12 @@ def validate_spec(
     workflows = _validate_workflows(spec.get("workflows"), queries=queries, views=views)
     scenarios = _validate_scenarios(spec.get("scenarios"))
 
-    if extends == "revenue_pulse@v1":
+    if extends == "sales_analytics@v1":
         if config is not None:
             try:
                 resolve_revenue_pulse_config(config)
             except ValueError as exc:
-                raise PackageError(f"Invalid Revenue Pulse config: {exc}") from None
+                raise PackageError(f"Invalid Sales Analytics config: {exc}") from None
         for scen in scenarios or ():
             if scen.get("config") is not None:
                 merged_scen_cfg = deep_merge_config(config or {}, scen["config"])
@@ -3398,7 +3396,7 @@ def validate_spec(
                     resolve_revenue_pulse_config(merged_scen_cfg)
                 except ValueError as exc:
                     raise PackageError(
-                        f"Scenario '{scen['id']}' has invalid Revenue Pulse config: {exc}"
+                        f"Scenario '{scen['id']}' has invalid Sales Analytics config: {exc}"
                     ) from None
     elif get_base_engine(extends) is not None:
         for cfg_label, cfg_obj in [
@@ -4140,11 +4138,11 @@ def params_to_json_schema(
 
 
 def materialize_default_pulse_view(spec: Mapping[str, Any]) -> dict[str, Any]:
-    """Materialize the default Revenue Pulse Overview tab into a composable mode='blocks' view.
+    """Materialize the default Sales Analytics Overview tab into a composable mode='blocks' view.
 
     Honors any existing `base_views` visibility rules (story, kpi_strip, hidden_kpis,
     attention_strip, enabled, hidden) so surgical edits (`upsert_block`, `remove_block`,
-    `upsert_dataset`) on `view_id='revenue_pulse'` preserve the owner's current layout.
+    `upsert_dataset`) on `view_id='sales_analytics'` preserve the owner's current layout.
     """
     bv = spec.get("base_views") if isinstance(spec.get("base_views"), Mapping) else {}
     blocks: list[dict[str, Any]] = []
@@ -4176,8 +4174,8 @@ def materialize_default_pulse_view(spec: Mapping[str, Any]) -> dict[str, Any]:
     if not blocks:
         blocks.append({"id": "story", "kind": "native_story", "span": 12, "show_signals": True, "show_recommendations": True})
     return {
-        "id": "revenue_pulse",
-        "title": "Revenue Pulse",
+        "id": "sales_analytics",
+        "title": "Sales Analytics",
         "mode": "blocks",
         "blocks": blocks,
     }
@@ -4440,7 +4438,7 @@ def _flip_block_look(
     # Auto-promote native_card first via canonical base:* promotion logic.
     if old_blk.get("kind") == "native_card":
         metric = old_blk.get("metric")
-        if not metric and isinstance(old_blk.get("card"), str) and old_blk["card"].startswith("revenue_pulse:"):
+        if not metric and isinstance(old_blk.get("card"), str) and old_blk["card"].startswith("sales_analytics:"):
             metric = old_blk["card"].split(":", 1)[1]
         if isinstance(metric, str) and metric in _KIND_PROMOTION_PRESETS:
             ds_id = f"base:{metric}"
@@ -4700,15 +4698,15 @@ def build_spec_digest(
     """
     is_official_rp = spec is None or (
         isinstance(spec, Mapping)
-        and spec.get("extends") == "revenue_pulse@v1"
+        and spec.get("extends") == "sales_analytics@v1"
     )
     raw_views: list[Mapping[str, Any]] = list(spec.get("views") or []) if isinstance(spec, Mapping) else []
     views_to_digest: list[Mapping[str, Any]] = []
 
     if spec is None:
-        views_to_digest.append(materialize_default_pulse_view({"extends": "revenue_pulse@v1", "views": []}))
+        views_to_digest.append(materialize_default_pulse_view({"extends": "sales_analytics@v1", "views": []}))
     else:
-        has_explicit_rp_tab = any(isinstance(v, Mapping) and v.get("id") == "revenue_pulse" for v in raw_views)
+        has_explicit_rp_tab = any(isinstance(v, Mapping) and v.get("id") == "sales_analytics" for v in raw_views)
         if is_official_rp and not has_explicit_rp_tab and effective_base_sections(spec.get("base_views")):
             views_to_digest.append(materialize_default_pulse_view(spec))
         views_to_digest.extend(v for v in raw_views if isinstance(v, Mapping))
@@ -4775,7 +4773,7 @@ def build_spec_digest(
     }
 
     if isinstance(spec, Mapping) and isinstance(spec.get("config"), Mapping) and spec["config"]:
-        if spec.get("extends") == "revenue_pulse@v1":
+        if spec.get("extends") == "sales_analytics@v1":
             try:
                 cfg_diff = diff_config_from_defaults(spec["config"])
             except Exception:
@@ -4794,7 +4792,7 @@ def _ensure_patch_target_view(working: dict[str, Any], vid: str) -> dict[str, An
     target = next((v for v in working["views"] if v["id"] == vid), None)
     if target is not None:
         return target
-    if vid == "revenue_pulse" and working.get("extends") == "revenue_pulse@v1":
+    if vid == "sales_analytics" and working.get("extends") == "sales_analytics@v1":
         mat = materialize_default_pulse_view(working)
         working["views"].insert(0, mat)
         return mat
@@ -5222,7 +5220,7 @@ def apply_patch_ops(
             else:
                 blocks.append(new_blk)
             target_view["blocks"] = blocks
-            if working.get("extends") != "revenue_pulse@v1":
+            if working.get("extends") != "sales_analytics@v1":
                 rec_ds = str(new_blk.get("dataset") or "")
                 if rec_ds.startswith("base:"):
                     rec_metric = rec_ds.split(":", 1)[1]
@@ -5236,7 +5234,7 @@ def apply_patch_ops(
             vid = (
                 raw_vid.strip()
                 if isinstance(raw_vid, str) and raw_vid.strip()
-                else ("revenue_pulse" if working.get("extends") == "revenue_pulse@v1" else "")
+                else ("sales_analytics" if working.get("extends") == "sales_analytics@v1" else "")
             )
             bid = op_item.get("block_id") if op_item.get("block_id") is not None else op_item.get("id")
             if not vid or not isinstance(bid, str) or not bid.strip():
@@ -5286,7 +5284,7 @@ def apply_patch_ops(
                         for i, b in enumerate(blocks)
                         if isinstance(b, Mapping)
                         and b.get("kind") == "native_card"
-                        and (b.get("metric") == bid or b.get("card") == f"revenue_pulse:{bid}")
+                        and (b.get("metric") == bid or b.get("card") == f"sales_analytics:{bid}")
                     ),
                     None,
                 )
@@ -5303,7 +5301,7 @@ def apply_patch_ops(
                 raise PackageError(f"ops[{idx}] promote_native_card failed: {exc}") from None
             blocks[b_idx] = promoted
             target_view["blocks"] = blocks
-            if working.get("extends") != "revenue_pulse@v1":
+            if working.get("extends") != "sales_analytics@v1":
                 promo_ds = str(promoted.get("dataset") or "")
                 if promo_ds.startswith("base:"):
                     promo_metric = promo_ds.split(":", 1)[1]
@@ -5596,7 +5594,7 @@ MAX_LAYOUT_CHANGES = 64
 
 
 def effective_base_sections(base_views: Mapping[str, Any] | None) -> list[str]:
-    """Return the visible Revenue Pulse base section IDs implied by base_views."""
+    """Return the visible Sales Analytics base section IDs implied by base_views."""
     bv = base_views if isinstance(base_views, Mapping) else {}
     hidden_set = set(bv.get("hidden") or ())
     if "enabled" in bv and bv["enabled"] is not None:
@@ -5619,7 +5617,7 @@ def apply_layout_changes(
 ) -> dict[str, Any]:
     """Apply non-destructive visibility toggles or reset default layout on a Package v2 spec."""
     working = deepcopy(dict(spec))
-    extends_rp = working.get("extends") == "revenue_pulse@v1"
+    extends_rp = working.get("extends") == "sales_analytics@v1"
 
     if reset:
         working["base_views"] = None
@@ -5657,7 +5655,7 @@ def apply_layout_changes(
 
         if kind in {"base_story", "base_kpi_strip", "base_kpi", "base_section"}:
             if not extends_rp:
-                raise PackageError(f"changes[{idx}] kind '{kind}' requires extends='revenue_pulse@v1'")
+                raise PackageError(f"changes[{idx}] kind '{kind}' requires extends='sales_analytics@v1'")
             if kind == "base_story":
                 if hidden:
                     bv["story"] = False
@@ -5783,7 +5781,7 @@ def apply_layout_changes(
             vid = vid.strip()
             bid = bid.strip()
             target_v = next((v for v in working.get("views") or [] if v.get("id") == vid), None)
-            if target_v is None and vid == "revenue_pulse" and extends_rp:
+            if target_v is None and vid == "sales_analytics" and extends_rp:
                 working["base_views"] = bv if bv else None
                 target_v = materialize_default_pulse_view(working)
                 working.setdefault("views", [])
@@ -5826,7 +5824,7 @@ def apply_layout_changes(
 
         elif kind == "promote_native_card":
             raw_vid = ch.get("view_id")
-            vid = raw_vid.strip() if isinstance(raw_vid, str) and raw_vid.strip() else ("revenue_pulse" if extends_rp else "")
+            vid = raw_vid.strip() if isinstance(raw_vid, str) and raw_vid.strip() else ("sales_analytics" if extends_rp else "")
             bid = ch.get("id")
             if not vid or not isinstance(bid, str) or not bid.strip():
                 raise PackageError(f"changes[{idx}] promote_native_card requires 'view_id' and 'id'")
@@ -5854,12 +5852,12 @@ def apply_layout_changes(
                 if patch.get("kind") in {"custom_sandbox", "editorial_html"}:
                     raise PackageError(f"changes[{idx}] promote_native_card cannot promote to {patch.get('kind')!r}")
             target_v = next((v for v in working.get("views") or [] if v.get("id") == vid), None)
-            if target_v is None and vid == "revenue_pulse" and extends_rp:
+            if target_v is None and vid == "sales_analytics" and extends_rp:
                 working["base_views"] = bv if bv else None
                 target_v = materialize_default_pulse_view(working)
                 if bid in STARTER_METRIC_SET and not any(
                     isinstance(b, Mapping)
-                    and (b.get("id") == bid or b.get("metric") == bid or b.get("card") == f"revenue_pulse:{bid}")
+                    and (b.get("id") == bid or b.get("metric") == bid or b.get("card") == f"sales_analytics:{bid}")
                     for b in target_v["blocks"]
                 ):
                     target_v["blocks"].append({
@@ -5890,7 +5888,7 @@ def apply_layout_changes(
                         for i, b in enumerate(blocks_list)
                         if isinstance(b, Mapping)
                         and b.get("kind") == "native_card"
-                        and (b.get("metric") == bid or b.get("card") == f"revenue_pulse:{bid}")
+                        and (b.get("metric") == bid or b.get("card") == f"sales_analytics:{bid}")
                     ),
                     None,
                 )
@@ -6041,14 +6039,14 @@ def layout_change_note(
                 return joined
         return f"Updated layout ({len(details)} visibility changes)"
 
-    # Summarize newly promoted native cards (including when revenue_pulse Tab 1 auto-materialized)
+    # Summarize newly promoted native cards (including when sales_analytics Tab 1 auto-materialized)
     promo_notes: list[str] = []
     before_vids = {v.get("id") for v in (before.get("views") or []) if isinstance(v, Mapping)}
     for v in after.get("views") or []:
         if not isinstance(v, Mapping):
             continue
         vid = v.get("id")
-        if vid == "revenue_pulse" and "revenue_pulse" not in before_vids:
+        if vid == "sales_analytics" and "sales_analytics" not in before_vids:
             for blk in v.get("blocks") or []:
                 if (
                     isinstance(blk, Mapping)
@@ -6427,10 +6425,8 @@ def build_query_bindings(
 
 MAX_SYNTHESIZED_WHEN_TO_USE_CHARS = 220
 _BASE_ROUTING_LABELS: dict[str, str] = {
-    "revenue_pulse@v1": "Revenue Pulse",
-    "ml_forecast@v1": "ML Forecast",
-    "human_forecast@v1": "Human Forecast",
-    "forecast_call@v1": "Weekly Forecast Call",
+    "sales_analytics@v1": "Sales Analytics",
+    "sales_forecast@v1": "Sales Forecast",
 }
 
 
@@ -6617,9 +6613,9 @@ def package_v2_context(definition: Mapping[str, Any]) -> dict[str, Any]:
 
     extends = definition.get("extends")
     if extends:
-        if extends == "revenue_pulse@v1":
+        if extends == "sales_analytics@v1":
             guidance.append(
-                "Run via run_revenue_pulse(package=...) so inherited Revenue Pulse base views and custom views render in one frame."
+                "Run via run_package(package=...) so inherited Sales Analytics base views and custom views render in one frame."
             )
         else:
             guidance.append(
@@ -7045,7 +7041,7 @@ def authoring_schema_reference() -> dict[str, Any]:
         },
         "base_views_fields": sorted(BASE_VIEWS_FIELD_SET),
         "theme_fields": sorted(THEME_FIELD_SET),
-        "revenue_pulse_config_keys": list(REVENUE_PULSE_CONFIG_KEYS),
+        "sales_analytics_config_keys": list(REVENUE_PULSE_CONFIG_KEYS),
         "config_sql_hooks": {
             "pacing.curve": (
                 "{\"type\":\"sql_query\",\"query_ref\":\"<spec.queries key>\",\"label?\":\"<str>\"} — "
@@ -7056,10 +7052,10 @@ def authoring_schema_reference() -> dict[str, Any]:
             ),
             "scope.deal_filter_query": (
                 "\"<spec.queries key>\" — query returns (hubspot_id|deal_hubspot_id); "
-                "also supported as top-level deal_filter_query on ml_forecast@v1, human_forecast@v1, and forecast_call@v1"
+                "also supported as top-level deal_filter_query on sales_forecast@v1"
             ),
             "custom_play_queries": (
-                "[\"<spec.queries key>\", ...] on forecast_call@v1 — each query returns "
+                "[\"<spec.queries key>\", ...] on sales_forecast@v1 — each query returns "
                 "(play_key|play_id, headline, dollar_impact, recommended_action, category?, severity?, owner_email?, hubspot_id?, inspection_question?)"
             ),
         },
@@ -7105,12 +7101,12 @@ def render_authoring_schema_markdown() -> str:
         f"  * `bar.target_col`: per-row bullet target column | `combo.y2_label`: right Y-axis label | `line`/`area` `reference_line`: `{{\"value\": <number>, \"label?\": \"<text>\"}}` | `distribution.mode`: `{', '.join(enums['distribution_modes'])}` (`bins`: 4–30) | `dumbbell.sort`: `{', '.join(enums['dumbbell_sorts'])}`",
         f"  * `geo_map.map`: `{', '.join(enums['geo_maps'])}` | `geo_map.layout`/`mode`: `{', '.join(enums['geo_layouts'])}` (US maps auto-include a built-in Hex toggle)",
         f"  * `native_card.card`: `{', '.join(enums['native_cards'])}` (`display`: `{', '.join(enums['native_card_displays'])}`, `layout` for paired sub-charts like `sales_trends`: `{', '.join(enums['native_card_layouts'])}`) | `native_kpi_strip.kpis`/`hidden_kpis`: `{', '.join(enums['native_kpi_ids'])}` | `starter_metrics`: `{', '.join(enums['starter_metrics'])}`",
-        f"  * Built-in zero-SQL `base:<metric>` datasets (valid when `extends: 'revenue_pulse@v1'` or `<metric>` in `starter_metrics`): `{', '.join(enums['base_datasets'])}` (all include `deal_ids` lineage)",
+        f"  * Built-in zero-SQL `base:<metric>` datasets (valid when `extends: 'sales_analytics@v1'` or `<metric>` in `starter_metrics`): `{', '.join(enums['base_datasets'])}` (all include `deal_ids` lineage)",
         f"  * Tier-1 visual/org/format knobs: `density`: `{', '.join(enums['block_densities'])}` | `display` (charts + `native_card`): `{', '.join(enums['block_displays'])}` | `sort` (`bar`/`funnel`/`heatmap`/`table`): `{', '.join(enums['chart_sorts'])}` (or `{{\"field\":\"<col>\",\"dir\":\"asc\"|\"desc\"}}` on `table`) | `show_values`: bool | `number_format`: `{', '.join(enums['number_formats'])}` | `variant`: `{', '.join(enums['block_variants'])}`",
         f"* **`outputs[]` fields:** `{', '.join(ref['outputs']['fields'])}` | `source_type`: `{', '.join(ref['outputs']['source_types'])}` ({ref['outputs']['note']})",
         f"* **`workflows[]` fields:** `{', '.join(ref['workflows']['fields'])}` | `output_format`: `{', '.join(ref['workflows']['output_formats'])}`",
         f"* **`scenarios[]` fields:** `{', '.join(ref['scenarios']['fields'])}` | **`base_views`:** `{', '.join(ref['base_views_fields'])}` | **`theme`:** `{', '.join(ref['theme_fields'])}`",
-        f"* **Revenue Pulse `config` keys:** `{', '.join(ref['revenue_pulse_config_keys'])}`",
+        f"* **Sales Analytics `config` keys:** `{', '.join(ref['sales_analytics_config_keys'])}`",
         "* **Typed SQL compute hooks in `spec.config` (must reference `spec.queries`, validated at Gate 1 & Gate 2):**",
         f"  * `pacing.curve`: {ref['config_sql_hooks']['pacing.curve']}",
         f"  * `coverage.stage_weights_query`: {ref['config_sql_hooks']['coverage.stage_weights_query']}",

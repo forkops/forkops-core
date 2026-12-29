@@ -12,9 +12,9 @@ const CHART_KINDS = new Set('geo_map bar line area funnel waterfall heatmap scat
 
 export const blkLabel = (b) => (typeof b?.title === 'string' && b.title.trim())
   || (b?.kind === 'native_story' ? 'Story summary' : b?.kind === 'native_kpi_strip' ? 'Key metrics'
-    : String(b?.metric || (typeof b?.card === 'string' ? b.card.replace(/^revenue_pulse:/, '') : '') || b?.id || 'Block').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()));
+    : String(b?.metric || (typeof b?.card === 'string' ? b.card.replace(/^sales_analytics:/, '') : '') || b?.id || 'Block').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()));
 
-export const isSalesTrendsBlock = (b) => b?.kind === 'native_card' && (b.metric === 'sales_trends' || b.card === 'revenue_pulse:sales_trends');
+export const isSalesTrendsBlock = (b) => b?.kind === 'native_card' && (b.metric === 'sales_trends' || b.card === 'sales_analytics:sales_trends');
 
 export function buildFlipLookOp(viewId, block, opt) {
   if (!viewId || !block?.id || !opt) return null;
@@ -52,7 +52,7 @@ export function buildStarterChips({ block, views, blockScoped, extendsRp } = {})
         { label: 'Hide this card', prompt: `Hide the ${blkLabel(block)} card` },
       ];
     }
-    if (block.kind === 'native_card' && (block.metric === 'pacing' || block.card === 'revenue_pulse:pacing')) {
+    if (block.kind === 'native_card' && (block.metric === 'pacing' || block.card === 'sales_analytics:pacing')) {
       return [
         { label: '25 / 30 / 45 pacing', prompt: 'Change quarterly pacing assumptions to Month 1 25%, Month 2 30%, Month 3 45%' },
         { label: 'Chart + table', prompt: 'Show chart and table on Bookings Pacing' },
@@ -76,7 +76,7 @@ export function buildStarterChips({ block, views, blockScoped, extendsRp } = {})
   }
   const chips = [];
   if (visTabs.length > 1) {
-    const extra = visTabs.find(v => v.id !== 'revenue_pulse');
+    const extra = visTabs.find(v => v.id !== 'sales_analytics');
     chips.push({ label: `Remove ${extra?.title || 'a tab'}`, prompt: `Remove the ${extra?.title || extra?.id} tab` });
   }
   if (extendsRp) chips.push({ label: '25 / 30 / 45 pacing', prompt: 'Change quarterly pacing assumptions to Month 1 25%, Month 2 30%, Month 3 45%' });
@@ -269,7 +269,7 @@ export function renderRelevantTweaks(doc, container, opts = {}) {
       const strip = el(doc, 'div', '', 'edit-tweak-tabs');
       views.forEach((v, idx) => {
         if (!v?.id) return;
-        const isBase = Boolean(v.is_base || v.is_virtual_overview || (extendsRp && v.id === 'revenue_pulse'));
+        const isBase = Boolean(v.is_base || v.is_virtual_overview || (extendsRp && v.id === 'sales_analytics'));
         const isLastVis = !v.hidden && visCount <= 1;
         const confirming = pendingDeleteId === v.id;
         const chip = el(doc, 'div', '', 'edit-tweak-tab-chip' + (v.hidden ? ' is-hidden' : '') + (v.id === viewId ? ' is-current' : ''), { 'data-tweak-tab': v.id });

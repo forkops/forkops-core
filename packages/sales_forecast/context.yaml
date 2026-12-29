@@ -1,0 +1,18 @@
+methodology: Unified Sales Forecast package joining Empirical Bayes stage+slip quarter-end landing distributions
+  (P10/P50/P90, create-and-close composite, pacing run-rate, multi-quarter backtesting), arbitrary N-layer
+  human forecast roll-ups (cascading deadlines, manager judgment tracking, WoW waterfall, verdicts/actions,
+  longitudinal accuracy), bitemporal since-last-call pipeline movement, and deal risk inspection signals.
+  Zero ForkOps-billed LLM calls — all numbers compute deterministically server-side and live call decisions
+  write strictly to ForkOps Postgres via manage_forecast (never HubSpot).
+workflows_guide:
+  prepare: run_workflow(package='sales_forecast', workflow='forecast_prepare')
+  run: run_workflow(package='sales_forecast', workflow='forecast_run')
+  followup: run_workflow(package='sales_forecast', workflow='forecast_followup')
+reading_guidance:
+- Every headline figure in call_brief reconciles identically across Human Roll-Up, Model P50/Composite,
+  and What Moved.
+- Always check overdue_nodes and stale_nodes before treating headline roll-ups as final.
+- 'Respect the workspace''s configured category_labels (default: Worst Case / Most Likely / Best Case).'
+- Use agenda_queue in priority_rank order to spend call time where variance and risk are highest.
+- Persist calls, deal verdicts, and committed actions via manage_forecast(action='submit', ...) and lock
+  weekly cycles via two-step confirmed manage_forecast(action='lock', ...).

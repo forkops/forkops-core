@@ -234,7 +234,7 @@ def test_p0_6_get_recorded_run_rls_and_row_scope_enforcement(pg_conn):
 
     pstore = PackageStore(pg_conn, team_id)
     run_owner = pstore.record_run(
-        package="ml_forecast",
+        package="sales_forecast",
         version="v1",
         outputs=[{"id": "forecast_summary", "rows": []}],
         row_scope={},
@@ -243,7 +243,7 @@ def test_p0_6_get_recorded_run_rls_and_row_scope_enforcement(pg_conn):
         headline="Owner unscoped run",
     )
     run_rep_a = pstore.record_run(
-        package="ml_forecast",
+        package="sales_forecast",
         version="v1",
         outputs=[{"id": "forecast_summary", "rows": []}],
         row_scope={"owner_email": "alice@hardening.test"},
@@ -252,7 +252,7 @@ def test_p0_6_get_recorded_run_rls_and_row_scope_enforcement(pg_conn):
         headline="Alice run",
     )
     run_rep_b = pstore.record_run(
-        package="ml_forecast",
+        package="sales_forecast",
         version="v1",
         outputs=[{"id": "forecast_summary", "rows": []}],
         row_scope={"owner_email": "bob@hardening.test"},
@@ -298,7 +298,7 @@ def test_p0_6_get_recorded_run_rls_and_row_scope_enforcement(pg_conn):
     pg_conn.execute("UPDATE public.workspaces SET permission_aware_sync = false WHERE team_id = %s", (team_id,))
     access = PackageAccessStore(pg_conn, team_id)
     access.grant_member(
-        package_name="ml_forecast",
+        package_name="sales_forecast",
         email="alice@hardening.test",
         role="viewer",
         row_scope={"owner_email": "alice@hardening.test"},
@@ -401,7 +401,7 @@ def test_p0_7_live_pg_semantic_profile_propagates_all_7_packages_and_custom_fiel
     assert rls_calls >= 1
     assert custom_map["q_won_1"]["custom_arr"] == "250000"
 
-    # Execute ALL 7 official packages against the calibrated workspace
+    # Execute ALL official packages against the calibrated workspace
     for slug in sorted(OFFICIAL_PACKAGE_NAMES):
         res = execute_package(
             reader,
@@ -411,8 +411,8 @@ def test_p0_7_live_pg_semantic_profile_propagates_all_7_packages_and_custom_fiel
         )
         sc = res["structured_content"]
         assert sc["package"]["name"] == slug
-        if slug == "revenue_pulse":
-            # Excluded Renewal ($500k) and excluded owner ($400k) must NOT leak into revenue_pulse;
+        if slug == "sales_analytics":
+            # Excluded Renewal ($500k) and excluded owner ($400k) must NOT leak into sales_analytics;
             # q_won_1 uses calibrated custom_arr = 250,000 (not raw amount 100,000), fy_start_month=4 -> FY27 Q3, and £!
             pacing = next(o for o in sc["outputs"] if o["id"] == "historical_pacing")["data"]
             assert pacing["period"] == "FY27 Q3"
@@ -424,7 +424,7 @@ def test_p0_7_live_pg_semantic_profile_propagates_all_7_packages_and_custom_fiel
             assert "250000" in json.dumps(trends)
             assert "q_excl_type" not in json.dumps(sc)
             assert "q_excl_owner" not in json.dumps(sc)
-            rp_ui = _unpack_ui(execute_package(reader, package="revenue_pulse", params={"as_of": "2026-11-18"}, include_ui=True))
+            rp_ui = _unpack_ui(execute_package(reader, package="sales_analytics", params={"as_of": "2026-11-18"}, include_ui=True))
             assert rp_ui["semantic_profile"]["currency_code"] == "GBP"
             assert rp_ui["semantic_profile"]["fiscal_year_start_month"] == 4
         else:
@@ -448,21 +448,21 @@ def test_p1_1_l2_fork_stock_view_edit_sets_stock_views_modified_and_dedup_params
     reader = Reader(pg_conn, team_id)
     pstore = PackageStore(pg_conn, team_id)
 
-    base_ml = dir_to_spec(Path("packages/ml_forecast")).spec
+    base_sf = dir_to_spec(Path("packages/sales_forecast")).spec
     # 1. Pure L1 config-only fork (stock views unchanged) -> stock_views_modified NOT set
-    l1_spec = {**base_ml, "title": "My L1 ML Fork", "extends": "ml_forecast@v1", "parent": "ml_forecast@v1"}
-    l1_spec["config"] = {**(base_ml.get("config") or {}), "slip_discount_pct": 12.0}
+    l1_spec = {**base_sf, "title": "My L1 Forecast Fork", "extends": "sales_forecast@v1", "parent": "sales_forecast@v1"}
+    l1_spec["config"] = {**(base_sf.get("config") or {}), "slip_discount_pct": 12.0}
     pstore.save_version(
-        name="my_l1_ml",
+        name="my_l1_sf",
         definition=l1_spec,
         definition_yaml=yaml.safe_dump(l1_spec),
         created_by="owner@hardening.test",
     )
-    l1_ui = _unpack_ui(execute_package(reader, package="my_l1_ml", params={"as_of": "2026-11-18"}, include_ui=True))
+    l1_ui = _unpack_ui(execute_package(reader, package="my_l1_sf", params={"as_of": "2026-11-18"}, include_ui=True))
     assert not l1_ui.get("stock_views_modified")
 
-    # 2. L2 fork editing stock view `forecast_overview` blocks -> stock_views_modified IS True
-    l2_views = json.loads(json.dumps(base_ml["views"]))
+    # 2. L2 fork editing stock view `forecast_command_center` blocks -> stock_views_modified IS True
+    l2_views = json.loads(json.dumps(base_sf["views"]))
     l2_views[0]["blocks"].append(
         {
             "id": "custom_exec_note",
@@ -472,20 +472,20 @@ def test_p1_1_l2_fork_stock_view_edit_sets_stock_views_modified_and_dedup_params
             "template": "Custom L2 annotation block.",
         }
     )
-    l2_spec = {**base_ml, "title": "My L2 ML Fork", "extends": "ml_forecast@v1", "parent": "ml_forecast@v1", "views": l2_views}
+    l2_spec = {**base_sf, "title": "My L2 Forecast Fork", "extends": "sales_forecast@v1", "parent": "sales_forecast@v1", "views": l2_views}
     pstore.save_version(
-        name="my_l2_ml",
+        name="my_l2_sf",
         definition=l2_spec,
         definition_yaml=yaml.safe_dump(l2_spec),
         created_by="owner@hardening.test",
     )
-    l2_ui = _unpack_ui(execute_package(reader, package="my_l2_ml", params={"as_of": "2026-11-18"}, include_ui=True))
+    l2_ui = _unpack_ui(execute_package(reader, package="my_l2_sf", params={"as_of": "2026-11-18"}, include_ui=True))
     assert l2_ui.get("stock_views_modified") is True
 
     # 3. Deduplicated params_schema across official packages (zero duplicate quarter/fiscal_period fields)
     prov = DemoMemoryAuthProvider()
     with prov.open_reader(prov.resolve_actor()) as demo_r:
-        for slug in ("ml_forecast", "human_forecast", "forecast_call"):
+        for slug in ("sales_forecast",):
             ui = _unpack_ui(execute_package(demo_r, package=slug, include_ui=True))
             pnames = [p["name"] for p in ui["params_schema"]]
             assert "period" in pnames
@@ -516,15 +516,17 @@ def test_p1_2_tier2_hubspot_goal_targets_fallback_and_team_only_quota(pg_conn):
     assert by_owner == {}
     assert team_total == Decimal("500000")
 
-    hf = execute_package(reader, package="human_forecast", params={"as_of": "2026-11-18", "period": "FY27 Q4"}, include_ui=False)["structured_content"]
+    from packages.sales_forecast.engine.human import compute_human_forecast
+
+    hf = compute_human_forecast(reader, params={"period": "FY27 Q4"}, as_of="2026-11-18")
     hf_sum = next(o for o in hf["outputs"] if o["id"] == "rollup_summary")["rows"][0]
     assert hf_sum["quota"] == 500000.0
     assert hf_sum["gap_to_quota"] == round(hf_sum["headline_call"] - 500000.0, 2)
 
-    fc = execute_package(reader, package="forecast_call", params={"as_of": "2026-11-18", "period": "FY27 Q4"}, include_ui=False)["structured_content"]
-    fc_brief = next(o for o in fc["outputs"] if o["id"] == "call_brief")["rows"][0]
-    assert fc_brief["quota"] == 500000.0
-    assert fc_brief["human_vs_quota_gap"] == round(fc_brief["human_call"] - 500000.0, 2)
+    sf = execute_package(reader, package="sales_forecast", params={"as_of": "2026-11-18", "period": "FY27 Q4"}, include_ui=False)["structured_content"]
+    sf_brief = next(o for o in sf["outputs"] if o["id"] == "call_brief")["rows"][0]
+    assert sf_brief["quota"] == 500000.0
+    assert sf_brief["human_vs_quota_gap"] == round(sf_brief["human_call"] - 500000.0, 2)
 
 
 # ── P1-3: L2 SQL compute hooks execute through executor.execute_package ───────
@@ -540,13 +542,13 @@ def test_p1_3_sql_compute_hooks_execute_in_executor(pg_database_url: str):
         _seed_pg_workspace(write_conn, team_id)
         pstore = PackageStore(write_conn, team_id)
 
-        # 1. Forecast Call fork with deal_filter_query + custom_play_queries
-        base_fc = dir_to_spec(Path("packages/forecast_call")).spec
+        # 1. Sales Forecast fork with deal_filter_query + custom_play_queries
+        base_fc = dir_to_spec(Path("packages/sales_forecast")).spec
         fc_spec = {
             **base_fc,
-            "title": "Hooked Forecast Call",
-            "extends": "forecast_call@v1",
-            "parent": "forecast_call@v1",
+            "title": "Hooked Sales Forecast",
+            "extends": "sales_forecast@v1",
+            "parent": "sales_forecast@v1",
             "config": {
                 **(base_fc.get("config") or {}),
                 "deal_filter_query": "alice_deals",
@@ -575,13 +577,13 @@ def test_p1_3_sql_compute_hooks_execute_in_executor(pg_database_url: str):
             created_by="owner@hardening.test",
         )
 
-        # 2. Revenue Pulse fork with deal_filter_query + stage_weights_query + pacing sql_query curve
+        # 2. Sales Analytics fork with deal_filter_query + stage_weights_query + pacing sql_query curve
         rp_spec = {
             "schema_version": 2,
-            "title": "Hooked Revenue Pulse",
-            "summary": "Tests SQL compute hooks on revenue_pulse.",
-            "extends": "revenue_pulse@v1",
-            "parent": "revenue_pulse@v1",
+            "title": "Hooked Sales Analytics",
+            "summary": "Tests SQL compute hooks on sales_analytics.",
+            "extends": "sales_analytics@v1",
+            "parent": "sales_analytics@v1",
             "config": {
                 "scope": {"deal_filter_query": "alice_only"},
                 "coverage": {"stage_weights_query": "custom_weights"},
@@ -623,18 +625,21 @@ def test_p1_3_sql_compute_hooks_execute_in_executor(pg_database_url: str):
 
 
 def test_p1_4_exact_parity_cannot_compute_and_history_syncing(pg_conn):
-    # 1. Exact $0.00 parity across ML Forecast, Human Forecast, and Forecast Call on FairHarbor Demo
+    from packages.sales_forecast.engine.human import compute_human_forecast
+    from packages.sales_forecast.engine.ml import compute_ml_forecast
+
+    # 1. Exact $0.00 parity across ML, Human, and unified Sales Forecast on FairHarbor Demo
     prov = DemoMemoryAuthProvider()
     with prov.open_reader(prov.resolve_actor()) as demo_r:
-        ml_s = execute_package(demo_r, package="ml_forecast", include_ui=False)["structured_content"]["outputs"][0]["rows"][0]
-        hf_s = execute_package(demo_r, package="human_forecast", include_ui=False)["structured_content"]["outputs"][0]["rows"][0]
-        fc_s = execute_package(demo_r, package="forecast_call", include_ui=False)["structured_content"]["outputs"][0]["rows"][0]
+        ml_s = compute_ml_forecast(demo_r, as_of="2026-11-18")["outputs"][0]["rows"][0]
+        hf_s = compute_human_forecast(demo_r, as_of="2026-11-18")["outputs"][0]["rows"][0]
+        sf_s = execute_package(demo_r, package="sales_forecast", params={"as_of": "2026-11-18"}, include_ui=False)["structured_content"]["outputs"][0]["rows"][0]
         assert hf_s["model_p10"] == ml_s["p10_landing"]
         assert hf_s["model_p50"] == ml_s["p50_landing"]
         assert hf_s["model_median"] == ml_s["median_landing"]
         assert hf_s["model_p90"] == ml_s["p90_landing"]
-        assert fc_s["model_p50"] == ml_s["p50_landing"]
-        assert fc_s["model_p90"] == ml_s["p90_landing"]
+        assert sf_s["model_p50"] == ml_s["p50_landing"]
+        assert sf_s["model_p90"] == ml_s["p90_landing"]
 
     # 2. Empty workspace -> honest cannot_compute, zero fabricated $0 model_p50
     empty_tid = uuid4()
@@ -647,33 +652,36 @@ def test_p1_4_exact_parity_cannot_compute_and_history_syncing(pg_conn):
         [{"hubspot_owner_id": "o1", "name": "Solo Rep", "email": "solo@empty.test", "synced_at": now}],
     )
     empty_reader = Reader(pg_conn, empty_tid)
-    for slug in ("ml_forecast", "human_forecast", "forecast_call"):
-        sc = execute_package(empty_reader, package=slug, params={"as_of": "2026-11-18"}, include_ui=False)["structured_content"]
-        assert (sc.get("diagnostics") or {}).get("status") == "cannot_compute", f"{slug} should be cannot_compute on 0 deals"
-        if slug in {"human_forecast", "forecast_call"}:
-            row0 = sc["outputs"][0]["rows"][0]
-            assert row0.get("model_p50") is None
-            assert "+$0 vs Model P50" not in sc["headline"]
+    ml_empty = compute_ml_forecast(empty_reader, as_of="2026-11-18")
+    assert (ml_empty.get("diagnostics") or {}).get("status") == "cannot_compute"
+    hf_empty = compute_human_forecast(empty_reader, as_of="2026-11-18")
+    assert (hf_empty.get("diagnostics") or {}).get("status") == "cannot_compute"
+    assert hf_empty["outputs"][0]["rows"][0].get("model_p50") is None
+    sf_empty = execute_package(empty_reader, package="sales_forecast", params={"as_of": "2026-11-18"}, include_ui=False)["structured_content"]
+    assert (sf_empty.get("diagnostics") or {}).get("status") == "cannot_compute"
+    assert sf_empty["outputs"][0]["rows"][0].get("model_p50") is None
+    assert "+$0 vs Model P50" not in sf_empty["headline"]
 
-    # 3. History syncing propagates cleanly across non-Pulse official packages
+    # 3. History syncing propagates cleanly across Sales Forecast
     sync_tid = uuid4()
     sync_store = _seed_pg_workspace(pg_conn, sync_tid)
     sync_store.set_state("history.pending_ids", json.dumps(["q_open_1", "q_open_2"]), observed_at=now)
     sync_reader = Reader(pg_conn, sync_tid)
-    for slug in ("ml_forecast", "human_forecast", "forecast_call"):
-        sc = execute_package(sync_reader, package=slug, params={"as_of": "2026-11-18"}, include_ui=False)["structured_content"]
-        assert (sc.get("diagnostics") or {}).get("history_syncing") is True, f"{slug} missed history_syncing=True"
+    sf_sync = execute_package(sync_reader, package="sales_forecast", params={"as_of": "2026-11-18"}, include_ui=False)["structured_content"]
+    assert (sf_sync.get("diagnostics") or {}).get("history_syncing") is True
 
 
 # ── P1-5: Demo history, payload dedup, and waterfalls ───────────────────────
 
 
 def test_p1_5_demo_history_payload_dedup_and_waterfalls(pg_conn):
+    from packages.sales_forecast.engine.human import compute_human_forecast
+
     prov = DemoMemoryAuthProvider()
     with prov.open_reader(prov.resolve_actor()) as demo_r:
-        # 1. Revenue Pulse UI payload removes redundant `queries`, deduplicates `starter_cards`,
+        # 1. Sales Analytics UI payload removes redundant `queries`, deduplicates `starter_cards`,
         #    clears `starter_metrics` on native-only, AND preserves `outputs` (`forward_coverage`)
-        rp_res = execute_package(demo_r, package="revenue_pulse", include_ui=True)
+        rp_res = execute_package(demo_r, package="sales_analytics", include_ui=True)
         rp_ui = _unpack_ui(rp_res)
         assert rp_ui["queries"] == {}
         assert rp_ui["starter_cards"] == {}
@@ -681,33 +689,34 @@ def test_p1_5_demo_history_payload_dedup_and_waterfalls(pg_conn):
         assert any(o["id"] == "forward_coverage" for o in rp_ui["outputs"])
 
         # 2. Narrative waterfalls <= 16 KB preserve start, closed_lost, closed_won, and end caps
-        for slug, wf_id, expected_end in (
-            ("forecast_call", "call_movement_summary", "Current Open Pipeline"),
-            ("human_forecast", "wow_waterfall", "Current Call"),
-        ):
-            res = execute_package(demo_r, package=slug, include_ui=True)
-            assert len(res["texts"]) == 2
-            assert len(res["texts"][1].encode("utf-8")) <= 16_000
-            narr = json.loads(res["texts"][1])
-            wf = next(o for o in narr["outputs"] if o["id"] == wf_id)
-            steps = [r.get("step") for r in wf["rows"]]
-            assert steps[-1] == expected_end, f"{slug}:{wf_id} dropped end-cap row: {steps}"
+        res = execute_package(demo_r, package="sales_forecast", include_ui=True)
+        assert len(res["texts"]) == 2
+        assert len(res["texts"][1].encode("utf-8")) <= 16_000
+        narr = json.loads(res["texts"][1])
+        wf = next(o for o in narr["outputs"] if o["id"] == "call_movement_summary")
+        steps = [r.get("step") for r in wf["rows"]]
+        assert steps[-1] == "Current Open Pipeline", f"sales_forecast:call_movement_summary dropped end-cap row: {steps}"
+
+        # And human_forecast internal wow_waterfall preserves Current Call end-cap
+        hf_out = compute_human_forecast(demo_r)
+        wow_wf = next(o for o in hf_out["outputs"] if o["id"] == "wow_waterfall")
+        assert [r.get("step") for r in wow_wf["rows"]][-1] == "Current Call"
 
 
 # ── P1-6: CLI --fork, test without pytest, L3 local vs Cloud, compiler ───────
 
 
 def test_p1_6_cli_pull_fork_test_without_pytest_l3_push_and_compiler(pg_database_url: str, tmp_path: Path, monkeypatch):
-    # 1. `forkops pull ml_forecast --fork my_ml_fork` scaffolds clean Cloud-pushable L2 fork without engine/
+    # 1. `forkops pull sales_forecast --fork my_sf_fork` scaffolds clean Cloud-pushable L2 fork without engine/
     buf = io.StringIO()
-    rc = run_pull(package="ml_forecast", fork="my_ml_fork", out_dir=tmp_path, stream=buf)
+    rc = run_pull(package="sales_forecast", fork="my_sf_fork", out_dir=tmp_path, stream=buf)
     assert rc == 0
-    fork_dir = tmp_path / "my_ml_fork"
+    fork_dir = tmp_path / "my_sf_fork"
     assert not (fork_dir / "engine").exists()
     compiled_fork = dir_to_spec(fork_dir)
-    assert compiled_fork.name == "my_ml_fork"
+    assert compiled_fork.name == "my_sf_fork"
     assert compiled_fork.tier in {"L1", "L2"}
-    assert compiled_fork.spec["extends"] == "ml_forecast@v1"
+    assert compiled_fork.spec["extends"] == "sales_forecast@v1"
     assert_cloud_push_allowed(compiled_fork)
     assert run_test(pkg_dir=fork_dir, stream=io.StringIO()) == 0
 
@@ -733,7 +742,7 @@ def test_p1_6_cli_pull_fork_test_without_pytest_l3_push_and_compiler(pg_database
     (fork_dir / "engine" / "custom.py").write_text("X = 1\n", encoding="utf-8")
     spec_to_dir(
         compiled_fork.spec,
-        name="my_ml_fork",
+        name="my_sf_fork",
         version="v1",
         out_dir=fork_dir,
         requires={"core_abi": ">=1.0,<2.0", "min_history_days": 30},
@@ -756,7 +765,7 @@ def test_p1_6_cli_pull_fork_test_without_pytest_l3_push_and_compiler(pg_database
 
 
 def test_p1_7_human_forecast_notifications_canonical_protocol_and_smtp_fallback():
-    hf_notif = import_official_engine("human_forecast", "notifications")
+    hf_notif = import_official_engine("sales_forecast", "notifications")
 
     draft = hf_notif.build_checkin_draft(
         node={"node_key": "maya", "display_name": "Maya Lin", "owner_email": "maya@acme.test", "node_type": "rep"},
