@@ -1371,6 +1371,7 @@ def execute_package(
             },
             "view_id": active_view,
             "as_of": as_of_str,
+            "generated_at": utcnow().isoformat(),
             "freshness": freshness,
             "is_demo": bool(reader.actor.is_demo),
             "demo_public": bool(reader.actor.is_demo),

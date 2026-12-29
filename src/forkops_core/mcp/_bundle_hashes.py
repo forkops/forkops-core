@@ -9,10 +9,10 @@ from __future__ import annotations
 
 PINNED_INNER_BOOTSTRAP_SHA256 = "Qhxb1mp6e4DNRgIp4tVf5BJIyKMjpJ4AsWH5X24cmMU="
 PINNED_VIZ_SCRIPT_SHA256 = "Xeykg2plV8iBPNE7j1JP3xJtQthNYTcHN6rse5/aLHA="
-PINNED_APP_SCRIPT_SHA256 = "bTNmX8NBd6kfSL0QEKfCBrA8Va+3RDx68XA+WXpAews="
+PINNED_APP_SCRIPT_SHA256 = "U6PKz+Q0aI7IW0uj6/+o0rx4BgSOoMXTwwNPynUR+Jc="
 
 PINNED_DIST_SHA256_HEX: dict[str, str] = {
-    "forkops-app.js": "6d33665fc34177a91f48bd1010a7c206b03c55afb7443c7af1703e597a407b0b",
+    "forkops-app.js": "53a3cacfe434688ec85b4ba3ebffa8d2bc7806048ea0c5d3c3034fca7511f897",
     "forkops-ds.css": "361b1f172a55dcb91295bc746acaa34ebc38649136c3ab3ee345a6b0f4ece10a",
     "forkops-inner.css": "ddab914bfdeacae3eab6c2db371dcaeda0769092ef42ff5cf6f96e85c70e1867",
     "forkops-viz.css": "573baf34fb5e4926e046518bbadb1bdf0ba8c016a2d374c2f71631b0e7a40b85",
