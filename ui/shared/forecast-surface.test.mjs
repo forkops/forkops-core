@@ -198,7 +198,7 @@ test('shouldUseForecastSurface gates strictly to stock/clean sales_forecast and 
   assert.equal(fmtMoney(-57000), '\u2212$57K');
 });
 
-test('Org resting Weekly Call renders 5 primitives, scenario switching, tick gauge, movement bridge, and role-scoped More menu', () => {
+test('Org resting Weekly Call renders One Scale card, direct Edit call, scenario preview, movement bridge, and role-scoped More menu', () => {
   const { doc, host } = makeDom();
   const payload = makeForecastCallPayload('org');
   const ctrl = renderForecastSurface(doc, host, payload, {
@@ -208,21 +208,27 @@ test('Org resting Weekly Call renders 5 primitives, scenario switching, tick gau
   });
 
   assert(doc.body.classList.contains('is-forecast-surface'));
-  assert.equal(host.querySelector('.hero .read').textContent, '$360K');
-  assert(host.querySelector('.delta').textContent.includes('$70.9K'));
-  assert(host.querySelector('.delta').textContent.includes('above model'));
+  assert.equal(host.querySelector('.cap-card.is-home .cap-hero').textContent, '$360K');
+  assert.equal(host.querySelector('.cap-cell[data-cap="judg"] .cap-v').textContent, '+$70.9K');
+  assert.equal(host.querySelector('.cap-flank'), null, 'Worst/Best flank text must be omitted from card header');
+  assert.equal(host.querySelector('.comparison'), null, 'vs model callout must be omitted from card');
+  assert(host.querySelector('.cap-top [data-go="edit:org_root"]').textContent.includes('Submit forecast'));
   assert(host.querySelector('.progress').textContent.includes('2 of 5 submitted'));
   assert(host.querySelector('.progress').textContent.includes('3 overdue'));
-  assert(host.querySelector('.gauge svg'), 'Comparison tick gauge SVG must render');
+  assert(!host.querySelector('.gauge'), 'Legacy tick gauge must not render on home');
+  assert(!host.querySelector('.mode-seg'), 'Top segmented mode bar must not render on home');
+  assert(!host.querySelector('.cmd-strip'), 'Legacy 5-pill command strip must not render on home');
   assert.equal(host.querySelectorAll('.progress .av-stack .fo-av').length, 5);
   assert.equal(host.querySelectorAll('.progress .av-stack .fo-av.is-overdue .fo-av-dot.is-bad').length, 2);
   assert(host.querySelector('[data-go="edit:east"]').textContent.includes('Review East'));
 
-  // Scenario switcher previews Worst Case ($280K) without mutating underlying submission
+  // Scenario switcher via More menu previews Worst Case ($280K) without mutating underlying submission
+  host.querySelector('[data-go="options"]').click();
   host.querySelector('[data-go="scenario"]').click();
   assert.equal(host.querySelector('h2').textContent, 'Switch scenario');
   host.querySelector('[data-go="case:1"]').click();
-  assert.equal(host.querySelector('.hero .read').textContent, '$280K');
+  assert.equal(host.querySelector('.cap-hero').textContent, '$280K');
+  assert.equal(host.querySelector('.cap-lbl .metric').textContent, 'Worst Case');
 
   // More menu contains org items + quiet owner tools under .options-sub
   host.querySelector('[data-go="options"]').click();
@@ -258,7 +264,8 @@ test('3-tier role scoping isolates Manager (East) and Rep (Maya) with zero cross
   // Manager tier: East Region only
   const mgr = makeDom();
   const mgrCtrl = renderForecastSurface(mgr.doc, mgr.host, makeForecastCallPayload('manager'));
-  assert.equal(mgr.host.querySelector('.hero .read').textContent, '$80K');
+  assert.equal(mgr.host.querySelector('.cap-hero').textContent, '$80K');
+  assert(mgr.host.querySelector('.cap-top [data-go="edit:east"]').textContent.includes('Submit forecast'));
   assert(mgr.host.querySelector('.progress').textContent.includes('Sam is overdue'));
   mgr.host.querySelector('[data-go="roll"]').click();
   const mgrRollText = mgr.host.textContent;
@@ -273,9 +280,9 @@ test('3-tier role scoping isolates Manager (East) and Rep (Maya) with zero cross
   // Rep tier: Maya only
   const rep = makeDom();
   const repCtrl = renderForecastSurface(rep.doc, rep.host, makeForecastCallPayload('rep'));
-  assert.equal(rep.host.querySelector('.hero .read').textContent, '$170K');
+  assert.equal(rep.host.querySelector('.cap-hero').textContent, '$170K');
   assert(rep.host.textContent.includes('Submitted on time'));
-  assert(rep.host.querySelector('[data-go="edit:rep_maya"]').textContent.includes('Update call'));
+  assert(rep.host.querySelector('[data-go="edit:rep_maya"]').textContent.includes('Edit forecast'));
   assert(rep.host.querySelector('[data-go="detail:rep_maya"]').textContent.includes('Review Apex'));
   assert(!rep.host.textContent.includes('Northstar'));
   repCtrl.destroy();
@@ -390,7 +397,7 @@ test('renderPackageV2 mounts Forecast Surface seamlessly and clears body.is-fore
   renderPackageV2(doc, host, fcPayload, { callServerTool: async () => ({ isError: false, content: [{ type: 'text', text: '{}' }] }) });
   assert(doc.body.classList.contains('is-forecast-surface'));
   assert(host.querySelector('.fo-fc'));
-  assert.equal(host.querySelector('.fo-fc .hero .read').textContent, '$360K');
+  assert.equal(host.querySelector('.fo-fc .cap-hero').textContent, '$360K');
 
   // Re-rendering a non-forecast package cleanly tears down Forecast Surface and removes body class
   renderPackageV2(doc, host, {
@@ -1529,7 +1536,7 @@ test('P1-1: stock_views_modified disables forecast-surface hijack; view_id & out
   const modelCtrl = renderForecastSurface(doc, host, { ...fc, view_id: 'model_forecast' });
   assert.equal(host.querySelector('.hero .read').textContent, '$312K');
   modelCtrl.setView('forecast_command_center');
-  assert.equal(host.querySelector('.hero .read').textContent, '$360K');
+  assert.equal(host.querySelector('.cap-hero').textContent, '$360K');
   modelCtrl.destroy();
 
   // Outer renderPackageV2 tab click switches forecast-surface screen live without destroying controller
@@ -1538,7 +1545,7 @@ test('P1-1: stock_views_modified disables forecast-surface hijack; view_id & out
     ...fc,
     package: { ...fc.package, active_view: 'forecast_command_center' },
   });
-  assert.equal(dom2.host.querySelector('.hero .read').textContent, '$360K');
+  assert.equal(dom2.host.querySelector('.cap-hero').textContent, '$360K');
   const modelTab = dom2.host.querySelector('.view-tab[data-view-id="model_forecast"]');
   assert(modelTab, 'Outer model_forecast tab must exist in DOM');
   modelTab.click();
@@ -1605,21 +1612,18 @@ test('Tracks 1-4 Visual Polish: meter monotonic labels, dots<=12, Org Viewer RBA
 
   const ctrl = renderForecastSurface(doc, host, fc, { openLink: u => openedUrls.push(u) });
 
-  // 1. Meter monotonic left-to-right order: $750K quota sits in .center (left) and $975.7K model sits in .t-r (right)
-  const centerLbl = host.querySelector('.gauge .tick-label.center');
-  const rightLbl = host.querySelector('.gauge .tick-label.t-r');
-  assert(centerLbl?.textContent.includes('$750K') && centerLbl.textContent.includes('quota'), 'Quota ($750K) must sit left of higher Model P50 ($975.7K)');
-  assert(rightLbl?.textContent.includes('$975.7K') && rightLbl.textContent.includes('model'), 'Model P50 ($975.7K) must own right anchor when > Quota');
+  // 1. Unified One Scale card renders Quota ($750K) and higher Model P50 ($975.7K) cleanly on one linear scale
+  const cardPlot = host.querySelector('.cap-card.is-home .bench .plot');
+  assert(cardPlot, 'Unified One Scale card must render on home');
+  assert(parseFloat(cardPlot.style.getPropertyValue('--q')) < parseFloat(cardPlot.style.getPropertyValue('--ml')), 'Quota ($750K) must sit left of higher Model P50 ($975.7K)');
+  assert.equal(host.querySelector('.cap-cell[data-cap="model"] .cap-v').textContent, '$975.7K');
 
   // 2. Stacked Soft Backplate avatars render 5 real rows + "+4" overflow when total_nodes=9
   assert.equal(host.querySelectorAll('.progress .av-stack .fo-av').length, 5);
   assert.equal(host.querySelector('.progress .av-more')?.textContent, '+4');
 
-  // 3. Command Center strip on forecast_call Home shows risk, WoW, docket, decisions
-  const stripTxt = host.querySelector('.cmd-strip')?.textContent || '';
-  assert(stripTxt.includes('$1.46M') && stripTxt.includes('at risk') && stripTxt.includes('+$48K') && stripTxt.includes('on docket') && stripTxt.includes('3decisions') || stripTxt.includes('decisions'));
-
-  // 4. Options exposes Deal docket & Call ledger directly
+  // 3. Home omits legacy command strip while Options exposes Deal docket & Call ledger directly
+  assert.equal(host.querySelector('.cmd-strip'), null, 'Legacy command strip must stay off home');
   host.querySelector('[data-go="options"]').click();
   assert(host.querySelector('[data-go="odds"]')?.textContent.includes('Deal docket'));
   assert(host.querySelector('[data-go="call_ledger"]')?.textContent.includes('Call ledger'));
@@ -1638,6 +1642,7 @@ test('Tracks 1-4 Visual Polish: meter monotonic labels, dots<=12, Org Viewer RBA
 
   // 7. Deal detail shows inspection_question, recommended_action, and live Open in HubSpot link
   host.querySelector('[data-go="home"]').click();
+  host.querySelector('[data-go="options"]').click();
   host.querySelector('[data-go="odds"]').click();
   host.querySelector('[data-go="deal_detail:d_apex"]').click();
   assert(host.textContent.includes('What backup path covers this deal if legal slips?'));
@@ -1828,9 +1833,9 @@ test('Tracks 2 & 3 Visual Polish: Model cannot_compute, diagnostics, quota_below
   assert(host.textContent.includes('+13.0%') && host.textContent.includes('\u221229.4%'));
   assert.equal(host.querySelectorAll('.water .bridge.has-delta').length, host.querySelectorAll('.water .bridge').length);
 
-  // 1-click mode toggle switches to Model Forecast lens with $1.46M open pipeline
+  // Clicking Model cell inside the One Scale card opens Model Forecast lens with $1.46M open pipeline
   host.querySelector('[data-go="home"]').click();
-  host.querySelector('.mode-seg [data-go="model"]').click();
+  host.querySelector('.cap-cell[data-go="model"]').click();
   assert(host.textContent.includes('$1.46M') && !host.textContent.includes('$0 open pipeline'));
 
   // Accuracy screen renders column headers, 1.0%, Hit badge
@@ -1986,9 +1991,10 @@ test('v1.1.3: Calibrated Capsule + Live Scrub, Soft Backplate Seals, Schedule ca
     callServerTool: async req => { calls.push(req); return { isError: false, content: [{ type: 'text', text: '{"ok":true}' }] }; },
   });
 
-  // Home stacked Soft Backplate avatars + Scenario switcher exposes Worst Case / Most Likely / Best Case
+  // Home stacked Soft Backplate avatars + Scenario switcher via More menu exposes Worst Case / Most Likely / Best Case
   assert.equal(host.querySelectorAll('.progress .av-stack .fo-av').length, 3);
   assert.equal(host.querySelectorAll('.progress .av-stack .fo-av.is-overdue').length, 1);
+  host.querySelector('[data-go="options"]').click();
   host.querySelector('[data-go="scenario"]').click();
   const scenTxt = host.textContent;
   assert(scenTxt.includes('Most Likely') && scenTxt.includes('Worst Case') && scenTxt.includes('Best Case'));
@@ -2001,10 +2007,10 @@ test('v1.1.3: Calibrated Capsule + Live Scrub, Soft Backplate Seals, Schedule ca
   assert.ok(host.querySelector('.bp-box .cap-card .bench .plot .call-mark .dot'));
   assert.ok(host.querySelector('.bench .model-mark .diamond'));
   assert.ok(host.querySelector('.bench .target .plumb'));
-  assert.ok(host.querySelector('.bench .comparison'));
+  assert.ok(host.querySelector('.bench .end-lo') && host.querySelector('.bench .end-hi'));
   assert.equal(host.querySelectorAll('.cap-ledger .cap-cell').length, 4);
-  assert(host.querySelector('.cap-flank').textContent.includes('Worst Case'));
-  assert(host.querySelector('.cap-flank').textContent.includes('Best Case'));
+  assert(host.querySelector('.bench .end-lo').getAttribute('aria-label').includes('Worst Case'));
+  assert(host.querySelector('.bench .end-hi').getAttribute('aria-label').includes('Best Case'));
 
   // Edit call: Live Direct-Drag / Keyboard Scrub updates Forecast input, bench & live judgment in place
   host.querySelector('[data-go="edit:vp_west"]').click();
@@ -2054,6 +2060,7 @@ test('v1.1.3: Calibrated Capsule + Live Scrub, Soft Backplate Seals, Schedule ca
   // 2) Custom category_labels = ["Worst Case", "Commit", "Best Case"] propagates everywhere
   const cDom = makeDom();
   const cCtrl = renderForecastSurface(cDom.doc, cDom.host, mkPayload(['Worst Case', 'Commit', 'Best Case']));
+  cDom.host.querySelector('[data-go="options"]').click();
   cDom.host.querySelector('[data-go="scenario"]').click();
   const cScen = cDom.host.textContent;
   assert(cScen.includes('Commit') && cScen.includes('Worst Case') && cScen.includes('Best Case'));
@@ -2115,13 +2122,15 @@ test('v1.1.4: Option 2 inline tree expand in Team roll-up + Two-Lane Bench Card 
   assert.ok(qCell);
   qCell.dispatchEvent(new window.Event('focusin', { bubbles: true }));
   assert.equal(host.querySelector('.cap-lbl .metric').textContent, 'Quota target');
-  assert.equal(host.querySelector('.cap-lbl .fifty').hidden, true);
+  assert.equal(host.querySelector('.fifty').hidden, true);
+  assert.equal(host.querySelector('.cap-sep').hidden, true);
   assert.equal(host.querySelector('.cap-hero').textContent, '$35K');
   assert.ok(qCell.classList.contains('is-on'));
   assert.ok(host.querySelector('.target.lit'));
   qCell.dispatchEvent(new window.Event('focusout', { bubbles: true }));
   assert.equal(host.querySelector('.cap-lbl .metric').textContent, 'Forecast');
-  assert.equal(host.querySelector('.cap-lbl .fifty').hidden, false);
+  assert.equal(host.querySelector('.fifty').hidden, false);
+  assert.equal(host.querySelector('.cap-sep').hidden, false);
 
   host.querySelector('[data-go="back"]').click();
   assert.equal(host.querySelectorAll('.rows .roll.row.is-child').length, 6, 'Back returns with Ellis still expanded');
@@ -2139,17 +2148,15 @@ test('v1.1.4: Option 2 inline tree expand in Team roll-up + Two-Lane Bench Card 
   assert.equal(card.querySelector('.reading .still-copy').textContent, 'to reach forecast');
   assert.ok(card.querySelector('.bench .call-mark .dot'), 'Forecast ink circular marker must render on middle lane');
   assert.ok(card.querySelector('.bench .model-mark .diamond'), 'Model P50 indigo diamond must render on bottom lane');
-  assert.equal(card.querySelector('.comparison .value').textContent, '\u2212$1.2K');
   assert.equal(card.querySelector('.cap-svg'), null, 'Stretched SVG capsule must be retired');
 
-  // Hover/focus Model diamond -> swaps Hero to Model P50 ($124.2K) & lights up Model Soft Backplate mini-tile + comparison + model %
+  // Hover/focus Model diamond -> swaps Hero to Model P50 ($124.2K) & lights up Model Soft Backplate mini-tile + model %
   const mdHit = card.querySelector('.model-mark[data-cap="model"]');
   mdHit.dispatchEvent(new window.Event('pointerover', { bubbles: true }));
   assert.equal(card.getAttribute('data-hi'), 'model');
   assert.equal(card.querySelector('.cap-lbl .metric').textContent, 'Model P50');
   assert.equal(card.querySelector('.cap-hero').textContent, '$124.2K');
   assert.ok(card.querySelector('.cap-cell[data-cap="model"].is-on'));
-  assert.ok(card.querySelector('.comparison.lit'));
   assert.ok(card.querySelector('.model-pc.lit'));
 
   // Hover Team sum ledger cell -> swaps Hero to Team sum ($129K) & spotlights forecast range
@@ -2173,8 +2180,12 @@ test('v1.1.4: Option 2 inline tree expand in Team roll-up + Two-Lane Bench Card 
   host.querySelector('[data-go="back"]').click();
   host.querySelector('[data-go="detail:vp_west"]').click(); // Leila
   assert.equal(host.querySelector('.cap-hero').textContent, '$2.41M');
+  assert.equal(host.querySelector('.cap-del').textContent, '94% of quota');
+  assert.ok(host.querySelector('.cap-del').classList.contains('watch'), 'Sub-100% attainment must use amber watch tone');
+  host.querySelector('.cap-del').click();
   assert.equal(host.querySelector('.cap-del').textContent, '\u2212$150K vs quota');
-  assert.equal(host.querySelector('.comparison .value').textContent, '+$110K');
+  host.querySelector('.cap-del').click();
+  assert.equal(host.querySelector('.cap-del').textContent, '94% of quota');
   assert.equal(host.querySelector('.won-pc').textContent, '35%');
   assert.equal(host.querySelector('.call-pc').textContent, '94%');
   assert.equal(host.querySelector('.model-pc').textContent, '90%');
@@ -2196,20 +2207,20 @@ test('v1.1.4: Option 2 inline tree expand in Team roll-up + Two-Lane Bench Card 
   host.querySelector('.earned').dispatchEvent(new window.Event('pointerover', { bubbles: true }));
   assert.equal(host.querySelector('.cap-lbl .metric').textContent, 'Closed Won');
   assert.equal(host.querySelector('.cap-hero').textContent, '$889.7K');
-  assert.equal(host.querySelector('.cap-del').textContent, '35% of $2.56M quota');
+  assert.equal(host.querySelector('.cap-del').textContent, '35% of quota');
   assert.ok(host.querySelector('.earned.lit') && host.querySelector('.won-pc.lit') && host.querySelector('.cap-cell[data-cap="won"].is-on'));
   host.querySelector('.reading').dispatchEvent(new window.Event('pointerover', { bubbles: true }));
   assert.equal(host.querySelector('.cap-lbl .metric').textContent, 'Still to close');
-  assert.equal(host.querySelector('.cap-hero').textContent, '$1.5203M', 'Exact remaining-to-forecast shown in hero on hover');
+  assert.equal(host.querySelector('.cap-hero').textContent, '$1.52M', 'Consistent 2-decimal remaining-to-forecast shown in hero on hover');
   assert.equal(host.querySelector('.cap-del').textContent, '$2.41M forecast');
   assert.ok(host.querySelector('.earned.lit') && host.querySelector('.tail.lit') && host.querySelector('.reading.lit') && host.querySelector('.call-mark.lit'));
   doc.dispatchEvent(kEv('Escape'));
 
-  // Edit Leila -> Fine-tune forecast prompt, dual synchronized sliders (.scrub + .fine-track), Forecast (50/50) label, Match team ($2.459M), live validation
+  // Edit Leila -> Fine-tune forecast prompt, dual synchronized sliders (.scrub + .fine-track), Forecast (50/50) label, Match team ($2.46M), live validation
   host.querySelector('[data-go="edit:vp_west"]').click();
   assert(host.querySelector('.cap-edit-hd').textContent.includes('Fine-tune forecast'));
   assert(host.querySelector('.ul-field.is-hero .ul-lbl').textContent.includes('Forecast (50/50)'));
-  assert.equal(host.querySelector('[data-go="match_sum"]').textContent, 'Match team ($2.459M)');
+  assert.equal(host.querySelector('[data-go="match_sum"]').textContent, 'Match team ($2.46M)');
   const edScrub = host.querySelector('.scrub[role="slider"]');
   const fineTrack = host.querySelector('.fine-track[role="slider"]');
   assert.ok(edScrub && fineTrack, 'Both overview scrub and fine-adjustment slider must mount in Edit Call');
@@ -2237,7 +2248,7 @@ test('v1.1.4: Option 2 inline tree expand in Team roll-up + Two-Lane Bench Card 
   fineTrack.dispatchEvent(kEv('End'));
   assert.equal(n1.value, '2680');
   assert.equal(host.querySelector('.cap-card').style.getPropertyValue('--fine-position'), '100%');
-  assert.equal(host.querySelector('.cap-del').textContent, '+$120K vs quota');
+  assert.equal(host.querySelector('.cap-del').textContent, '105% of quota');
   assert(host.querySelector('.cap-del').classList.contains('good'));
   assert.equal(host.querySelector('.call-pc').textContent, '105%');
   assert.equal(host.querySelector('.bench .plot').style.getPropertyValue('--earned'), wonBefore, 'Closed Won visual length stays stable during fine slider drag');
@@ -2253,10 +2264,9 @@ test('v1.1.4: Option 2 inline tree expand in Team roll-up + Two-Lane Bench Card 
   // Dana Voss -> own call ("Edit call" CTA without arrow), $5.00M quota, $2.86M remaining, +$90K vs model
   host.querySelector('[data-go="back"]').click();
   host.querySelector('[data-go="detail:cro"]').click();
-  assert.equal(host.querySelector('.title .act.primary').textContent, 'Edit call');
+  assert.equal(host.querySelector('.cap-top .act.primary').textContent, 'Edit forecast');
   assert.equal(host.querySelector('.cap-hero').textContent, '$4.72M');
   assert.equal(host.querySelector('.quota-label .value').textContent, '$5.00M');
-  assert.equal(host.querySelector('.comparison .value').textContent, '+$90K');
   assert.equal(host.querySelector('.won-pc').textContent, '37%');
   assert.equal(host.querySelector('.call-pc').textContent, '94%');
   assert.equal(host.querySelector('.model-pc').textContent, '93%');
@@ -2267,15 +2277,19 @@ test('v1.1.4: Option 2 inline tree expand in Team roll-up + Two-Lane Bench Card 
   host.querySelector('[data-go="rtog:vp_west"]').click();
   host.querySelector('[data-go="detail:w_1"]').click();
   assert.equal(host.querySelector('.cap-hero').textContent, '$1.20M');
-  assert.equal(host.querySelector('.cap-del').textContent, 'At quota');
+  assert.equal(host.querySelector('.cap-del').textContent, '100% of quota');
   assert(host.querySelector('.cap-del').classList.contains('good'));
+  host.querySelector('.cap-del').click();
+  assert.equal(host.querySelector('.cap-del').textContent, 'At quota');
+  host.querySelector('.cap-del').click();
+  assert.equal(host.querySelector('.cap-del').textContent, '100% of quota');
   assert.equal(host.querySelector('.won-pc').textContent, '41%');
   assert.equal(host.querySelector('.call-pc').textContent, '100%');
   assert.equal(host.querySelector('.model-pc').textContent, '98%');
   assert.equal(host.querySelector('.reading .still').textContent, '$705K');
-  assert.equal(host.querySelector('.comparison .value').textContent, '+$20K');
   assert.equal(host.querySelector('.cap-cell.third .cap-k').textContent.trim(), 'Quota');
   assert.equal(host.querySelector('.cap-cell.fourth .cap-k').textContent.trim(), 'vs. model');
+  assert.equal(host.querySelector('.cap-cell.fourth .cap-v').textContent, '+$20K');
   const mPlot = host.querySelector('.bench .plot');
   assert.equal(mPlot.style.getPropertyValue('--call'), mPlot.style.getPropertyValue('--q'), 'Exact quota tie centers Forecast marker directly on quota plumb line');
   ctrl.destroy();
@@ -2304,7 +2318,7 @@ test('One Scale bench card handles Taylor Bell (93% won), Robin Diaz (over-quota
   assert.equal(dT.host.querySelector('.model-pc').textContent, '100.4%');
   assert.equal(dT.host.querySelector('.reading .still').textContent, '$55K');
   assert.equal(dT.host.querySelector('.reading .still-copy').textContent, 'to reach forecast');
-  assert.equal(dT.host.querySelector('.comparison .value').textContent, '\u2212$19K');
+  assert.equal(dT.host.querySelector('.cap-cell[data-cap="judg"] .cap-v').textContent, '\u2212$19K');
   assert.equal(dT.host.querySelector('.tail').hidden, false);
   cT.destroy();
 
@@ -2319,7 +2333,7 @@ test('One Scale bench card handles Taylor Bell (93% won), Robin Diaz (over-quota
   assert.equal(dR.host.querySelector('.call-pc').textContent, '115%');
   assert.equal(dR.host.querySelector('.model-pc').textContent, '111%');
   assert.equal(dR.host.querySelector('.reading .still').textContent, '$260K');
-  assert.equal(dR.host.querySelector('.comparison .value').textContent, '+$80K');
+  assert.equal(dR.host.querySelector('.cap-cell[data-cap="judg"] .cap-v').textContent, '+$80K');
   const rPlot = dR.host.querySelector('.bench .plot'), rMax = 2800000;
   assert.equal(rPlot.style.getPropertyValue('--q'), `${(2000000 * 100) / rMax}%`);
   assert.equal(rPlot.style.getPropertyValue('--earned'), `${(2040000 * 100) / rMax}%`);
@@ -2358,8 +2372,8 @@ test('One Scale bench card handles Taylor Bell (93% won), Robin Diaz (over-quota
   assert.equal(d1.host.querySelector('.axis-mid').hidden, true);
   assert.equal(d1.host.querySelector('.percents').hidden, true);
   assert.equal(d1.host.querySelector('.model-mark').hidden, true);
-  assert.equal(d1.host.querySelector('.comparison .value').textContent, '—');
   assert.equal(d1.host.querySelector('.cap-cell[data-cap="model"] .cap-v').textContent, '—');
+  assert.equal(d1.host.querySelector('.cap-cell[data-cap="judg"] .cap-v').textContent, '—');
   c1.destroy();
 
   // 5) Quota missing but Model P50 present -> omits quota guide/percents and uses available dollar amounts
@@ -2371,7 +2385,7 @@ test('One Scale bench card handles Taylor Bell (93% won), Robin Diaz (over-quota
   assert.equal(d2.host.querySelector('.percents').hidden, true);
   assert.equal(d2.host.querySelector('.model-mark').hidden, false);
   assert.equal(d2.host.querySelector('.cap-del').textContent, '+$15K vs model');
-  assert.equal(d2.host.querySelector('.comparison .value').textContent, '+$15K');
+  assert.equal(d2.host.querySelector('.cap-cell[data-cap="judg"] .cap-v').textContent, '+$15K');
   assert.equal(d2.host.querySelector('.bench .plot').style.getPropertyValue('--earned'), '25%');
   assert.equal(d2.host.querySelector('.bench .plot').style.getPropertyValue('--hi'), '100%');
   c2.destroy();
@@ -2432,15 +2446,16 @@ test('Sales Forecast v1 P0/P1 UI: 1-click Team/Model toggle, 2-step F-02 confirm
   assert(host.querySelector('.setup-cta-card'), 'Owner in auto_derived mode must see primary setup CTA card');
   assert(host.querySelector('.setup-cta-card [data-go="setup_team"]'));
 
-  // 2. Unified 1-click Team call <-> Model forecast toggle + full mlDs open deals list (3 deals vs 2 on docket)
-  assert.equal(host.querySelector('.hero .read').textContent, '$360K');
-  host.querySelector('.mode-seg [data-go="model"]').click();
+  // 2. Unified One Scale home -> Model forecast drill-down via card Model cell + full mlDs open deals list (3 deals vs 2 on docket) + Back to Team call
+  assert.equal(host.querySelector('.cap-hero').textContent, '$360K');
+  host.querySelector('.cap-cell[data-go="model"]').click();
   assert.equal(host.querySelector('.hero .read').textContent, '$312K');
   host.querySelector('[data-go="odds"]').click();
   assert(host.textContent.includes('Beacon Cloud Expansion'), 'Model forecast odds screen must include all ml_deal_predictions rows');
-  host.querySelector('[data-go="home"]').click();
-  host.querySelector('.mode-seg [data-go="weekly"]').click();
-  assert.equal(host.querySelector('.hero .read').textContent, '$360K');
+  host.querySelector('[data-go="back"]').click();
+  assert.equal(host.querySelector('.hero .read').textContent, '$312K');
+  host.querySelector('[data-go="back"]').click();
+  assert.equal(host.querySelector('.cap-hero').textContent, '$360K');
 
   // 3. P1-1: Clickable period & cycle switcher calls refreshPackage({ params })
   host.querySelector('[data-go="period_pick"]').click();
@@ -2538,4 +2553,151 @@ test('Sales Forecast v1 P0/P1 UI: 1-click Team/Model toggle, 2-step F-02 confirm
     assert(!vDom.host.querySelector('[data-go^="act_tog:"]'), `${tier} viewer must never see action toggle`);
     vCtrl.destroy();
   }
+});
+
+test('Unified top-level One Scale home: 2-decimal precision, direct Edit call, 4 card drill-downs + Model P50 lane click, locked state, and desktop period-btn CSS guard', () => {
+  const { window, doc, host } = makeDom();
+  const payload = makeForecastCallPayload('org');
+  payload.datasets.agenda_queue.rows[0] = {
+    ...payload.datasets.agenda_queue.rows[0],
+    display_name: 'Dana Voss · CRO',
+    quota: 4000000, closed_won_qtd: 2039100, commit_amount: 2039100, most_likely_amount: 4300000, best_case_amount: 8000000,
+    human_call: 4300000, model_p50: 3909600, human_vs_model_delta: 390400,
+    children_rollup_commit: 2039100, children_rollup_most_likely: 2039100, children_rollup_best_case: 2039100, children_rollup_call: 2039100,
+    manager_override_delta: 2260900, submission_status: 'submitted_on_time', has_submission: true,
+  };
+  payload.diagnostics.won_deals = [
+    { hubspot_id: 'w1', dealname: 'Beacon Enterprise', owner_name: 'Maya Lin', owner_email: 'maya@acme.com', amount: 2039100, close_date: '2026-12-10' },
+  ];
+
+  const ctrl = renderForecastSurface(doc, host, payload, { refreshPackage: async () => payload });
+
+  // 1. Clean 2-decimal currency formatting across hero and all 4 ledger cells, All-Sans hero, % of quota default + click-to-toggle $ delta, thin vertical divider + 3-lens cycle
+  assert.equal(host.querySelector('.home-head h2').textContent, 'Dana Voss');
+  assert.equal(host.querySelector('.cap-top [data-go="edit:org_root"]').textContent, 'Edit forecast');
+  assert.equal(host.querySelector('.cap-hero').textContent, '$4.30M');
+  assert(!host.querySelector('.cap-hero').classList.contains('value'), 'Hero figure must use All-Sans, not monospace .value');
+  assert.equal(host.querySelector('.cap-del').textContent, '108% of quota');
+  assert.ok(host.querySelector('.cap-del').classList.contains('good'));
+  assert.equal(host.querySelector('.cap-del').getAttribute('aria-pressed'), 'false');
+  assert.equal(host.querySelector('.cap-lbl .cap-sep').hidden, false);
+  assert.equal(host.querySelector('.cap-lbl .fifty').textContent, '50/50 call');
+  assert.equal(host.querySelector('.cap-flank'), null);
+  assert.equal(host.querySelector('.comparison'), null);
+  assert.equal(host.querySelector('.cap-cell[data-cap="won"] .banked').textContent, '$2.04M');
+  assert.equal(host.querySelector('.cap-cell[data-cap="model"] .cap-v').textContent, '$3.91M');
+  assert.equal(host.querySelector('.cap-cell[data-cap="team"] .cap-v').textContent, '$2.04M');
+  assert.equal(host.querySelector('.cap-cell[data-cap="judg"] .cap-v').textContent, '+$2.26M');
+  assert(!host.textContent.includes('2.0391') && !host.textContent.includes('3.9096') && !host.textContent.includes('2.2609'));
+
+  // Clicking % of quota toggles cleanly to dollar delta and back
+  host.querySelector('.cap-del').click();
+  assert.equal(host.querySelector('.cap-del').textContent, '+$300K vs quota');
+  assert.equal(host.querySelector('.cap-del').getAttribute('aria-pressed'), 'true');
+  host.querySelector('.cap-del').click();
+  assert.equal(host.querySelector('.cap-del').textContent, '108% of quota');
+  assert.equal(host.querySelector('.cap-del').getAttribute('aria-pressed'), 'false');
+
+  // Clicking 50/50 call cycles through Model P50 -> Closed Won -> Forecast (50/50 call) and spotlights each lane
+  host.querySelector('.fifty').click();
+  assert.equal(host.querySelector('.cap-lbl .metric').textContent, 'Model P50');
+  assert.equal(host.querySelector('.cap-hero').textContent, '$3.91M');
+  assert.equal(host.querySelector('.cap-del').textContent, '98% of quota');
+  assert.ok(host.querySelector('.cap-del').classList.contains('watch'), 'Sub-100% Model P50 uses amber tone');
+  assert.equal(host.querySelector('.fifty').textContent, 'Model median');
+  assert.equal(host.querySelector('.cap-card').getAttribute('data-hi'), 'model');
+  assert.ok(host.querySelector('.model-mark.lit') && host.querySelector('.cap-cell[data-cap="model"].is-on'));
+
+  // Dollar toggle persists cleanly across cycled lenses
+  host.querySelector('.cap-del').click();
+  assert.equal(host.querySelector('.cap-del').textContent, '\u2212$90.4K vs quota');
+
+  host.querySelector('.fifty').click();
+  assert.equal(host.querySelector('.cap-lbl .metric').textContent, 'Closed Won');
+  assert.equal(host.querySelector('.cap-hero').textContent, '$2.04M');
+  assert.equal(host.querySelector('.cap-del').textContent, '\u2212$1.96M to quota');
+  assert.equal(host.querySelector('.fifty').textContent, 'Booked QTD');
+  assert.equal(host.querySelector('.cap-card').getAttribute('data-hi'), 'won');
+  assert.ok(host.querySelector('.earned.lit') && host.querySelector('.cap-cell[data-cap="won"].is-on'));
+
+  // Toggle back to % and cycle back to Forecast
+  host.querySelector('.cap-del').click();
+  assert.equal(host.querySelector('.cap-del').textContent, '51% of quota');
+  host.querySelector('.fifty').click();
+  assert.equal(host.querySelector('.cap-lbl .metric').textContent, 'Forecast');
+  assert.equal(host.querySelector('.cap-hero').textContent, '$4.30M');
+  assert.equal(host.querySelector('.cap-del').textContent, '108% of quota');
+  assert.equal(host.querySelector('.fifty').textContent, '50/50 call');
+  assert.equal(host.querySelector('.cap-card').getAttribute('data-hi'), null);
+
+  // Hovering Worst Case tick, Best Case tick, and range band spotlights exact 2-decimal values in the hero
+  host.querySelector('.end-lo').dispatchEvent(new window.Event('pointerover', { bubbles: true }));
+  assert.equal(host.querySelector('.cap-lbl .metric').textContent, 'Worst Case');
+  assert.equal(host.querySelector('.cap-hero').textContent, '$2.04M');
+  assert.equal(host.querySelector('.cap-del').textContent, '51% of quota');
+  assert.ok(host.querySelector('.cap-del').classList.contains('watch'));
+  assert.equal(host.querySelector('.fifty').hidden, true);
+  assert.ok(host.querySelector('.end-lo.lit') && host.querySelector('.interval.lit'));
+
+  host.querySelector('.end-hi').dispatchEvent(new window.Event('pointerover', { bubbles: true }));
+  assert.equal(host.querySelector('.cap-lbl .metric').textContent, 'Best Case');
+  assert.equal(host.querySelector('.cap-hero').textContent, '$8.00M');
+  assert.equal(host.querySelector('.cap-del').textContent, '200% of quota');
+  assert.ok(host.querySelector('.cap-del').classList.contains('good'));
+  assert.ok(host.querySelector('.end-hi.lit') && host.querySelector('.interval.lit'));
+
+  host.querySelector('.interval').dispatchEvent(new window.Event('pointerover', { bubbles: true }));
+  assert.equal(host.querySelector('.cap-lbl .metric').textContent, 'Forecast range');
+  assert.equal(host.querySelector('.cap-lbl .fifty').hidden, false);
+  assert.equal(host.querySelector('.cap-lbl .fifty').textContent, 'Worst Case – Best Case');
+  assert.equal(host.querySelector('.cap-lbl .fifty').disabled, true);
+  assert.equal(host.querySelector('.cap-hero').textContent, '$2.04M–$8.00M');
+  assert.equal(host.querySelector('.cap-del').textContent, '$5.96M spread');
+  assert.equal(host.querySelector('.cap-del').disabled, true);
+  assert.equal(host.querySelector('.cap-del').getAttribute('aria-pressed'), null);
+  assert.ok(host.querySelector('.interval.lit') && host.querySelector('.end-lo.lit') && host.querySelector('.end-hi.lit'));
+
+  host.querySelector('.cap-card').dispatchEvent(new window.Event('pointerleave', { bubbles: true }));
+  assert.equal(host.querySelector('.cap-lbl .metric').textContent, 'Forecast');
+  assert.equal(host.querySelector('.cap-hero').textContent, '$4.30M');
+  assert.equal(host.querySelector('.fifty').hidden, false);
+
+  // 2. All 4 ledger cells + Model P50 lane + direct Edit call navigate cleanly and return via Back
+  host.querySelector('.cap-cell[data-go="won_deals"]').click();
+  assert.equal(host.querySelector('h2').textContent, 'Won deals');
+  host.querySelector('[data-go="back"]').click();
+
+  host.querySelector('.bench .model-mark[data-go="model"]').click();
+  assert.equal(host.querySelector('h2').textContent, 'Model forecast');
+  assert.equal(host.querySelector('.mast .back').textContent, 'Sales Forecast');
+  host.querySelector('[data-go="back"]').click();
+  assert.equal(host.querySelector('.cap-hero').textContent, '$4.30M');
+
+  host.querySelector('.cap-cell[data-go="roll"]').click();
+  assert.equal(host.querySelector('h2').textContent, 'Call agenda & roll-up');
+  host.querySelector('[data-go="back"]').click();
+
+  host.querySelector('.cap-cell[data-go="compare"]').click();
+  assert.equal(host.querySelector('h2').textContent, 'Call against plan');
+  host.querySelector('[data-go="back"]').click();
+
+  host.querySelector('.cap-top [data-go="edit:org_root"]').click();
+  assert.equal(host.querySelector('h2').textContent, 'Your forecast');
+  host.querySelector('[data-go="cancel"]').click();
+
+  ctrl.destroy();
+
+  // 3. Locked state shows single Locked CTA in header and zero Edit/Nudge/duplicate Locked buttons in footer
+  const locked = makeForecastCallPayload('org', { locked: true });
+  const lDom = makeDom();
+  const lCtrl = renderForecastSurface(lDom.doc, lDom.host, locked);
+  assert.equal(lDom.host.querySelectorAll('[data-go="recap"]').length, 1, 'Locked cycle must show exactly one Locked CTA');
+  assert.equal(lDom.host.querySelector('[data-go^="edit:"]'), null);
+  assert.equal(lDom.host.querySelector('[data-go="nudge"]'), null);
+  lCtrl.destroy();
+
+  // 4. CSS guards: .period-btn .short hidden on desktop + dotted underline affordance on toggleable .cap-del
+  const css = readFileSync(new URL('../design-system/forecast-surface.css', import.meta.url), 'utf8');
+  assert(css.includes('.period-btn .short') && css.includes('.period-btn .long'), 'forecast-surface.css must toggle .period-btn .short and .long responsively');
+  assert(css.includes('.cap-del.is-tog .cap-del-v') && css.includes('underline dotted'), 'Toggleable %/$ stat must carry dotted underline affordance');
 });
