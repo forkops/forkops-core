@@ -34,7 +34,7 @@ const RISK_LBL = kv('past_due:Past due|stage_stalled:Stalled|serial_slipper:Seri
 const LED_LBL = kv('call_override:Override|forecast_rationale:Rationale|deal_verdict:Verdict|call_action:Action|field_insight:Note');
 const TIER_LBL = kv('full_stage_slip:Full stage + slip|stage_only:Stage calibration|simple_win_rate:Historical win rate|insufficient_history:Insufficient history');
 const NARROW_SCR = /^(?:saved|lock|recap|nudge|thread|ask|discard|options|flows|scenario|period_pick|setup_team|setup_schedule|schedule|notes|new_deals|deal_detail)$/;
-const PAGES = kv('home:Sales Forecast|roll:Roll-up|model:Model forecast|flows:Switch view|period_pick:Quarter & week|detail:Details|deal_detail:Deal details|won_deals:Won deals|new_deals:New deals|range:Landing range|odds:Deal odds|compare:Comparison|bridge:Movement|saved:Saved changes|lock:Lock snapshot|recap:Locked recap|setup_team:Team setup|setup_schedule:Schedule setup|notes:Field notes|thread:Claude thread|accuracy:Accuracy|call_ledger:Call ledger|stages:Diagnostics');
+const PAGES = kv('home:Sales Forecast|roll:Roll-up|model:Model forecast|flows:Switch view|period_pick:Quarter trajectory|detail:Details|deal_detail:Deal details|won_deals:Won deals|new_deals:New deals|range:Landing range|odds:Deal odds|compare:Comparison|bridge:Movement|saved:Saved changes|lock:Lock snapshot|recap:Locked recap|setup_team:Team setup|setup_schedule:Schedule setup|notes:Field notes|thread:Claude thread|accuracy:Accuracy|call_ledger:Call ledger|stages:Diagnostics');
 const SUITE_FLOWS = [
   ['sales_analytics', 'Sales Analytics', 'Bookings pacing, pipeline movement, coverage & where we win'],
   ['sales_forecast', LBL_SF, 'Team call, Model Forecast, deal inspection & weekly lock'],
@@ -147,6 +147,10 @@ export function buildForecastModel(payload) {
   const dQ = numOpt(sg('day_of_quarter')), tQ = numOpt(sg('total_days_in_quarter'));
   const mL = wk ? `${pr} · Week ${wk}` : (cl ? `${pr} · ${cl}` : pr);
   const mS = wk ? `${pr} · W${wk}` : pr;
+  const availP = arr(diag.available_periods), curP = availP.find(p => p.is_selected), isCurQ = !curP || curP.is_current !== false;
+  const shQ = pr.replace(/^FY\d+\s*/i, '');
+  const wkL = wk ? (isCurQ ? `Week ${wk}` : `${shQ} · Wk ${wk}`) : (cl || pr);
+  const wkS = wk ? (isCurQ ? `Wk ${wk}` : `${shQ} · W${wk}`) : pr;
   const qd = dQ && tQ ? `${pr} · Day ${round(dQ)} of ${round(tQ)}` : pr;
 
   const pickA = (a, b) => (a?.length ? a : arr(b));
@@ -236,9 +240,26 @@ export function buildForecastModel(payload) {
   const rClb = arr(diag.category_labels || su?.category_labels), clb = rClb.length === 3 && rClb.every(isStr) ? rClb.map(x => str(x)) : DEF_CLB;
 
   const ms = (a, b = a) => numOpt(br?.[a] ?? mlS?.[a] ?? diag[b]);
+  const oP = num(pk('model_open_pipeline', 'open_pipeline') ?? hf?.open_pipeline ?? mlDs.reduce((a, d) => a + d.a, 0));
+  const cW = num(pk('closed_won_qtd') ?? an?.w), cQ = pk('quota', 'quota_plan') ?? an?.q, cR = cQ > cW ? cQ - cW : 0;
+  const mapT = r => ({
+    k: str(r.cycle_key, 'cur'), wi: round(num(r.week_index, 1)), st: lo(r.status, 'open'), cur: !!r.is_current, dt: str(r.date_label),
+    w: numOpt(r.won), op: numOpt(r.open_pipeline), q: numOpt(r.quota), wp: numOpt(r.won_pct), cv: numOpt(r.coverage_ratio),
+    c: numOpt(r.human_call), wc: numOpt(r.worst_case), bc: numOpt(r.best_case), cp: numOpt(r.call_pct),
+    m: numOpt(r.model_p50), d: numOpt(r.wow_delta), sb: num(r.submitted_count), tt: num(r.total_count), ls: arr(r.leaders),
+  });
+  const rT0 = arr(diag.weekly_trajectory);
+  const traj = rT0.length ? rT0.map(mapT) : (an ? [{
+    k: ck || 'cur', wi: wk || 1, st: lk ? 'locked' : 'open', cur: true, dt: lk ? '' : 'Live',
+    w: cW, op: oP, q: cQ || null, wp: cQ > 0 ? round((cW / cQ) * 1e3) / 10 : null, cv: cR > 0 ? round((oP / cR) * 100) / 100 : null,
+    c: an.ml, wc: an.cs[0], bc: an.cs[2], cp: cQ > 0 ? round((an.ml / cQ) * 1e3) / 10 : null,
+    m: p50 ?? (an.p50 || null), d: numOpt(br?.wow_call_delta ?? hf?.wow_delta), sb: ct.sub, tt: ct.tot, ls: [],
+  }] : []);
+  const psw0 = obj(diag.prior_same_week);
+  const psw = psw0 ? { fp: str(psw0.fiscal_period), wi: round(num(psw0.week_index)), wp: numOpt(psw0.won_pct), cv: numOpt(psw0.coverage_ratio), cp: numOpt(psw0.call_pct) } : null;
   return {
-    engine, sym, sl, pr, pid, wk, ck, cl, tz, da, due, mL, mS, qd, lk, pi, clb, tier, ak, an, ns, byPri, bk, ds, mlDs, won, mv, scns, actS,
-    availP: arr(diag.available_periods), availC: arr(diag.available_cycles),
+    engine, sym, sl, pr, pid, wk, ck, cl, tz, da, due, mL, mS, wkL, wkS, qd, lk, pi, clb, tier, ak, an, ns, byPri, bk, ds, mlDs, won, mv, scns, actS,
+    availP, availC: arr(diag.available_cycles), traj, psw,
     mn: str(diag.movement_window?.window_label || br?.movement_window_label).replace(/->/g, '→'),
     led: arr(outs.call_decisions_ledger), tap: arr(outs.trailing_accuracy_panel), hvm: pickA(outs.human_vs_model, diag.human_vs_model),
     fc: { risk: num(br?.dollars_at_risk), plays: num(br?.active_play_count), wow: numOpt(br?.wow_call_delta ?? hf?.wow_delta) },
@@ -282,7 +303,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
   const isHome = () => scr === K_HM || (scr === K_MD && !m.an);
   let scr = viewScr(actions.initialView || initialPayload?.view_id || initialPayload?.package?.active_view), inM = scr === K_MD || scr === K_SG;
   let sc = 0, stack = [], mKey = m.ak, eKey = null, lastSv = null;
-  const saved = {}, sy = { at: Date.now(), q: 0, b: 0, ev: null, c: null, g: Date.parse(initialPayload?.generated_at || '') };
+  const saved = {}, sy = { at: Date.now(), q: 0, b: 0, ev: null, c: null, g: Date.parse(initialPayload?.generated_at || ''), tw: null };
   let dr = {}, vds = {}, dIdx = 0, nFlt = 'all', dirty = false, busy = false, err = '';
   let ch = 0, nKey = m.os[0]?.k || m.top?.k || '', copied = false, nMsg = '', nOk = true;
   let comp = '', lTrig = '', dead = false, thInp = m.th || '';
@@ -439,19 +460,19 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     } catch {}
   };
 
-  const canPickP = () => !!refP && (m.availP.length > 1 || m.availC.length > 1);
+  const canPickP = () => m.traj.length > 0 || (!!refP && (m.availP.length > 1 || m.availC.length > 1));
 
   const mast = () => {
     if (isHome()) {
       const ttl = selPkg ? btn('flows', 'flag-btn', al('Switch ForkOps view'), LBL_SF, ic(K_DWN)) : LBL_SF;
-      const per = m.mL ? (canPickP()
-        ? btn('period_pick', 'period-btn', al('Switch quarter or week'), S('long', m.mL), S('short', m.mS), ic(K_DWN))
-        : FL(S(`${K_MT} long`, m.mL), S(`${K_MT} short`, m.mS))) : null;
+      const per = m.wkL ? (canPickP()
+        ? btn('period_pick', 'period-btn', al('View quarter trajectory'), S('long', m.wkL), S('short', m.wkS), ic(K_DWN))
+        : FL(S(`${K_MT} long`, m.wkL), S(`${K_MT} short`, m.wkS))) : null;
       return D('mast between', D('flex flag', stamp(), ttl, per),
         FL(m.due && btn(K_SC, 'time-link', al('View schedule'), D('flex deadline', ic('clock'), m.due)), canTeam() && btn(K_ST, 'time-link team-toolbar-button', al(m.demo ? 'View team roster' : 'Edit team & schedule'), 'Team'), openG && btn('goals', 'time-link goals-toolbar-button', al('Open goals'), 'Goals'), ib('options', 'More options', 'more')));
     }
     return D('mast between', act(K_BK, stack.length ? stack[stack.length - 1][7] : LBL_SF, K_BK, K_BK),
-      FL(m.mL && S(K_MT, m.mL), scr === K_MD && ib('options', 'More options', 'more'), ib(K_HM, 'Close', 'close')));
+      FL(m.wkL && S(K_MT, m.wkL), scr === K_MD && ib('options', 'More options', 'more'), ib(K_HM, 'Close', 'close')));
   };
 
   const applyDeals = (items, st) => {
@@ -1560,10 +1581,97 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         errP(), openLib && ft(sAct('all_pkgs', 'All packages', K_SL), false));
     },
     period_pick() {
-      const pDis = busy || !refP ? { [K_FL2]: K_TT } : 0;
-      const pList = m.availP.length ? L(...m.availP.map(p => pickRow(`pick_p:${p.period}`, `p:${p.period}`, p.period, p.is_current ? 'Current quarter' : (p.is_selected ? 'Selected' : ''), p.is_selected, pDis))) : nt('No alternate quarters.');
-      const cList = m.availC.length ? L(...m.availC.map(c => pickRow(`pick_c:${c.cycle_key}`, `c:${c.cycle_key}`, c.cycle_label || c.cycle_key, `${cap(str(c.status, 'open'))}${c.is_scheduled ? ' · Current week' : ''}`, c.is_selected, pDis))) : null;
-      return pg('Quarter & cycle', 'Inspect prior locked snapshots or plan ahead.', sec('Fiscal quarter', pList), cList && sec(`Cycles in ${m.pr}`, cList), errP());
+      const wks = m.traj, cur = wks.find(w => w.cur) || wks.at(-1), cvT = v => (v != null ? `${v.toFixed(1)}×` : DH);
+      const qO = refP && m.availP.length > 1 ? m.availP.slice(0, 3) : [];
+      const qT = qO.length > 1 ? D('tj-qt', ...qO.map(p => btn(`pick_p:${p.period}`, cx('tj-qb', p.is_selected ? 'is-on' : ''), dis(), p.period))) : null;
+      const psw = m.psw, cmp = psw && cur ? ok([
+        cur.wp != null && psw.wp != null && (() => { const d = round(cur.wp - psw.wp); return S0('Won ', B(`${round(cur.wp)}%`), ` vs ${round(psw.wp)}%`, d && S(cx('tj-d', d > 0 ? K_GD : K_WT), ` (${d > 0 ? '+' : '\u2212'}${abs(d)} pts)`)); })(),
+        cur.cv != null && psw.cv != null && S0('Cov ', B(cvT(cur.cv)), ` vs ${cvT(psw.cv)}`),
+        cur.cp != null && psw.cp != null && S0('Call ', B(`${round(cur.cp)}%`), ` vs ${round(psw.cp)}%`),
+      ]) : [];
+      const rM = new Map();
+      let card = null;
+      if (wks.length >= 2) {
+        const w = max(260, min(650, gw() - 36)), ht = 156, pL = 8, pR = 10, pT = 12, pH = ht - pT - 24, pW = w - pL - pR;
+        const qV = max(...wks.map(x => num(x.q)), num(cur?.q), 0), hi = max(qV, ...wks.flatMap(x => [num(x.c), num(x.m), num(x.w)]), 1) * 1.12;
+        const X = i => pL + (i / (wks.length - 1)) * pW, Y = v => pT + pH - (max(0, num(v)) / hi) * pH, qY = qV > 0 ? Y(qV) : null;
+        const ln = k => wks.reduce((a, r, i) => (r[k] == null ? [a[0], 0] : [`${a[0]}${a[1] ? 'L' : 'M'}${X(i).toFixed(1)} ${Y(r[k]).toFixed(1)}`, 1]), ['', 0])[0];
+        const wP = wks.flatMap((r, i) => (r.w != null ? [`${X(i).toFixed(1)} ${Y(r.w).toFixed(1)}`] : []));
+        const wA = wP.length >= 2 ? `M${wP[0].split(' ')[0]} ${(pT + pH).toFixed(1)}L${wP.join('L')}L${wP.at(-1).split(' ')[0]} ${(pT + pH).toFixed(1)}Z` : '';
+        const cu = svg('line', { class: 'tj-cu', x1: X(wks.length - 1), x2: X(wks.length - 1), y1: pT - 4, y2: pT + pH });
+        const ds0 = [], art = svg('svg', { class: 'tj-s', viewBox: `0 0 ${w} ${ht}`, width: w, height: ht, interactive: 1 });
+        ap(art,
+          svg('line', { class: 'tj-b', x1: pL, x2: w - pR, y1: pT + pH, y2: pT + pH }),
+          qY != null && svg('line', { class: 'tj-q', x1: pL, x2: w - pR, y1: qY, y2: qY }),
+          wA && svg('path', { class: 'tj-a', d: wA }),
+          ...[['w', 'tj-lw'], ['m', 'tj-lm'], ['c', 'tj-lc']].map(([k, c]) => { const d = ln(k); return d && svg('path', { class: c, d }); }),
+          cu,
+          ...wks.flatMap((r, i) => {
+            const x = X(i), o = [svg('text', { x, y: ht - 5, 'text-anchor': !i ? 'start' : (i === wks.length - 1 ? 'end' : 'middle') }, `Wk ${r.wi}`)];
+            if (r.w != null) o.push(cir(x, Y(r.w), 2.6, { class: 'tj-dw' }));
+            if (r.m != null) { const my = Y(r.m); o.push(svg('rect', { class: 'tj-dm', x: x - 3.3, y: my - 3.3, width: 6.6, height: 6.6, rx: 1, transform: `rotate(45 ${x.toFixed(1)} ${my.toFixed(1)})` })); }
+            if (r.c != null) o.push(ds0[i] = cir(x, Y(r.c), 4, { class: 'tj-dc' }));
+            return o;
+          }),
+        );
+        const rW = B(''), rS = S(K_MT, ''), rV = D('tj-vs'), fC = wks.find(x => x.c != null), lC = [...wks].reverse().find(x => x.c != null), drf = fC && lC && fC !== lC ? lC.c - fC.c : null;
+        const setI = i => {
+          const r = wks[i] || wks.at(-1), x = X(i);
+          sa(cu, 'x1', x); sa(cu, 'x2', x);
+          ds0.forEach((d, j) => d && sa(d, 'r', j === i ? 5.5 : 4));
+          tx(rW, `Week ${r.wi}`);
+          tx(rS, r.dt ? (r.st === 'locked' ? `Locked · ${r.dt}` : r.dt) : cap(r.st));
+          rc(rV, ...ok([
+            r.c != null && S('tj-mv', V($c(r.c)), S(K_MU, 'call')),
+            r.w != null && S('tj-mv', V($c(r.w), K_GD), S(K_MU, 'won')),
+            r.cv != null && S('tj-mv', V(cvT(r.cv)), S(K_MU, 'cov')),
+            r.m != null && S('tj-mv', V($c(r.m), K_MD), S(K_MU, 'model')),
+          ]));
+          for (const [k, el] of rM) clT(el, 'is-hi', k === r.k);
+        };
+        let ci = wks.length - 1; setI(ci);
+        const pX = e => { const r0 = gr(art) || { left: 0, width: w }, x = ((e.clientX - r0.left) / (r0.width || w)) * w; return wks.reduce((b, _, i) => (abs(X(i) - x) < abs(X(b) - x) ? i : b), 0); };
+        const bx = h('div', 'tj-p', { tabindex: 0, role: K_GRP, ...al('Weekly forecast trajectory chart') }, art);
+        on(bx, {
+          [K_PMV]: e => { if (e.pointerType !== K_TCH) setI(ci = pX(e)); }, [K_PDN]: e => setI(ci = pX(e)), [K_PLV]: () => setI(ci = wks.length - 1),
+          [K_KDN]: e => { if (e.key === K_AL || e.key === K_AR) { pd(e); setI(ci = max(0, min(wks.length - 1, ci + (e.key === K_AR ? 1 : -1)))); } },
+        });
+        card = bp('tj-w', 'tj-c', D('tj-h', D('tj-wk', rW, rS), rV), bx, D('tj-lg',
+          ...ok([['c', L_FR], wks.some(x => x.m != null) && ['m', 'Model P50'], ['w', 'Closed won'], qV > 0 && ['q', `Quota ${$c(qV)}`]]).map(([c, l]) => S('tj-li', S(`tj-sw ${c}`), l)),
+          drf != null && S(cx('tj-df', sgnC(drf, K_WT, K_MT)), `${$cs(drf)} since Wk ${fC.wi}`)));
+      } else if (cur) {
+        const cl0 = (k, v, c = '', sb = '') => D('cap-cell', S('cap-k', k), D(cx(`${K_VL} cap-v`, c), v, sb && ' ', sb && S('cap-sub', sb)));
+        card = bp('tj-w', 'tj-c', D('cap-ledger',
+          cl0('Won', cur.w != null ? $c(cur.w) : DH, K_GD, cur.wp != null ? `${round(cur.wp)}%` : ''),
+          cl0('Coverage', cvT(cur.cv)), cl0(L_FR, cur.c != null ? $c(cur.c) : DH),
+          cl0('Model P50', cur.m != null ? $c(cur.m) : DH, cur.m != null ? K_MD : K_MT)),
+          nt('Lock each weekly call to track how bookings, coverage, and calls evolve week over week.'));
+      }
+      const tbl = wks.length ? D0(
+        D('cols tj-hd', S0('Week'), S0('Won'), S0('Cov'), S0(L_FR), S('col-mod', 'Model'), S0('')),
+        D('rows', ...[...wks].reverse().map(r => {
+          const op = sy.tw === r.k, ww = r.d != null ? $cs(r.d) : (r === wks[0] && wks.length > 1 ? 'Base' : '');
+          const rb = btn(`tw:${r.k}`, cx('row tj-r', op ? K_OPN : ''), { [AE]: op },
+            GR(B(`Week ${r.wi}`), E(r.cur && r.st !== 'locked' ? 'Live' : (r.dt ? `Locked · ${r.dt}` : cap(r.st)))),
+            S('tj-td', V(r.w != null ? $c(r.w) : DH, K_GD), r.wp != null && E(`${round(r.wp)}%`)),
+            V(cvT(r.cv)),
+            S('tj-td', V(r.c != null ? $c(r.c) : DH), ww && E(ww, r.d != null ? sgnC(r.d, K_BD, '') : '')),
+            V(r.m != null ? $c(r.m) : DH, cx('col-mod', r.m != null ? K_MD : K_MT)), ic(K_CV));
+          rM.set(r.k, rb);
+          if (!op) return rb;
+          const fs = ok([
+            r.wc != null && r.bc != null && [`${lvls()[0]}–${lvls()[2]} `, `${$c(r.wc)} – ${$c(r.bc)}`],
+            r.op != null && ['Open ', $c(r.op)], r.m != null && ['Model ', $c(r.m), '', K_MD],
+            r.tt > 0 && ['Submitted ', `${r.sb}/${r.tt}`],
+          ]);
+          return D0(rb, D('tj-ex', fs.length && fFacts(fs),
+            r.ls.length ? D('tj-ls', ...r.ls.map(ld => D('tj-l', GR(B(ld.name), ld.role && E(ld.role), ld.rationale && P(`“${ld.rationale}”`, 'tj-q2')), V(ld.call != null ? $c(ld.call) : DH))))
+              : nt('No individual leader submissions captured for this week.')));
+        })),
+      ) : nt('No weekly snapshots yet for this quarter.');
+      return D0(hd('Quarter trajectory', `${m.qd}${wks.length > 1 ? ` · ${pl(wks.length, 'weekly snapshot')}` : ''}`, qT),
+        cmp.length && D('tj-cm', S(K_MT, `vs ${psw.fp} Wk ${psw.wi}`), ...cmp), card, tbl, errP(),
+        D('actions', sAct('ask_traj', LBL_ASK, 'up', K_LF), canOrgW() && !m.lk ? nxt(K_LK, lkLbl()) : nxt(K_ACC, 'Full accuracy')));
     },
     options() {
       const og = isOrg(), ow = canOrgW();
@@ -1572,7 +1680,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       const is = [
         ...grp('Views', [
           [inM ? 'weekly' : K_MD, inM ? 'Team call' : LBL_ML, 'swap'],
-          canPickP() && ['period_pick', 'Quarter & week', 'calendar', m.mS || m.pr],
+          canPickP() && ['period_pick', 'Quarter trajectory', 'calendar', m.wkL || m.pr],
           ['scenario', LBL_SW, K_SL, inM ? (sc === 3 ? L_OO : L_FR) : scns()[sc]],
           m.ml.ok && [K_RG, 'Landing range', K_CH],
           m.won.length && [K_WD, 'Won deals', K_CH, '' + max(m.won.length, num(m.ml.wc))],
@@ -1809,7 +1917,10 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       if (np && !dead && seq === sy.q) {
         sy.at = Date.now();
         m = bM(np);
-        if (hasS || hasP) reset(inM);
+        if (hasS || hasP) {
+          if (scr === 'period_pick' && hasP) { sy.tw = null; clr(); }
+          else reset(inM);
+        }
         else if (scr === K_ED && eKey && (force || reloadEd || !dirty)) startEd(eKey, true);
         paint(vis);
       } else if (vis && !dead) paint();
@@ -2057,6 +2168,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         case 'odds_rep': push(key); df.odds.rep = g; df.odds.q = ''; exp.oddsall = 0; scr = K_OD; return paint(f);
         case 'dprev': case 'dnext': dIdx = max(0, min(edOf(edN()).length - 1, dIdx + (a === 'dnext' ? 1 : -1))); return paint();
         case 'roll_root': rScp = null; return paint(f);
+        case 'tw': sy.tw = sy.tw === g ? null : g; return paint(key);
         case 'rtog': rExp[g] = !rExp[g]; return paint(key);
         case 'subroll': push(key); rScp = g || null; scr = K_RL; return paint(f);
         case 'saddmgr': if (sd) { let i = sd.ns.length + 1; while (sd.ns.some(n => n.k === `leader_${i}`)) i++; sd.ns.push(mkN(`leader_${i}`, sd.ns.find(n => !n.p)?.k || null, true, 'New Manager', 'Manager')); paint(); } return;
@@ -2064,6 +2176,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         case 'srm': if (sd) { const tg = sd.ns.find(n => n.k === g); if (tg) sd.ns = sd.ns.filter(n => n.k !== g).map(n => (n.p === g ? { ...n, p: tg.p } : n)); paint(); } return;
         case 'ask_deal': { const d = m.ds.find(x => x.id === g) || m.mlDs.find(x => x.id === g) || activeDeals()[0]; return d && toAsk(`Inspect “${d.t}” (${$(d.a)}, ${d.sg}, ${d.od}, close ${d.cl}, ${d.p}).${d.rsn ? ` Signal: ${d.rsn}` : ''} What moves this to close?`); }
         case 'ask_won': { const d = m.won.find(x => x.id === g) || m.won[0]; return d && toAsk(`Review won deal “${d.t}” (${$(d.a)}, ${d.cl}, ${d.p}). What win patterns stand out?`); }
+        case 'ask_traj': return toAsk(`Analyze our ${m.pr} week-by-week trajectory (bookings, coverage, forecast, model P50) and compare against same time last quarter.`);
         case 'ask_notes': case 'ask_org': return toAsk(a === 'ask_notes' ? `Synthesize ${m.ins.length} field notes for ${m.mL}.` : `Configure ${m.sl} via manage_forecast(action='configure') from the org chart I paste next.`);
       case 'cancel': case 'discarded': dirty = false; err = ''; pop(); return paint(a === 'cancel' ? (f ? (lTrig || true) : false) : true);
       case 'stay': scr = K_ED; return paint(true);
@@ -2194,7 +2307,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
 
   let lastW = 0, ro = null;
   if (typeof view?.ResizeObserver === 'function') {
-    ro = new view.ResizeObserver(() => { const w = gw(); if (w !== lastW) { lastW = w; if (scr === K_MD || scr === K_RG) paint(); } capFit?.(); });
+    ro = new view.ResizeObserver(() => { const w = gw(); if (w !== lastW) { lastW = w; if (scr === K_MD || scr === K_RG || scr === 'period_pick') paint(); } capFit?.(); });
     ro.observe(root);
   }
   document.fonts?.ready?.then?.(() => { if (!dead) capFit?.(); });

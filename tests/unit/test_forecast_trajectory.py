@@ -1,0 +1,286 @@
+"""Unit tests for weekly forecast snapshot freezing and quarter trajectory computation."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from decimal import Decimal
+from uuid import uuid4
+
+from forkops_core.mcp.demo_memory import DemoMemoryReader
+from forkops_core.mcp.forecast_service import configure_forecast_program, lock_forecast_cycle, submit_forecast
+from forkops_core.packages.official import import_official_engine
+from forkops_core.protocols.auth import ActorContext
+from forkops_core.time import resolve_zone
+
+_orchestrator = import_official_engine("sales_forecast", "orchestrator")
+_compute = import_official_engine("sales_forecast", "compute")
+build_weekly_trajectory = _orchestrator.build_weekly_trajectory
+compute_sales_forecast = _compute.compute_sales_forecast
+
+
+class _StubForecastReader:
+    def __init__(self) -> None:
+        self.conn = None
+        self.team_id = uuid4()
+        self.actor = ActorContext(
+            team_id=self.team_id,
+            actor_role="owner",
+            actor_email="cro@acme.example",
+            actor_user_id=uuid4(),
+            is_demo=False,
+        )
+        self.forecast_programs: list[dict] = []
+        self.forecast_hierarchy_nodes: list[dict] = []
+        self.forecast_cycles: list[dict] = []
+        self.forecast_submissions: list[dict] = []
+        self.forecast_notifications_ledger: list[dict] = []
+        self._deals = [
+            {
+                "hubspot_id": "d_won",
+                "dealname": "Acme Platform",
+                "amount": Decimal("1800000"),
+                "dealstage": "closedwon",
+                "closedate": "2026-12-05",
+                "owner_email": "rep@acme.example",
+                "owner_name": "Alex Rep",
+                "pipeline": "default",
+            },
+            {
+                "hubspot_id": "d_open",
+                "dealname": "Beacon Expansion",
+                "amount": Decimal("5500000"),
+                "dealstage": "negotiation",
+                "closedate": "2026-12-28",
+                "owner_email": "rep@acme.example",
+                "owner_name": "Alex Rep",
+                "pipeline": "default",
+            },
+        ]
+        ver_id = uuid4()
+        row_id = uuid4()
+        self._goal_active = [{"version_id": ver_id, "row_id": row_id, "is_deleted": False}]
+        self._goal_rows = [
+            {
+                "version_id": ver_id,
+                "row_id": row_id,
+                "period": "FY27 Q4",
+                "metric": "closed_won",
+                "dimension_type": "team",
+                "dimension_key": "",
+                "dimension_value": "team",
+                "pipeline_id": None,
+                "amount": Decimal("4000000"),
+                "is_deleted": False,
+            }
+        ]
+
+    def workspace(self) -> dict:
+        return {"timezone": "America/Chicago", "metadata": {"fiscal_year_start_month": 2}}
+
+    def rows(self, name: str) -> list[dict]:
+        if name == "deals":
+            return list(self._deals)
+        if name == "goal_active":
+            return list(self._goal_active)
+        if name == "goal_version_rows":
+            return list(self._goal_rows)
+        if name == "sync_state":
+            return [{"key": "hubspot.pipeline_id", "value": "default"}]
+        if name == "pipeline_stages":
+            return [
+                {"pipeline_id": "default", "stage_id": "negotiation", "stage_label": "Negotiation", "stage_class": "open", "display_order": 3},
+                {"pipeline_id": "default", "stage_id": "closedwon", "stage_label": "Closed Won", "stage_class": "closed_won", "display_order": 5},
+            ]
+        return []
+
+
+def test_lock_forecast_cycle_freezes_full_point_in_time_snapshot():
+    reader = _StubForecastReader()
+    now = datetime(2026, 12, 15, 22, 0, tzinfo=UTC)
+    configure_forecast_program(
+        reader,
+        program="default",
+        title="Sales Forecast",
+        cadence="weekly",
+        final_due_weekday=2,
+        final_due_time_local="17:00",
+        timezone="America/Chicago",
+        nodes=[
+            {"node_key": "cro", "parent_key": None, "node_type": "rollup", "display_name": "Dana Voss", "layer_label": "CRO", "owner_email": "cro@acme.example"},
+            {"node_key": "rep", "parent_key": "cro", "node_type": "rep", "display_name": "Alex Rep", "layer_label": "AE", "owner_email": "rep@acme.example"},
+        ],
+    )
+    submit_forecast(
+        reader,
+        program="default",
+        node_key="cro",
+        commit_amount=3600000,
+        most_likely_amount=4200000,
+        best_case_amount=5000000,
+        rationale="Locked pre-holiday commit.",
+        fiscal_period="FY27 Q4",
+        cycle_key="2026-W50",
+        now=now,
+    )
+
+    locked = lock_forecast_cycle(
+        reader,
+        program="default",
+        fiscal_period="FY27 Q4",
+        cycle_key="2026-W50",
+        now=now,
+    )
+    snap = locked["snapshot"]
+    assert snap["closed_won_qtd"] == 1800000.0
+    assert snap["open_pipeline"] == 5500000.0
+    assert snap["quota"] == 4000000.0
+    # 5.5M open / (4.0M quota - 1.8M won) = 2.5x coverage
+    assert snap["coverage_ratio"] == 2.5
+    assert snap["human_call"] == 4200000.0
+    assert snap["worst_case"] == 3600000.0
+    assert snap["best_case"] == 5000000.0
+    assert snap["submitted_count"] == 1
+    assert snap["total_count"] == 2
+    assert reader.forecast_cycles[0]["metadata"]["snapshot"] == snap
+
+
+def test_build_weekly_trajectory_and_prior_same_week_comparison():
+    c_q3 = {
+        "cycle_id": "q3-w9",
+        "fiscal_period": "FY27 Q3",
+        "cycle_key": "2026-W40",
+        "cycle_label": "Week 9",
+        "cycle_week_index": 9,
+        "status": "locked",
+        "locked_at": datetime(2026, 10, 1, 22, 0, tzinfo=UTC),
+        "closed_won_at_lock": Decimal("1760000"),
+        "metadata": {
+            "snapshot": {
+                "closed_won_qtd": 1760000.0,
+                "open_pipeline": 4480000.0,
+                "quota": 4000000.0,
+                "coverage_ratio": 2.0,
+                "human_call": 3920000.0,
+                "worst_case": 3400000.0,
+                "best_case": 4600000.0,
+                "model_p50": 3880000.0,
+                "submitted_count": 6,
+                "total_count": 6,
+            }
+        },
+    }
+    c_w7 = {
+        "cycle_id": "q4-w7",
+        "fiscal_period": "FY27 Q4",
+        "cycle_key": "2026-W50",
+        "cycle_label": "Week 7",
+        "cycle_week_index": 7,
+        "status": "locked",
+        "locked_at": datetime(2026, 12, 15, 22, 0, tzinfo=UTC),
+        "closed_won_at_lock": Decimal("1420000"),
+        "metadata": {
+            "snapshot": {
+                "closed_won_qtd": 1420000.0,
+                "open_pipeline": 7482000.0,
+                "quota": 4000000.0,
+                "coverage_ratio": 2.9,
+                "human_call": 4400000.0,
+                "worst_case": 3700000.0,
+                "best_case": 5200000.0,
+                "model_p50": 4050000.0,
+                "submitted_count": 6,
+                "total_count": 6,
+            }
+        },
+    }
+    c_w8 = {
+        "cycle_id": "q4-w8",
+        "fiscal_period": "FY27 Q4",
+        "cycle_key": "2026-W51",
+        "cycle_label": "Week 8",
+        "cycle_week_index": 8,
+        "status": "locked",
+        "locked_at": datetime(2026, 12, 22, 22, 0, tzinfo=UTC),
+        "closed_won_at_lock": Decimal("1780000"),
+        "metadata": {
+            "snapshot": {
+                "closed_won_qtd": 1780000.0,
+                "open_pipeline": 5550000.0,
+                "quota": 4000000.0,
+                "coverage_ratio": 2.5,
+                "human_call": 4210000.0,
+                "worst_case": 3570000.0,
+                "best_case": 5010000.0,
+                "model_p50": 3950000.0,
+                "submitted_count": 6,
+                "total_count": 6,
+            }
+        },
+    }
+    c_w9 = {
+        "cycle_id": "q4-w9",
+        "fiscal_period": "FY27 Q4",
+        "cycle_key": "2026-W52",
+        "cycle_label": "Week 9",
+        "cycle_week_index": 9,
+        "status": "open",
+        "final_due_at": datetime(2026, 12, 30, 22, 0, tzinfo=UTC),
+        "metadata": {},
+    }
+    subs = [
+        {"cycle_id": "q4-w8", "node_key": "cro", "is_current": True, "most_likely_amount": Decimal("4210000"), "commit_amount": Decimal("3570000"), "best_case_amount": Decimal("5010000"), "rationale": "Waiting on Acme security review."},
+        {"cycle_id": "q4-w8", "node_key": "east", "is_current": True, "most_likely_amount": Decimal("2150000"), "commit_amount": Decimal("1800000"), "best_case_amount": Decimal("2500000"), "rationale": "Strong enterprise pull-in."},
+    ]
+    weeks, prior = build_weekly_trajectory(
+        cycles=[c_q3, c_w7, c_w8, c_w9],
+        submissions=subs,
+        root_node_keys={"cro"},
+        visible_node_keys={"cro", "east"},
+        node_display_by_key={"cro": "Dana Voss", "east": "East Region"},
+        node_meta_by_key={"cro": {"layer_depth": 0, "layer_label": "CRO"}, "east": {"layer_depth": 1, "layer_label": "VP"}},
+        fiscal_period="FY27 Q4",
+        fy_start_month=2,
+        active_cycle_key="2026-W52",
+        call_brief={
+            "cycle_week_index": 9,
+            "cycle_label": "Week 9",
+            "cycle_status": "open",
+            "closed_won_qtd": 2040000.0,
+            "quota": 4000000.0,
+            "human_call": 4300000.0,
+            "human_commit": 3600000.0,
+            "human_best_case": 5100000.0,
+            "model_p50": 3910000.0,
+            "submitted_nodes": 5,
+            "total_nodes": 6,
+        },
+        live_open_pipeline=Decimal("4508000"),
+        is_org_scope=True,
+        tz=resolve_zone("America/Chicago"),
+    )
+    assert [w["week_index"] for w in weeks] == [7, 8, 9]
+    assert weeks[0]["wow_delta"] is None
+    assert weeks[1]["wow_delta"] == -190000.0
+    assert weeks[2]["wow_delta"] == 90000.0
+    assert weeks[2]["date_label"] == "Live"
+    assert weeks[2]["coverage_ratio"] == 2.3
+    assert len(weeks[1]["leaders"]) == 2
+    assert weeks[1]["leaders"][0]["rationale"] == "Waiting on Acme security review."
+    assert prior is not None
+    assert prior["fiscal_period"] == "FY27 Q3"
+    assert prior["week_index"] == 9
+    assert prior["won_pct"] == 44.0
+    assert prior["coverage_ratio"] == 2.0
+
+
+def test_demo_sales_forecast_emits_weekly_trajectory_in_diagnostics():
+    actor = ActorContext(team_id=uuid4(), actor_role="owner", actor_email="demo@fairharbor.example", actor_user_id=uuid4(), is_demo=True)
+    reader = DemoMemoryReader(actor)
+    res = compute_sales_forecast(reader, config={}, params={})
+    traj = res["diagnostics"]["weekly_trajectory"]
+    assert len(traj) >= 2
+    assert traj[0]["status"] == "locked"
+    assert traj[0]["won"] == 185000.0
+    assert traj[0]["coverage_ratio"] == 2.87
+    assert traj[-1]["is_current"] is True
+    assert traj[-1]["date_label"] == "Live"

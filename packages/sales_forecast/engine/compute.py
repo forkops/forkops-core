@@ -35,6 +35,7 @@ from .orchestrator import (
     build_call_decisions_ledger,
     build_deal_inspection_docket,
     build_trailing_accuracy_panel,
+    build_weekly_trajectory,
     compute_call_movement,
     resolve_movement_window,
 )
@@ -551,6 +552,62 @@ def _compute_sales_forecast_inner(
         "overall_model_mape_pct": ml_summary.get("backtest_mape_pct"),
     }
 
+    live_open_pipeline = sum((_dec(d.get("amount")) for d in open_in_q_deals), Decimal("0"))
+    node_meta_by_key = {
+        str(r.get("node_key") or ""): {
+            "layer_depth": int(r.get("layer_depth") or 0),
+            "layer_label": str(r.get("layer_label") or ""),
+        }
+        for r in hf_hierarchy
+    }
+    has_dv = hasattr(reader, "has_deal_versions") and reader.has_deal_versions()
+    earliest_dv_traj = reader.earliest_deal_version_at() if (has_dv and hasattr(reader, "earliest_deal_version_at")) else None
+
+    def _pit_metrics(as_of_ts: datetime, fp_target: str) -> tuple[Decimal, Decimal] | None:
+        if not has_dv or (earliest_dv_traj is not None and earliest_dv_traj > as_of_ts):
+            return None
+        try:
+            raw_pit = reader.deal_versions_as_of(as_of_ts, include_deleted=False)
+            _, fp_end = period_bounds(fp_target, fy_start_month=fy_start_month)
+            won_t = Decimal("0")
+            open_t = Decimal("0")
+            for d in raw_pit:
+                if not filter_deal_for_engine(
+                    d,
+                    selected_pipeline=selected_pipeline,
+                    config=cfg,
+                    row_scope=effective_deal_scope,
+                    allowed_deal_ids=allowed_deal_ids,
+                ):
+                    continue
+                sc_t = stage_class(d.get("dealstage"))
+                cd_t = to_date(d.get("closedate"))
+                if sc_t == "closed_won" and cd_t is not None and fiscal_quarter_label(cd_t, fy_start_month=fy_start_month) == fp_target:
+                    won_t += _dec(d.get("amount"))
+                elif sc_t == "open" and (cd_t is None or cd_t <= fp_end):
+                    open_t += _dec(d.get("amount"))
+            return won_t, open_t
+        except Exception:
+            return None
+
+    weekly_trajectory, prior_same_week = build_weekly_trajectory(
+        cycles=raw_cycles,
+        submissions=enriched_subs,
+        root_node_keys=root_node_keys,
+        visible_node_keys=visible_node_keys,
+        node_display_by_key=node_display_by_key,
+        node_meta_by_key=node_meta_by_key,
+        fiscal_period=fiscal_period,
+        fy_start_month=fy_start_month,
+        active_cycle_key=active_cycle_key,
+        call_brief=call_brief,
+        live_open_pipeline=live_open_pipeline,
+        is_org_scope=not bool(row_scope),
+        tz=resolve_zone(call_brief["timezone"]),
+        primary_call_category=str(call_brief["primary_call_category"] or primary_cat),
+        pit_metrics_fn=_pit_metrics if has_dv else None,
+    )
+
     h_call = _dec(call_brief["human_call"])
     empty_workspace = bool(hf_diag.get("empty_workspace")) and len(docket) == 0
     if empty_workspace:
@@ -689,6 +746,8 @@ def _compute_sales_forecast_inner(
             "can_nudge": bool(hf_diag.get("can_nudge", is_owner)),
             "available_periods": hf_diag.get("available_periods") or [],
             "available_cycles": hf_diag.get("available_cycles") or [],
+            "weekly_trajectory": weekly_trajectory,
+            "prior_same_week": prior_same_week,
             "actor_claude_thread_url": hf_diag.get("actor_claude_thread_url"),
             "actor_checkin_url": hf_diag.get("actor_checkin_url"),
             "actor_thread_linked": bool(hf_diag.get("actor_thread_linked")),

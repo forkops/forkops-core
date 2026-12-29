@@ -23,16 +23,18 @@ from forkops_core.packages.access import require_owner as _require_actor_owner
 from forkops_core.packages.engine_helpers import (
     fiscal_quarter_label,
     is_real_pg_connection,
+    load_effective_goals_bundle,
     load_engine_semantic_profile,
     project_engine_deals,
     stage_class,
     to_date,
 )
 from forkops_core.packages.official import import_official_engine
-from forkops_core.time import DEFAULT_FY_START_MONTH
+from forkops_core.time import DEFAULT_FY_START_MONTH, period_bounds
 
 _hf_cadence = import_official_engine("sales_forecast", "cadence")
 _hf_hierarchy = import_official_engine("sales_forecast", "hierarchy")
+_hf_ml = import_official_engine("sales_forecast", "ml")
 _hf_notif = import_official_engine("sales_forecast", "notifications")
 _hf_rollup = import_official_engine("sales_forecast", "rollup")
 normalize_primary_category = _hf_rollup.normalize_primary_category
@@ -1709,7 +1711,7 @@ def lock_forecast_cycle(
     """Owner-only lock of a forecast cycle, freezing QTD closed-won for longitudinal accuracy."""
     ctx = package_access.require_owner(reader, action="locking forecast cycles")
     slug = str(program or "default").strip().lower()
-    prog, _ = _load_program_and_nodes(reader, slug)
+    prog, nodes = _load_program_and_nodes(reader, slug)
 
     now_dt = _now_utc(now)
     profile = load_engine_semantic_profile(reader)
@@ -1736,6 +1738,7 @@ def lock_forecast_cycle(
         row_scope=None,
     )
     fp = str(cycle["fiscal_period"])
+    _, q_end = period_bounds(fp, fy_start_month=fy_start_month)
     closed_won_at_lock = sum(
         (
             _dec(d.get("amount"))
@@ -1746,6 +1749,85 @@ def lock_forecast_cycle(
         ),
         ZERO,
     )
+    open_pipeline_at_lock = sum(
+        (
+            _dec(d.get("amount"))
+            for d in deals
+            if stage_class(d.get("dealstage")) == "open"
+            and ((cd := to_date(d.get("closedate"))) is None or cd <= q_end)
+        ),
+        ZERO,
+    )
+
+    # Freeze point-in-time snapshot (quota, coverage, human call, model P50) inside cycle.metadata
+    tz = resolve_zone(prog.get("timezone"))
+    quota_d: Decimal | None = None
+    try:
+        gb = load_effective_goals_bundle(
+            reader,
+            period=fp,
+            pipeline_id=selected_pipeline,
+            default_pipeline_id=state.get("hubspot.pipeline_id"),
+            row_scope=None,
+            fy_start_month=fy_start_month,
+            program_slug=slug,
+            visible_node_keys={str(n["node_key"]) for n in nodes},
+        )
+        quota_d = _dec_opt(gb.get("effective_team_goal"))
+    except Exception:
+        quota_d = None
+    rem_q = (quota_d - closed_won_at_lock) if (quota_d is not None and quota_d > closed_won_at_lock) else None
+    cov_ratio = round(float(open_pipeline_at_lock / rem_q), 2) if (rem_q is not None and rem_q > ZERO) else None
+
+    primary_cat = str(prog.get("primary_call_category") or "most_likely").strip().lower()
+    cur_subs = _current_cycle_submissions(reader, cycle_id=cycle["cycle_id"], nodes=nodes)
+    min_depth = min((int(n.get("layer_depth") or 0) for n in nodes), default=0)
+    root_keys = [str(n["node_key"]) for n in nodes if int(n.get("layer_depth") or 0) == min_depth]
+    root_subs = [cur_subs[k] for k in root_keys if k in cur_subs]
+    if root_subs:
+        snap_call = sum((_submission_primary_call(s, primary_cat) or ZERO for s in root_subs), ZERO)
+        snap_wc = sum((_dec_opt(s.get("commit_amount")) or ZERO for s in root_subs), ZERO)
+        snap_bc = sum((_dec_opt(s.get("best_case_amount")) or ZERO for s in root_subs), ZERO)
+    else:
+        snap_call = snap_wc = snap_bc = None
+
+    ml_p50: float | None = None
+    ml_p10: float | None = None
+    ml_p90: float | None = None
+    try:
+        ml_cfg: dict[str, Any] = {"backtest_quarters": 0}
+        if selected_pipeline:
+            ml_cfg["pipeline"] = selected_pipeline
+        ml_out = _hf_ml.compute_ml_forecast(
+            reader,
+            config=ml_cfg,
+            params={"period": fp},
+            as_of=now_dt.astimezone(tz).date().isoformat(),
+        )
+        if isinstance(ml_out, Mapping) and str(ml_out.get("status") or "") == "ok":
+            ml_sum = ((ml_out.get("outputs") or [{}])[0].get("rows") or [{}])[0]
+            if isinstance(ml_sum, Mapping):
+                ml_p50 = _r2(_dec_opt(ml_sum.get("p50_landing")))
+                ml_p10 = _r2(_dec_opt(ml_sum.get("p10_landing")))
+                ml_p90 = _r2(_dec_opt(ml_sum.get("p90_landing")))
+    except Exception:
+        pass
+
+    snapshot_payload = {
+        "closed_won_qtd": _r2(closed_won_at_lock),
+        "open_pipeline": _r2(open_pipeline_at_lock),
+        "quota": _r2(quota_d) if quota_d is not None else None,
+        "coverage_ratio": cov_ratio,
+        "human_call": _r2(snap_call) if snap_call is not None else None,
+        "worst_case": _r2(snap_wc) if snap_wc is not None else None,
+        "best_case": _r2(snap_bc) if snap_bc is not None else None,
+        "model_p50": ml_p50,
+        "model_p10": ml_p10,
+        "model_p90": ml_p90,
+        "submitted_count": len(cur_subs),
+        "total_count": len(nodes),
+        "locked_at": now_dt.isoformat(),
+    }
 
     stub = _stub_store(reader)
     if stub is not None:
@@ -1753,12 +1835,21 @@ def lock_forecast_cycle(
         cycle["locked_at"] = now_dt
         cycle["locked_by"] = ctx.user_id
         cycle["closed_won_at_lock"] = closed_won_at_lock
+        cycle["metadata"] = {**(cycle.get("metadata") or {}), "snapshot": snapshot_payload}
     else:
         reader.conn.execute(
             """UPDATE public.forecast_cycles
-               SET status = 'locked', locked_at = %s, locked_by = %s, closed_won_at_lock = %s
+               SET status = 'locked', locked_at = %s, locked_by = %s, closed_won_at_lock = %s,
+                   metadata = COALESCE(metadata, '{}'::jsonb) || %s::jsonb
                WHERE team_id = %s AND cycle_id = %s""",
-            (now_dt, str(ctx.user_id) if ctx.user_id is not None else ctx.email, closed_won_at_lock, reader.team_id, cycle["cycle_id"]),
+            (
+                now_dt,
+                str(ctx.user_id) if ctx.user_id is not None else ctx.email,
+                closed_won_at_lock,
+                Jsonb({"snapshot": snapshot_payload}),
+                reader.team_id,
+                cycle["cycle_id"],
+            ),
         )
 
     return {
@@ -1769,6 +1860,7 @@ def lock_forecast_cycle(
         "cycle_key": str(cycle["cycle_key"]),
         "locked_at": now_dt.isoformat(),
         "closed_won_at_lock": _r2(closed_won_at_lock),
+        "snapshot": snapshot_payload,
     }
 
 

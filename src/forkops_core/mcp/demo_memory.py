@@ -308,7 +308,20 @@ def _build_demo_forecast_tables(
             "locked_at": datetime(2026, 10, 14, 17, 15, tzinfo=tz).astimezone(UTC),
             "locked_by": "cro@fairharbor.example",
             "closed_won_at_lock": Decimal("910000"),
-            "metadata": {},
+            "metadata": {
+                "snapshot": {
+                    "closed_won_qtd": 910000.0,
+                    "open_pipeline": 640000.0,
+                    "quota": 1180000.0,
+                    "coverage_ratio": 2.37,
+                    "human_call": 1185000.0,
+                    "worst_case": 1045000.0,
+                    "best_case": 1320000.0,
+                    "model_p50": 1162000.0,
+                    "submitted_count": 9,
+                    "total_count": 9,
+                }
+            },
         },
         {
             "cycle_id": cyc_w46_id,
@@ -323,7 +336,20 @@ def _build_demo_forecast_tables(
             "locked_at": datetime(2026, 11, 11, 17, 20, tzinfo=tz).astimezone(UTC),
             "locked_by": "cro@fairharbor.example",
             "closed_won_at_lock": Decimal("185000"),
-            "metadata": {},
+            "metadata": {
+                "snapshot": {
+                    "closed_won_qtd": 185000.0,
+                    "open_pipeline": 1620000.0,
+                    "quota": 750000.0,
+                    "coverage_ratio": 2.87,
+                    "human_call": 710000.0,
+                    "worst_case": 595000.0,
+                    "best_case": 875000.0,
+                    "model_p50": 698000.0,
+                    "submitted_count": 9,
+                    "total_count": 9,
+                }
+            },
         },
         {
             "cycle_id": cyc_w47_id,
