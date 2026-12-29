@@ -4,6 +4,15 @@ All notable changes to **ForkOps Core** (`forkops-core`) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.4] - 2026-12-29
+
+### Fixed & Improved
+
+- **Stale-Session Auto-Sync & 1-Click Conflict Recovery (`src/forkops_core/mcp/executor.py`, `ui/package-v2-shell.js`, `ui/shared/forecast-surface.js`, `ui/dist/*`)**
+  - Stamped `generated_at` on `package_v2_payload` and added automatic silent DB-only refresh (`force: false`, zero HubSpot CRM sync) when reopening stale/historical Claude chat cards, returning to an idle tab after > 30s, or opening `Edit forecast` on a stale card—updating smoothly before edits begin and never wiping active user changes.
+  - Updated local node version and amounts immediately from `manage_forecast`'s `version` response (and tagged cached `saved[k].ver`) so consecutive saves in one session never self-conflict and `Edit` never restores stale cached drafts over newer server versions.
+  - Replaced raw developer version-conflict strings with a calm, above-the-fold confirmation banner (`Forecast updated elsewhere` · `Latest saved call is $X`) preserving the user's draft with 1-click **`Load latest`** (DB-only reload) and **`Save anyway`** (retry with the parsed server `expected_version`).
+
 ## [1.7.3] - 2026-12-29
 
 ### Changed & Improved
