@@ -4,6 +4,16 @@ All notable changes to **ForkOps Core** (`forkops-core`) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.2] - 2026-12-29
+
+### Changed & Improved
+
+- **Unified Top-Level Sales Forecast Home & F1 + S1 One Scale Hero (`ui/shared/forecast-surface.js`, `ui/design-system/forecast-surface.css`, `ui/dist/*`)**
+  - Unified the top-level `Sales Forecast` roll-up home screen onto the **One Scale** card used on person detail/edit views, removing the legacy tick-bar meter, `[Team call | Model forecast]` segmented toggle, and 5-pill `.cmd-strip` while preserving top-level submission progress, overdue counts, `Nudge`, and `Review <next> →` actions.
+  - Upgraded the One Scale card header to the **F1 + S1** layout: uppercase `FORECAST │ 50/50 call` eyebrow with a thin vertical separator and clickable 3-lens cycle (**Forecast** → **Model P50** → **Closed Won**), All-Sans `38px` hero figure optically left-aligned, top-aligned **`Edit forecast`** (`Submit forecast` / `Update forecast`) CTA, tightened header-to-scale spacing, and a default dotted `% of quota` caption (emerald at ≥ 100%, amber `--watch` below 100%) that toggles cleanly on click to dollar variance (`+$300K vs quota`, `−$1.52M vs quota`, `At quota`).
+  - Replaced top-right `Worst Case · Best Case` and `+/-X vs model` header callouts with direct hover inspection on the gray Forecast range bar (`FORECAST RANGE │ Worst Case – Best Case` + spread) and left/right endcap ticks (`WORST CASE` / `BEST CASE`).
+  - Wired all 4 ledger cells (`Won`, `Model`, `Team sum` / `Quota`, `Judgment` / `vs. model`) and the `Model P50` lane as clickable drill-downs on home, fixed 4-decimal currency truncation (`$M` values round cleanly to 2 decimals), and fixed desktop duplicate period label rendering.
+
 ## [1.7.1] - 2026-12-29
 
 ### Changed & Improved
