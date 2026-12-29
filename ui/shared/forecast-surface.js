@@ -795,8 +795,8 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     const earnedEl = dvC('earned', K_WN, { ...al(`Closed won ${$c(n.w)}${hasQ ? `, ${wonPct}${OQ}` : ''}`), ...goA(K_WD) }, S('won-base'), S('won-solid'));
     const tailEl = dvC('tail', ND, { tabindex: false }, S0()), stillEl = V('', 'still'), stillCopy = S('still-copy'), readEl = dvC('reading', ND, 0, stillEl, ' ', stillCopy);
     const intEl = dvC('interval', K_RG, { tabindex: isEd ? -1 : 0 }, S('band'));
-    const loMk = dvC('end-cap end-lo', LO, { tabindex: isEd ? -1 : 0 }, S('tick'));
-    const hiMk = dvC('end-cap end-hi', HI, { tabindex: isEd ? -1 : 0 }, S('tick'));
+    const loMk = dvC('end-cap end-lo', LO, isEd ? { role: K_SLR, [K_AOR]: K_HZ, tabindex: 0 } : { tabindex: 0 }, S('tick'));
+    const hiMk = dvC('end-cap end-hi', HI, isEd ? { role: K_SLR, [K_AOR]: K_HZ, tabindex: 0 } : { tabindex: 0 }, S('tick'));
     const callMk = dvC('call-mark', C, { tabindex: isEd ? -1 : 0 }, S('dot')), modMk = dvC('model-mark', K_MD, { hidden: !hasM, ...goA(K_MD) }, S('diamond'));
     const scrubEl = h('div', 'scrub', { hidden: !isEd, role: K_SLR, tabindex: 0, ...al(`${midL}, 50/50 call ${TH}`), [K_AOR]: K_HZ });
     const plotEl = D('plot', h('span', 'axis-start', { [AH]: 'true' }, `${m.sym}0`), h('span', 'axis-mid', { [AH]: 'true', hidden: !hasQ }, '50%'), h('div', 'register', { [AH]: 'true', hidden: !hasQ }, S0(), S0(), S0()), earnedEl, tailEl, readEl, D('guide top-guide'), D('guide bottom-guide'), intEl, loMk, hiMk, targEl, callMk, modMk, scrubEl);
@@ -967,7 +967,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       if (hasQ) { setL(callPc, `${cP}${OQ}`); setL(modPc, hasM ? `${mP}${OQ}` : 'Model unavailable'); }
       const up = max(hasQ ? n.q : 0, n.w, bs, hasM ? n.p50 : 0);
       if (!drag) dMax = hasQ ? (n.q * max(12, ceil((10 * up) / n.q))) / 10 : up;
-      const hiD = drag && !drag.fine ? drag.high : dMax, pc = v => (hiD ? `${(v * 100) / hiD}%` : '50%');
+      const hiD = drag && !drag.fine ? drag.high : dMax, pc = v => (hiD ? `${min(100, max(0, (v * 100) / hiD))}%` : '50%');
       sp(card, '--fine-position', bs === wr ? '50%' : `${((cl - wr) * 100) / (bs - wr)}%`);
       sp(plotEl, '--earned', hiD ? pc(n.w) : '0%'); clT(plotEl, 'empty', n.w <= 0); tailEl.hidden = left <= 0;
       for (const [k, v] of [[LO, wr], [HI, bs], [C, cl], ...(hasM ? [['ml', n.p50]] : []), ...(hasQ ? [['q', n.q]] : [])]) sp(plotEl, `--${k}`, pc(v));
@@ -979,11 +979,15 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       if (hasM) setL(modMk, `Model P50 ${$c(n.p50)}${hasQ ? `, ${qTxt(n.p50)}` : ''}`);
       if (isEd) {
         const sAt = { [K_AVM]: wr / 1e3, [K_AVX]: bs / 1e3, [K_AVN]: cl / 1e3, [K_AVT]: `${$c(cl)}${defSub ? `, ${defSub}` : ''}${gapT ? `, ${gapT}` : ''}` };
-        sA(scrubEl, sAt); sA(fineEl, sAt); syncM();
+        sA(scrubEl, sAt); sA(fineEl, sAt);
+        sA(loMk, { [K_AVM]: 0, [K_AVX]: cl / 1e3, [K_AVN]: wr / 1e3, [K_AVT]: `${loL} ${$c(wr)}${loSub ? `, ${loSub}` : ''}` });
+        sA(hiMk, { [K_AVM]: cl / 1e3, [K_AVX]: 99999.999, [K_AVN]: bs / 1e3, [K_AVT]: `${hiL} ${$c(bs)}${hiSub ? `, ${hiSub}` : ''}` });
+        syncM();
       }
       spotlight(active, true);
     }
 
+    const midX = el => { const b = gr(el); return b.left + b.width / 2; };
     if (isEd) {
       const digs = el => sp(el, '--digits', max(1, el.value.length));
       const fillInps = () => [d0.w, d0.c, d0.b].forEach((v, i) => { const s = '' + v / 1e3; dr[`n${i}`] = s; if (inps[i]) { inps[i].value = s; digs(inps[i]); } });
@@ -992,7 +996,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         inps.forEach((el, i) => { const bd = bads.includes(i); sa(el, 'aria-invalid', '' + bd); clT(el.closest('label'), 'invalid', bd); });
         errEl.hidden = valid; tx(errEl, msg);
         if (saveB) saveB.disabled = busy || !valid;
-        syncM(); sa(scrubEl, K_ADS, '' + !valid); sa(fineEl, K_ADS, '' + !valid);
+        syncM(); [scrubEl, fineEl, loMk, hiMk].forEach(el => sa(el, K_ADS, '' + !valid));
       };
       const readInps = () => {
         const vs = [];
@@ -1005,7 +1009,23 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         if (vs[1] < vs[0] || vs[1] > vs[2]) return setVal(`Keep ${midL} between ${loL} and ${hiL}.`, [1]);
         setVal(''); [d0.w, d0.c, d0.b] = vs; refresh();
       };
-      const setCall = v => { if (!valid) return; const nx = min(d0.b, max(d0.w, v)); if (nx === d0.c) return; d0.c = nx; mkD(); fillInps(); refresh(); };
+      const setBound = (who, v) => {
+        if (!valid) return;
+        if (who === LO) { const nx = min(d0.c, max(0, v)); if (nx === d0.w) return; d0.w = nx; }
+        else if (who === HI) { const nx = min(99999999, max(d0.c, v)); if (nx === d0.b) return; d0.b = nx; }
+        else { const nx = min(d0.b, max(d0.w, v)); if (nx === d0.c) return; d0.c = nx; }
+        mkD(); fillInps(); refresh();
+      };
+      const setCall = v => setBound(C, v);
+      const hiDrag = who => inps.forEach((el, i) => clT(el.closest('label'), 'is-drag', who === [LO, C, HI][i]));
+      const pickH = x => {
+        if (gr(plotEl).width <= 0) return C;
+        const wX = midX(loMk), cX = midX(callMk), bX = midX(hiMk), hit = 14;
+        const dW = abs(x - wX), dC = abs(x - cX), dB = abs(x - bX);
+        if (x < wX || (dW <= hit && (dW < dC || (dW === dC && x < cX)) && dW <= dB)) return LO;
+        if (x > bX || (dB <= hit && (dB < dC || (dB === dC && x > cX)))) return HI;
+        return C;
+      };
       card._match = () => { if (!hasTeam || !valid) return; spotlight('', true, true); if (m.pi === 1) setCall(teamV); else { [d0.w, d0.c, d0.b] = n.cr.slice(0, 3); mkD(); fillInps(); refresh(); } };
       inps.forEach(el => on(el, {
         focus: () => { spotlight('', true, true); try { el.select(); } catch {} },
@@ -1022,22 +1042,42 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         if (!drag || x === drag.last) return;
         drag.last = x;
         const v = drag.low + ((x - drag.left + drag.offset) / max(1, drag.width)) * (drag.high - drag.low);
-        if (v <= d0.w || v >= d0.b) return setCall(min(d0.b, max(d0.w, v)));
-        const step = d0.b - d0.w < 2e5 ? 100 : 1e3;
-        setCall(round(v / step) * step);
+        const { who } = drag;
+        if (who === C) {
+          if (v <= d0.w || v >= d0.b) return setBound(C, v);
+          const step = d0.b - d0.w < 2e5 ? 100 : 1e3;
+          return setBound(C, round(v / step) * step);
+        }
+        if (who === LO) {
+          if (v <= 0 || v >= d0.c) return setBound(LO, v);
+          const step = dMax < 2e5 ? 100 : 1e3;
+          return setBound(LO, round(v / step) * step);
+        }
+        if (v <= d0.c) return setBound(HI, d0.c);
+        const step = dMax < 2e5 ? 100 : 1e3;
+        setBound(HI, round(v / step) * step);
       };
-      const endDrag = e => { if (!drag || e.pointerId !== drag.id) return; if (e.type === K_PCN) setCall(drag.start); drag = null; spotlight(); };
+      const endDrag = e => {
+        if (!drag || e.pointerId !== drag.id) return;
+        const { who, start } = drag;
+        drag = null; hiDrag('');
+        if (e.type === K_PCN) setBound(who, start); else refresh();
+        spotlight('', true, true);
+      };
       for (const hdl of [scrubEl, fineEl]) {
         const isF = hdl === fineEl;
         on(hdl, {
           [K_PDN]: e => {
             if (!valid || drag || e.button !== 0 || !e.isPrimary) return;
             pd(e);
-            const bx = gr(isF ? fineRail : plotEl), dt = gr(isF ? fineKnob : callMk), off = dt.left + dt.width / 2 - e.clientX;
-            drag = { fine: isF, low: isF ? d0.w : 0, high: isF ? d0.b : dMax, id: e.pointerId, left: bx.left, width: bx.width, offset: abs(off) <= 12 ? off : 0, start: d0.c };
+            const who = isF ? C : pickH(e.clientX);
+            const bx = gr(isF ? fineRail : plotEl);
+            const mk = isF ? fineKnob : (who === LO ? loMk : (who === HI ? hiMk : callMk));
+            const dt = gr(mk), off = dt.left + dt.width / 2 - e.clientX;
+            drag = { fine: isF, who, low: isF ? d0.w : 0, high: isF ? d0.b : dMax, id: e.pointerId, left: bx.left, width: bx.width, offset: abs(off) <= 14 ? off : 0, start: who === LO ? d0.w : (who === HI ? d0.b : d0.c) };
             try { hdl.setPointerCapture(e.pointerId); } catch {}
-            fc0(hdl); spotlight('', true, true);
-            if (abs(off) > 12) moveX(e.clientX);
+            fc0(hdl); hiDrag(who); spotlight(who === C ? '' : who, true, who === C);
+            if (abs(off) > 14) moveX(e.clientX);
           },
           [K_PMV]: e => { if (drag && drag.id === e.pointerId) moveX(e.clientX); else if (!isF) fromP(e); },
           [K_PCN]: endDrag, lostpointercapture: endDrag, [K_PUP]: endDrag,
@@ -1049,13 +1089,28 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
           },
         });
       }
+      for (const [el, who] of [[loMk, LO], [hiMk, HI]]) on(el, {
+        [K_KDN]: e => {
+          if (!valid) return;
+          const st = e.altKey ? 100 : (e.shiftKey ? 1e4 : 1e3), v = who === LO ? d0.w : d0.b;
+          const mv = { [K_AR]: v + st, [K_AU]: v + st, [K_AL]: v - st, [K_AD]: v - st, PageUp: v + 1e4, PageDown: v - 1e4, Home: who === LO ? 0 : d0.c, End: who === LO ? d0.c : max(d0.b, dMax) };
+          if (O.hasOwn(mv, e.key)) { pd(e); spotlight(who, true); setBound(who, mv[e.key]); }
+        },
+      });
     }
 
     const hitC = nd => nd?.closest?.(`[${DC}]`), inX = (el, x) => { const b = gr(el); return x >= b.left && x <= b.right; };
     const fromP = e => {
       if (drag || e.pointerType === K_TCH) return;
-      if (isEd && e.target === scrubEl) spotlight(inX(callMk, e.clientX) ? C : (inX(loMk, e.clientX) ? LO : (inX(hiMk, e.clientX) ? HI : (hasQ && inX(targEl, e.clientX) ? Q : (inX(intEl, e.clientX) ? K_RG : '')))));
-      else spotlight(hitC(e.target)?.dataset.cap || '');
+      if (isEd && e.target === scrubEl) {
+        const wX = midX(loMk), cX = midX(callMk), bX = midX(hiMk), hit = 14;
+        const dW = abs(e.clientX - wX), dC = abs(e.clientX - cX), dB = abs(e.clientX - bX);
+        const hk = dC <= hit && dC <= dW && dC <= dB ? C
+          : (dW <= hit && dW <= dB ? LO
+            : (dB <= hit ? HI
+              : (hasQ && inX(targEl, e.clientX) ? Q : (inX(intEl, e.clientX) ? K_RG : ''))));
+        spotlight(hk);
+      } else spotlight(hitC(e.target)?.dataset.cap || '');
     };
     on(card, {
       pointerover: fromP,
@@ -1448,22 +1503,23 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     edit() {
       const n = edN();
       if (!n) return hd('Cannot edit', 'Select a node first.');
-      const own = n.k === m.ak, vO = !own && !n.ru, ed = edOf(n), td = curD(), nTot = max(n.ds.length, num(n.oc));
+      const own = n.k === m.ak, vO = !own && !n.ru, ed = edOf(n), td = curD();
       const [pn, seg] = spN(n, n.rl);
-      const saveB = okB('save', busy ? K_SV : (own ? (n.sub ? 'Update forecast' : 'Submit forecast') : (vO ? 'Save verdict' : 'Save adjustment')));
-      return D0(
-        avHd(n, own ? 'Your forecast' : (vO ? 'Your verdict' : `Your read on ${pn}`),
-          own ? `${seg || n.rl} · ${n.fb && !n.sub ? `Starting from ${n.ru ? 'team sum' : 'closed won'}` : n.sl}` : (vO ? 'Rep’s call stays intact.' : `${seg || n.rl} · ${n.sl}`)),
-        ...(!vO ? [
+      const saveLbl = busy ? K_SV : (own ? (n.sub ? 'Update forecast' : 'Submit forecast') : (vO ? 'Save verdict' : 'Save adjustment'));
+      const saveB = btn('save', `act ${K_PR}`, dis(), saveLbl);
+      if (!vO) {
+        return D0(
+          avHd(n, own ? 'Your forecast' : `Your read on ${pn}`,
+            own ? `${seg || n.rl} · ${n.fb && !n.sub ? `Starting from ${n.ru ? 'team sum' : 'closed won'}` : n.sl}` : `${seg || n.rl} · ${n.sl}`),
           stNote(n),
-          buildBenchCard(n, true, saveB),
+          buildBenchCard(n, true, saveB, { cta: D('cap-acts', cancelB('cancel'), saveB) }),
           S('field-lbl', 'Rationale'),
           inp(K_NT, dr.note, 'Rationale (optional)', 240),
-        ] : []),
+          errP(true, errC && refP && sAct('refresh', 'Refresh now', K_RS)));
+      }
+      return D0(
+        avHd(n, 'Your verdict', 'Rep’s call stays intact.'),
         td && rDeal(td, true, vds[td.id], ed),
-        td && nTot > ed.length && P(`Showing top ${ed.length} of ${nTot} open deals.`, K_MT),
-        SEC(K_BL, BW(S(K_FRM, 'Field note'), rTab('Field note tag', INSIGHT_TAGS.map(cap), cap(iTag || K_GN), 'itag')),
-          inp('insight', dr.insight, 'Deal or market intel (optional)', 280, 'Field note')),
         errP(true, errC && refP && sAct('refresh', 'Refresh now', K_RS)),
         A(cancelB('cancel'), saveB));
     },
@@ -1847,18 +1903,18 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       [c, ml, bc] = rw.map(v => v * 1000);
       if (c > ml || ml > bc) return fail(`${lvls()[1]} must sit between ${lvls()[0]} and ${lvls()[2]}.`, '[name="n1"]');
     }
-    const df = ed.filter(d => vds[d.id]?.dirty && vds[d.id]?.v);
-    const chD = ed.length === 1 ? (vds[ed[0].id]?.v ? [ed[0]] : []) : (df.length ? df : (vO && cd && vds[cd.id]?.v ? [cd] : []));
-    const needV = ed.find(d => str(vds[d.id]?.why) && !vds[d.id]?.v) || ((ed.length === 1 || vO) && ed.length && !chD.length ? (cd || ed[0]) : null);
-    if (needV) { const ni = ed.indexOf(needV); if (ni !== -1 && ni !== dIdx) { dIdx = ni; paint(); } return fail(`Pick a verdict for ${needV.t}.`, '[role="radio"]'); }
     const oV = [], sv = [];
-    chD.forEach(d => { const v = vds[d.id], w = str(v.why); oV.push({ hubspot_id: d.id, category: lo(v.v).replace(' ', '_'), ...(w ? { note: w } : {}) }); sv.push({ t: d.t, v: v.v, w }); });
-    const iT = str(dr.insight);
+    if (vO) {
+      const df = ed.filter(d => vds[d.id]?.dirty && vds[d.id]?.v);
+      const chD = ed.length === 1 ? (vds[ed[0].id]?.v ? [ed[0]] : []) : (df.length ? df : (cd && vds[cd.id]?.v ? [cd] : []));
+      const needV = ed.find(d => str(vds[d.id]?.why) && !vds[d.id]?.v) || (ed.length && !chD.length ? (cd || ed[0]) : null);
+      if (needV) { const ni = ed.indexOf(needV); if (ni !== -1 && ni !== dIdx) { dIdx = ni; paint(); } return fail(`Pick a verdict for ${needV.t}.`, '[role="radio"]'); }
+      chD.forEach(d => { const v = vds[d.id], w = str(v.why); oV.push({ hubspot_id: d.id, category: lo(v.v).replace(' ', '_'), ...(w ? { note: w } : {}) }); sv.push({ t: d.t, v: v.v, w }); });
+    }
     if (!await write('submit', {
       node_key: n.k, submission_kind: own ? 'submission' : 'assessment', expected_version: n.ver, ...cyc(),
       ...(!vO ? { commit_amount: c, most_likely_amount: ml, best_case_amount: bc } : {}),
       ...(dr.note ? { rationale: str(dr.note) } : {}), ...(oV.length ? { deal_verdicts: oV } : {}),
-      ...(iT ? { field_insights: [{ tag: iTag || K_GN, note: iT, ...(cd ? { deal_hubspot_id: cd.id } : {}) }] } : {}),
     }, 'Save failed.')) return;
     const vs = {};
     for (const k in vds) vs[k] = { ...vds[k] };

@@ -326,19 +326,17 @@ test('Edit flow validates ordering & verdict, handles Cancel vs dirty Discard, s
   host.querySelector('[data-go="stay"]').click();
   assert.equal(host.querySelector('h2').textContent, 'Your read on East Region');
 
-  // Fix ordering on the freshly rendered inputs, require deal verdict first
+  // Fix ordering on the freshly rendered inputs -> Cancel + Save adjustment sit top-right inside .cap-top with zero deal verdict noise; test version conflict preserves draft + exposes Refresh now
   const n0b = host.querySelector('[name="n0"]');
   const n1b = host.querySelector('[name="n1"]');
   const n2b = host.querySelector('[name="n2"]');
+  assert.ok(host.querySelector('.cap-top [data-go="save"]'), 'Save CTA must sit top-right inside One Scale card');
+  assert.ok(host.querySelector('.cap-top [data-go="cancel"]'), 'Cancel must sit beside Save CTA top-right');
+  assert.equal(host.querySelector('[data-go="vote0"]'), null, 'Forecast edit omits deal verdict noise');
+  assert.equal(host.querySelector('[name="insight"]'), null, 'Forecast edit omits field note noise');
   n0b.value = '90'; n0b.dispatchEvent(new window.Event('input', { bubbles: true }));
   n1b.value = '120'; n1b.dispatchEvent(new window.Event('input', { bubbles: true }));
   n2b.value = '200'; n2b.dispatchEvent(new window.Event('input', { bubbles: true }));
-  host.querySelector('[data-go="save"]').click();
-  assert(host.querySelector('#fo-fc-err').textContent.includes('verdict for Northstar Logistics Suite'));
-  assert.equal(calls.length, 0);
-
-  // Choose verdict "Best Case" (index 2) and test version conflict preserves draft + exposes Refresh now
-  host.querySelector('[data-go="vote2"]').click();
   shouldConflict = true;
   host.querySelector('[data-go="save"]').click();
   await new Promise(r => setTimeout(r, 10));
@@ -348,7 +346,7 @@ test('Edit flow validates ordering & verdict, handles Cancel vs dirty Discard, s
   assert.equal(calls[0].arguments.payload.submission_kind, 'assessment');
   assert.equal(calls[0].arguments.payload.expected_version, 0);
   assert.equal(calls[0].arguments.payload.most_likely_amount, 120000);
-  assert.equal(calls[0].arguments.payload.deal_verdicts[0].category, 'best_case');
+  assert.equal(calls[0].arguments.payload.deal_verdicts, undefined);
   assert(host.querySelector('#fo-fc-err').textContent.includes('Version conflict'));
   assert(host.querySelector('[data-go="refresh"]'), 'Version conflict must surface Refresh now');
 
@@ -528,19 +526,16 @@ test('PR 2 flows: Day-1 Setup, HubSpot drift, Field notes capture & roll-up, Cla
   assert(host.textContent.includes('Binary book'));
   assert(host.textContent.includes('Acme Corp discounting 25%'));
 
-  // 7. Edit submits optional field_insights alongside numbers & verdict
+  // 7. Edit submits rationale cleanly alongside numbers with top-right Save CTA (no deal verdict/field note clutter)
   host.querySelector('[data-go="home"]').click();
   host.querySelector('[data-go="edit:east"]').click();
-  host.querySelector('[data-go="vote2"]').click();
-  host.querySelector('[data-go="itag1"]').click(); // Competitor
-  const fiInp = host.querySelector('[name="insight"]');
-  fiInp.value = 'CFO wants Q1 start date on Northstar.';
-  fiInp.dispatchEvent(new window.Event('input', { bubbles: true }));
-  host.querySelector('[data-go="save"]').click();
+  const noteInp = host.querySelector('[name="note"]');
+  noteInp.value = 'CFO wants Q1 start date on Northstar.';
+  noteInp.dispatchEvent(new window.Event('input', { bubbles: true }));
+  host.querySelector('.cap-top [data-go="save"]').click();
   await new Promise(r => setTimeout(r, 10));
   const subCall = calls.find(c => c.arguments.action === 'submit');
-  assert(subCall && subCall.arguments.payload.field_insights[0].tag === 'competitor');
-  assert.equal(subCall.arguments.payload.field_insights[0].note, 'CFO wants Q1 start date on Northstar.');
+  assert.equal(subCall.arguments.payload.rationale, 'CFO wants Q1 start date on Northstar.');
 
   ctrl.destroy();
 });
@@ -877,20 +872,35 @@ test('60-person scale: Setup search + Add all + Claude org-chart handoff, >4 ove
   ctrl.destroy();
 });
 
-test('Multi-deal Rep check-in switches across 4 closing deals and submits all dirty verdicts in deal_verdicts[]', async () => {
+test('Multi-deal verdict-only review switches across 4 closing deals and submits dirty verdicts; Rep own forecast edit stays focused without deal noise', async () => {
+  // 1. Rep own forecast edit is focused (One Scale card + top-right Submit forecast + Rationale, zero deal verdicts)
+  const repDom = makeDom();
+  const repPayload = make60PersonOrgPayload({ tier: 'rep', submitted: 0, overdue: 1, stale: 0 });
+  const repCtrl = renderForecastSurface(repDom.doc, repDom.host, repPayload, { refreshPackage: async () => repPayload });
+  repDom.host.querySelector('[data-go="edit:rep_1"]').click();
+  assert.ok(repDom.host.querySelector('.cap-top [data-go="save"]').textContent.includes('Submit forecast'));
+  assert.equal(repDom.host.querySelector('[data-go="vote0"]'), null);
+  assert.equal(repDom.host.querySelector('[name="insight"]'), null);
+  repCtrl.destroy();
+
+  // 2. Leader verdict-only review on rep_1 switches across 4 closing deals and submits all dirty verdicts
   const { window, doc, host } = makeDom();
   const calls = [];
-  const repPayload = make60PersonOrgPayload({ tier: 'rep', submitted: 0, overdue: 1, stale: 0 });
-  const ctrl = renderForecastSurface(doc, host, repPayload, {
+  const orgPayload = make60PersonOrgPayload({ tier: 'org', submitted: 10, overdue: 18, stale: 1 });
+  const ctrl = renderForecastSurface(doc, host, orgPayload, {
     callServerTool: async req => {
       calls.push(req);
       return { isError: false, content: [{ type: 'text', text: JSON.stringify({ status: 'submitted', version: 1 }) }] };
     },
-    refreshPackage: async () => repPayload,
+    refreshPackage: async () => orgPayload,
   });
 
-  // Open Rep edit view -> sees 1 of 4 · Apex Health switcher
+  // Navigate to rep_1 detail via All tab -> Log verdict opens verdict-only screen (1 of 4 · Apex Health)
+  host.querySelector('[data-go="roll"]').click();
+  host.querySelector('[data-go="rflt2"]').click();
+  host.querySelector('[data-go="detail:rep_1"]').click();
   host.querySelector('[data-go="edit:rep_1"]').click();
+  assert.equal(host.querySelector('h2').textContent, 'Your verdict');
   assert(host.textContent.includes('1 of 4 · Apex Health'));
   assert(host.querySelector('[data-go="dprev"]').hasAttribute('disabled'));
   assert(!host.querySelector('[data-go="dnext"]').hasAttribute('disabled'));
@@ -924,7 +934,7 @@ test('Multi-deal Rep check-in switches across 4 closing deals and submits all di
     { hubspot_id: 'd_1', category: 'commit', note: 'MSA redlines complete' },
     { hubspot_id: 'd_2', category: 'best_case', note: 'Waiting on procurement' },
   ]);
-  assert.equal(host.querySelector('h2').textContent, 'Your call is in.');
+  assert.equal(host.querySelector('h2').textContent, 'Verdict saved.');
   assert(host.textContent.includes('Apex Health · Commit'));
   assert(host.textContent.includes('Northstar Freight · Best Case'));
 
@@ -994,12 +1004,12 @@ test('Scale & critic regressions: no self-nudge, stale/subroll nudge targeting, 
   assert(host.textContent.includes('12 open deals in pipeline.'));
   assert(!host.textContent.includes('+12 more'));
 
-  // Edit on dir_east shows honest "Showing top 5 of 120 open deals." and liveJ diffs against primary_call_category ('commit')
+  // Edit on dir_east stays focused without deal verdict noise and liveJ diffs against primary_call_category ('commit')
   host.querySelector('[data-go="home"]').click();
   host.querySelector('[data-go="roll"]').click();
   host.querySelector('[data-go="detail:dir_east"]').click();
   host.querySelector('[data-go="edit:dir_east"]').click();
-  assert(host.textContent.includes('Showing top 5 of 120 open deals.'));
+  assert(!host.textContent.includes('Showing top 5 of 120 open deals.'));
   const n0 = host.querySelector('[name="n0"]');
   n0.value = '4500'; // dir_east children_rollup_commit is 4400000 -> +$100K above team
   n0.dispatchEvent(new window.Event('input', { bubbles: true }));
@@ -1035,13 +1045,16 @@ test('Scale & critic regressions: no self-nudge, stale/subroll nudge targeting, 
   assert.equal(new Set(keys).size, keys.length, 'Every configured node_key must be unique after add/archive/add');
   ctrl.destroy();
 
-  // 3. Orphan deal note without verdict fails validation and focuses the orphan deal
+  // 3. Orphan deal note without verdict fails validation and focuses the orphan deal in verdict-only mode
   const rDom = makeDom();
   const repCalls = [];
-  const repPayload = make60PersonOrgPayload({ tier: 'rep', submitted: 0, overdue: 1, stale: 0 });
-  const rCtrl = renderForecastSurface(rDom.doc, rDom.host, repPayload, {
+  const orgVPayload = make60PersonOrgPayload({ tier: 'org', submitted: 10, overdue: 18, stale: 1 });
+  const rCtrl = renderForecastSurface(rDom.doc, rDom.host, orgVPayload, {
     callServerTool: async req => { repCalls.push(req); return { isError: false, content: [{ type: 'text', text: '{}' }] }; },
   });
+  rDom.host.querySelector('[data-go="roll"]').click();
+  rDom.host.querySelector('[data-go="rflt2"]').click();
+  rDom.host.querySelector('[data-go="detail:rep_1"]').click();
   rDom.host.querySelector('[data-go="edit:rep_1"]').click();
   const why = rDom.host.querySelector('[name="why"]');
   why.value = 'Champion left company';
@@ -2700,4 +2713,103 @@ test('Unified top-level One Scale home: 2-decimal precision, direct Edit call, 4
   const css = readFileSync(new URL('../design-system/forecast-surface.css', import.meta.url), 'utf8');
   assert(css.includes('.period-btn .short') && css.includes('.period-btn .long'), 'forecast-surface.css must toggle .period-btn .short and .long responsively');
   assert(css.includes('.cap-del.is-tog .cap-del-v') && css.includes('underline dotted'), 'Toggleable %/$ stat must carry dotted underline affordance');
+});
+
+test('Edit forecast One Scale bench supports dragging Worst Case and Best Case endcaps as well as center Forecast dot', () => {
+  const { window, doc, host } = makeDom();
+  const payload = makeForecastCallPayload('org');
+  payload.datasets.agenda_queue.rows[0] = {
+    ...payload.datasets.agenda_queue.rows[0],
+    display_name: 'Dana Voss · CRO',
+    quota: 4000000, closed_won_qtd: 2040000, commit_amount: 2040000, most_likely_amount: 4300000, best_case_amount: 8000000,
+    human_call: 4300000, model_p50: 3910000, submission_status: 'submitted_on_time', has_submission: true,
+  };
+  const ctrl = renderForecastSurface(doc, host, payload, { refreshPackage: async () => payload });
+  host.querySelector('.cap-top [data-go="edit:org_root"]').click();
+
+  const plot = host.querySelector('.bench .plot');
+  const scrub = host.querySelector('.scrub[role="slider"]');
+  const loMk = host.querySelector('.end-lo[role="slider"]');
+  const hiMk = host.querySelector('.end-hi[role="slider"]');
+  const callMk = host.querySelector('.call-mark');
+  const n0 = host.querySelector('input[name="n0"]');
+  const n1 = host.querySelector('input[name="n1"]');
+  const n2 = host.querySelector('input[name="n2"]');
+  assert.ok(loMk && hiMk && scrub, 'Edit mode exposes slider roles on Worst Case, Forecast, and Best Case handles');
+
+  // Mock 800px-wide plot geometry matching current CSS percentages (dMax = $8.00M -> $10K/px)
+  const rect = (left, width) => ({ left, right: left + width, width, top: 0, bottom: 28, height: 28 });
+  const pctX = el => (parseFloat(plot.style.getPropertyValue(el)) || 0) * 8;
+  plot.getBoundingClientRect = () => rect(0, 800);
+  loMk.getBoundingClientRect = () => rect(pctX('--lo') - 10, 20);
+  callMk.getBoundingClientRect = () => rect(pctX('--call') - 16, 32);
+  hiMk.getBoundingClientRect = () => rect(pctX('--hi') - 10, 20);
+
+  const pEv = (type, clientX, pointerId = 1) => Object.assign(
+    new window.Event(type, { bubbles: true, cancelable: true }),
+    { clientX, pointerId, button: 0, isPrimary: true, pointerType: 'mouse' },
+  );
+
+  // 1. Drag left endcap (Worst Case at 204px) right to 300px ($3.00M), then try past Forecast -> clamps at $4.30M
+  scrub.dispatchEvent(pEv('pointerdown', 204));
+  assert.equal(host.querySelector('.cap-lbl .metric').textContent, 'Worst Case');
+  assert.ok(n0.closest('label').classList.contains('is-drag'));
+  scrub.dispatchEvent(pEv('pointermove', 300));
+  assert.equal(n0.value, '3000');
+  assert.equal(n1.value, '4300', 'Dragging Worst Case must not move Forecast');
+  assert.equal(host.querySelector('.cap-hero').textContent, '$3.00M');
+  scrub.dispatchEvent(pEv('pointermove', 500));
+  assert.equal(n0.value, '4300', 'Worst Case clamps cleanly at Forecast');
+  scrub.dispatchEvent(pEv('pointermove', 250));
+  assert.equal(n0.value, '2500');
+  scrub.dispatchEvent(pEv('pointerup', 250));
+  assert(!n0.closest('label').classList.contains('is-drag'));
+  assert.equal(host.querySelector('.cap-lbl .metric').textContent, 'Forecast');
+
+  // 2. Drag right endcap (Best Case at 800px) left to 600px ($6.00M), then verify pointercancel rollback on a second drag
+  scrub.dispatchEvent(pEv('pointerdown', 800, 2));
+  assert.equal(host.querySelector('.cap-lbl .metric').textContent, 'Best Case');
+  assert.ok(n2.closest('label').classList.contains('is-drag'));
+  scrub.dispatchEvent(pEv('pointermove', 600, 2));
+  assert.equal(n2.value, '6000');
+  assert.equal(n1.value, '4300', 'Dragging Best Case must not move Forecast');
+  assert.equal(host.querySelector('.cap-hero').textContent, '$6.00M');
+  scrub.dispatchEvent(pEv('pointerup', 600, 2));
+  // After releasing at $6.00M, dMax rescales to $6.00M -> Best Case stays at 100% of rescaled axis
+  assert.equal(plot.style.getPropertyValue('--hi'), '100%');
+
+  // Drag Best Case right past the 100% edge (to 960px -> $7.20M) and release -> axis expands to fit $7.20M
+  scrub.dispatchEvent(pEv('pointerdown', 800, 3));
+  scrub.dispatchEvent(pEv('pointermove', 960, 3));
+  assert.equal(n2.value, '7200');
+  assert.equal(plot.style.getPropertyValue('--hi'), '100%', 'Visual marker stays clamped inside plot during drag');
+  scrub.dispatchEvent(pEv('pointerup', 960, 3));
+  assert.equal(n2.value, '7200');
+  assert.equal(plot.style.getPropertyValue('--hi'), '100%', 'Rescales cleanly on pointerup');
+
+  // pointercancel rolls back dragged Best Case cleanly
+  scrub.dispatchEvent(pEv('pointerdown', 800, 4));
+  scrub.dispatchEvent(pEv('pointermove', 550, 4));
+  assert.notEqual(n2.value, '7200');
+  scrub.dispatchEvent(pEv('pointercancel', 550, 4));
+  assert.equal(n2.value, '7200');
+
+  // 3. Drag center dot (Forecast at pctX('--call')) to new value within [Worst, Best]
+  const cStart = pctX('--call');
+  scrub.dispatchEvent(pEv('pointerdown', cStart, 5));
+  assert.ok(n1.closest('label').classList.contains('is-drag'));
+  scrub.dispatchEvent(pEv('pointermove', 600, 5));
+  assert.equal(n1.value, '5400');
+  assert.equal(n0.value, '2500', 'Dragging Forecast leaves Worst Case intact');
+  assert.equal(n2.value, '7200', 'Dragging Forecast leaves Best Case intact');
+  scrub.dispatchEvent(pEv('pointerup', 600, 5));
+
+  // 4. Keyboard arrows on Worst Case and Best Case endcap sliders adjust n0 and n2 cleanly
+  const kEv = (key, o = {}) => Object.assign(new window.Event('keydown', { bubbles: true }), { key, ...o });
+  loMk.dispatchEvent(kEv('ArrowRight', { shiftKey: true }));
+  assert.equal(n0.value, '2510');
+  hiMk.dispatchEvent(kEv('ArrowLeft', { shiftKey: true }));
+  assert.equal(n2.value, '7190');
+
+  ctrl.destroy();
 });
