@@ -1,7 +1,8 @@
 // Shared Package Switcher popover & Package Library launcher for ForkOps MCP Apps.
 // Pure DOM helpers only (no innerHTML, no eval, no network calls).
 import { HEX_RE } from './design-system/theme.js';
-import { btn as makeBtn, el as makeEl, on, positionPopover, ap, isArr, pd, rc, sa, stp } from './shared/dom.js';
+import { AH, AL, ap, btn as makeBtn, clT, el as makeEl, isArr, on, pd, positionPopover, rc, sa, stp } from './shared/dom.js';
+import { createRefreshIcon } from './shared/header.js';
 
 const safeHex = (val, fb = '#4d5c33') => typeof val === 'string' && HEX_RE.test(val) ? val : fb;
 const str = (v, fb = '') => typeof v === 'string' ? v : fb;
@@ -40,16 +41,13 @@ export function dedupePackages(rawList) {
   }
 
   const custom = [], official = [];
-  for (const { entry, count } of byName.values()) {
+  for (const { entry } of byName.values()) {
     const isWs = entry.source === 'workspace';
-    const item = {
+    (isWs ? custom : official).push({
       name: entry.name,
       title: trimStr(entry.title) || trimStr(entry.display_name) || entry.name,
-      summary: str(entry.summary),
       version: entry.active_version || entry.version || 'v1',
-      versionCount: count,
       source: isWs ? 'workspace' : 'repo',
-      schemaVersion: entry.schema_version === 2 ? 2 : 1,
       template: str(entry.template),
       extends: typeof entry.extends === 'string' ? entry.extends : null,
       views: isArr(entry.views) ? entry.views : [],
@@ -59,13 +57,12 @@ export function dedupePackages(rawList) {
       hasTheme: Boolean(entry.theme_summary),
       isDefault: Boolean(entry.is_workspace_default),
       updatedAt: str(entry.updated_at),
-      tool: 'run_package',
       runnable: isWs || entry.name === 'sales_analytics' || entry.schema_version === 2,
-    };
-    (isWs ? custom : official).push(item);
+    });
   }
 
-  custom.sort((a, b) => a.updatedAt !== b.updatedAt ? (a.updatedAt < b.updatedAt ? 1 : -1) : a.title.localeCompare(b.title));
+  custom.sort((a, b) => (Number(b.isDefault) - Number(a.isDefault))
+    || (a.updatedAt !== b.updatedAt ? (a.updatedAt < b.updatedAt ? 1 : -1) : a.title.localeCompare(b.title)));
   official.sort((a, b) => a.name === 'sales_analytics' ? -1 : b.name === 'sales_analytics' ? 1 : a.title.localeCompare(b.title));
   return { custom, official };
 }
@@ -133,8 +130,8 @@ export function mountPackageSwitcher(doc, {
         on(row, 'click', async () => {
           if (busy) return;
           if (isCur) return close({ restoreFocus: true });
-          busy = true; sa(row, 'aria-busy', 'true'); close();
-          try { await onSelect?.(pkg); } catch (err) { onError?.(err?.message || 'Could not switch packages.'); } finally { busy = false; }
+          busy = true; sa(row, 'aria-busy', 'true'); sa(trigger, 'aria-busy', 'true'); close();
+          try { await onSelect?.(pkg); } catch (err) { onError?.(err?.message || 'Could not switch packages.'); } finally { busy = false; trigger.removeAttribute('aria-busy'); }
         });
         ap(menu, row);
       }
@@ -199,75 +196,78 @@ export function mountPackageSwitcher(doc, {
 }
 
 /**
- * Interactive Package Library card grid rendered by list_packages inside Claude.
+ * Minimal, frameless Package Launcher rendered by list_packages inside Claude.
  */
 export function renderPackageLibrary(doc, root, rawPackages, { onOpen, onRefresh } = {}) {
   rc(root);
-  const { h, div, sp, pEl } = ui(doc);
-  const shell = div('pkg-library'), header = h('header', '', 'pkg-library-header'), brandRow = div('brand-row');
-  ap(brandRow, sp('forkops', 'wordmark'), sp('PACKAGES', 'eyebrow'));
-  if (typeof onRefresh === 'function') {
-    const acts = div('header-actions'), refBtn = makeBtn(doc, 'Refresh', 'refresh-button');
-    on(refBtn, 'click', async () => {
-      if (refBtn.disabled) return;
-      refBtn.disabled = true; refBtn.textContent = 'Refreshing…';
-      try { await onRefresh(); } finally { if (refBtn.isConnected) { refBtn.disabled = false; refBtn.textContent = 'Refresh'; } }
-    });
-    ap(acts, refBtn); ap(brandRow, acts);
-  }
-  const titleRow = div('title-row'); ap(titleRow, h('h1', 'Your packages'));
-  ap(header, brandRow, titleRow, pEl('Pick a custom, forked, or official package to open live against your synced HubSpot data.', 'pkg-summary'));
-  const errEl = pEl('', 'pkg-library-error', { role: 'alert' }); errEl.hidden = true;
-  ap(shell, header, errEl);
+  const bc = doc.body?.classList;
+  bc?.remove('is-forecast-surface');
+  bc?.add('is-package-launcher');
+  const { div, sp, pEl } = ui(doc), AH_T = { [AH]: 'true' };
+  const shell = div('pkg-launcher'), bar = div('pkg-launcher-bar'), body = div('pkg-launcher-body');
+  const errEl = pEl('', 'pkg-launcher-error', { role: 'alert' }); errEl.hidden = true;
+  const setErr = (m) => { errEl.textContent = m; errEl.hidden = !m; };
 
-  const { custom, official } = dedupePackages(rawPackages);
-  let opening = false;
-  const secGrid = (title, items) => {
-    const sec = h('section', '', 'pkg-library-section'), grid = div('pkg-card-grid');
-    ap(sec, h('h2', title, 'pkg-library-heading'), grid);
-    for (const pkg of items) ap(grid, buildCard(pkg));
-    return sec;
+  const { custom, official } = dedupePackages(rawPackages), runnableOfficial = official.filter(p => p.runnable);
+  const tiles = [];
+  let busy = false, refBtn = null;
+  const clearBusy = (tile) => {
+    busy = false;
+    if (tile) { clT(tile, 'is-loading', false); tile.removeAttribute('aria-busy'); }
+    for (const t of tiles) if (t.isConnected) t.disabled = false;
+    if (refBtn?.isConnected) { refBtn.disabled = false; refBtn.removeAttribute('aria-busy'); }
   };
 
-  function buildCard(pkg) {
-    const card = h('article', '', 'pkg-card', { 'data-package': pkg.name });
-    card.style.borderLeftColor = pkg.accent;
-    const head = div('pkg-card-head'), titleWrap = div('pkg-card-title-wrap'), dot = sp('', 'pkg-switcher-dot', { 'aria-hidden': 'true' });
-    dot.style.backgroundColor = pkg.accent;
-    ap(titleWrap, dot, h('h2', pkg.title, 'pkg-card-title'));
-    const pillText = pkg.source === 'workspace' ? (pkg.versionCount > 1 ? `${pkg.version} · ${pkg.versionCount} versions` : pkg.version) : 'Official';
-    ap(head, titleWrap, sp(pillText, 'version-pill'));
-    ap(card, head, pEl(describePackage(pkg), 'pkg-card-meta'));
-    if (pkg.summary && pkg.summary !== 'Customized workspace Sales Analytics.') ap(card, pEl(pkg.summary, 'pkg-card-summary'));
-
-    const foot = div('pkg-card-foot');
-    if (pkg.runnable && typeof onOpen === 'function') {
-      const openBtn = makeBtn(doc, 'Open →', 'pkg-card-open');
-      on(openBtn, 'click', async () => {
-        if (opening) return;
-        opening = true; errEl.hidden = true; errEl.textContent = '';
-        openBtn.disabled = true; sa(openBtn, 'aria-busy', 'true'); openBtn.textContent = 'Opening…';
-        try { await onOpen(pkg); }
-        catch (err) {
-          opening = false;
-          if (openBtn.isConnected) { openBtn.disabled = false; openBtn.removeAttribute('aria-busy'); openBtn.textContent = 'Open →'; }
-          errEl.textContent = trimStr(err?.message) || 'Could not open this package. Try again or ask Claude to run it.';
-          errEl.hidden = false;
-        }
+  function buildTile(pkg, isFork) {
+    const tile = makeBtn(doc, '', isFork ? 'pkg-tile is-fork' : 'pkg-tile', { 'data-package': pkg.name });
+    if (isFork && pkg.hasTheme) tile.style.setProperty('--pkg-accent', pkg.accent);
+    const right = sp('', 'pkg-tile-right');
+    if (isFork) ap(right, sp(pkg.isDefault ? `Default · ${pkg.version}` : pkg.version, 'pkg-tile-meta'));
+    ap(right, sp('→', 'pkg-tile-arrow', AH_T), sp('', 'pkg-tile-spinner', AH_T));
+    ap(tile, sp(pkg.title, 'pkg-tile-title'), right);
+    if (typeof onOpen === 'function') {
+      on(tile, 'click', async () => {
+        if (busy) return;
+        busy = true; setErr('');
+        clT(tile, 'is-loading', true); sa(tile, 'aria-busy', 'true');
+        for (const t of tiles) t.disabled = true;
+        if (refBtn) refBtn.disabled = true;
+        try { await onOpen(pkg); if (tile.isConnected) clearBusy(tile); }
+        catch (err) { clearBusy(tile); setErr(trimStr(err?.message) || `Could not open ${pkg.title}.`); }
       });
-      ap(foot, openBtn);
-    } else ap(foot, sp('Ask Claude to query this metric definition', 'pkg-card-hint'));
-    ap(card, foot);
-    return card;
+    } else tile.disabled = true;
+    tiles.push(tile);
+    return tile;
   }
 
-  if (custom.length) ap(shell, secGrid('Custom & forked', custom));
-  const runnableOfficial = official.filter(p => p.runnable);
-  if (runnableOfficial.length) {
-    const sec = secGrid(custom.length ? 'Official templates' : 'Get started', runnableOfficial);
-    if (!custom.length) ap(sec, pEl('Tip: Open Sales Analytics or Sales Forecast to customize colors or logo, share with teammates, or ask Claude to add any custom view.', 'pkg-library-tip'));
-    ap(shell, sec);
-  } else if (!custom.length) ap(shell, pEl('No packages have been shared with your account yet.', 'pkg-library-tip'));
+  const addGroup = (cls, items, isFork) => {
+    if (!items.length) return;
+    const g = div(cls);
+    for (const p of items) ap(g, buildTile(p, isFork));
+    ap(body, g);
+  };
+  addGroup('pkg-tile-grid', runnableOfficial, false);
+  addGroup('pkg-fork-list', custom, true);
+  if (!runnableOfficial.length) {
+    clT(bar, 'is-forks-only', true);
+    if (!custom.length) ap(body, pEl('No packages available.', 'pkg-launcher-empty'));
+  }
 
+  ap(bar, body);
+  if (typeof onRefresh === 'function') {
+    refBtn = makeBtn(doc, '', 'icon-btn refresh-button pkg-launcher-refresh', { [AL]: 'Refresh packages', title: 'Refresh packages' });
+    ap(refBtn, createRefreshIcon(doc));
+    on(refBtn, 'click', async () => {
+      if (busy) return;
+      busy = true; setErr('');
+      refBtn.disabled = true; sa(refBtn, 'aria-busy', 'true');
+      try { await onRefresh(); }
+      catch (err) { setErr(trimStr(err?.message) || 'Could not refresh packages.'); }
+      finally { clearBusy(); }
+    });
+    ap(bar, refBtn);
+  }
+
+  ap(shell, bar, errEl);
   ap(root, shell);
 }

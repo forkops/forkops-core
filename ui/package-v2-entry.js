@@ -15,7 +15,11 @@ const status = document.getElementById('status');
 const root = document.getElementById('package-root');
 let delivery = 0;
 const nativeCleanups = [];
-const clearNative = () => { while (nativeCleanups.length) nativeCleanups.pop()?.(); };
+const clearNative = () => {
+  while (nativeCleanups.length) nativeCleanups.pop()?.();
+  renderPackageV2?.cleanup?.(root);
+  document.body?.classList?.remove('is-package-launcher', 'is-forecast-surface');
+};
 let lastToolInput = null;
 
 const INTEGRATIONS_URL = 'https://forkops.ai/workspace/integrations';
@@ -27,7 +31,7 @@ const CONNECTOR_AUTH_RE = /reconnect\s+forkops|settings\s*(?:→|->|>)\s*connect
 const HUBSPOT_ERR_RE = /hubspot|\/workspace\/integrations|crm\s+connection|reconnect.*hubspot/i;
 
 const setStatus = (msg, role = 'status', cls = '', clearRoot = true) => {
-  if (clearRoot) { root.replaceChildren(); root.hidden = true; }
+  if (clearRoot) { clearNative(); root.replaceChildren(); root.hidden = true; }
   status.className = cls;
   status.hidden = false;
   status.setAttribute('role', role);
@@ -130,7 +134,7 @@ const displayModeAction = {
 };
 
 function renderStatusCard({ title = '', message = '', hint = '', actions = [], role = 'alert', clearRoot = true } = {}) {
-  if (clearRoot) { root.replaceChildren(); root.hidden = true; }
+  if (clearRoot) { clearNative(); root.replaceChildren(); root.hidden = true; }
   status.className = 'fo-status-card'; status.hidden = false; status.setAttribute('role', role);
   const children = [];
   for (const [k, v] of [['title', title], ['body', message], ['hint', hint]]) {
@@ -165,7 +169,7 @@ function readContentJson(event) {
   return null;
 }
 
-const SA_SLUG = 'sales_analytics', SA_EXT = 'sales_analytics@v1', SA_LBL = 'Sales Analytics';
+const SA_SLUG = 'sales_analytics', SA_LBL = 'Sales Analytics';
 const readContentText = event => (Array.isArray(event?.content) ? event.content : []).map(c => trimS(c?.text)).filter(Boolean).join(' ').trim();
 
 function isPlainErrorContent(event) {
@@ -179,10 +183,9 @@ function isPlainErrorContent(event) {
 function inferReloadRequest(event) {
   const sc = objOf(event?.structuredContent), cj = readContentJson(event), src = sc || cj || {}, inp = objOf(lastToolInput) || {};
   if (src?.package?.preview === true || src?.preview === true) return null;
-  let pkgName = '', pkgVersion = '', isV2Fork = false;
-  const extendsRp = src?.extends === SA_EXT || src?.package?.parent === SA_EXT;
+  let pkgName = '', pkgVersion = '';
   if (typeof src?.package?.name === 'string' && PKG_NAME_RE.test(src.package.name)) {
-    pkgName = src.package.name; isV2Fork = true;
+    pkgName = src.package.name;
     if (PKG_VER_RE.test(src.package.version || '')) pkgVersion = src.package.version;
   } else if (typeof src?.saved_package?.name === 'string' && PKG_NAME_RE.test(src.saved_package.name)) {
     pkgName = src.saved_package.name;
@@ -274,59 +277,68 @@ async function reloadFromCard(reloadReq) {
   }
 }
 
-const listPackages = hasTools ? async () => extractPackagesFromToolResult(await app.callServerTool({ name: 'list_packages', arguments: {} })) : undefined;
+const SWITCH_CACHE_TTL_MS = 90_000, switchCache = new Map(), inFlightSwitches = new Map();
+let listCache = null, listInFlight = null;
+const MUTATING_TOOLS = new Set('manage_forecast,patch_package,update_package_layout,customize_package,rename_package,set_package_version,apply_package_edit,manage_package_access,fork_package,save_package,set_goals,save_goals_slice'.split(','));
+const fresh = (entry) => entry && Date.now() - entry.at < SWITCH_CACHE_TTL_MS;
 
-async function openLibrary(cachedRaw) {
+const fetchPackages = (force = false) => {
+  if (!force && fresh(listCache)) return Promise.resolve(listCache.pkgs);
+  if (!force && listInFlight) return listInFlight;
+  const p = app.callServerTool({ name: 'list_packages', arguments: {} }).then(res => {
+    if (!res || res.isError) throw new Error(extractToolError(res, 'Could not refresh packages.'));
+    const pkgs = extractPackagesFromToolResult(res);
+    listCache = { pkgs, at: Date.now() };
+    return pkgs;
+  }).finally(() => { if (listInFlight === p) listInFlight = null; });
+  return (listInFlight = p);
+};
+
+const listPackages = hasTools ? () => fetchPackages(false) : undefined;
+
+async function openLibrary(cachedRaw, force = false) {
   const current = ++delivery;
   if (Array.isArray(cachedRaw)) return mountLibrary(cachedRaw);
   if (!hasTools) return;
-  const res = await app.callServerTool({ name: 'list_packages', arguments: {} });
-  if (current === delivery) mountLibrary(extractPackagesFromToolResult(res));
+  const pkgs = await fetchPackages(force);
+  if (current === delivery) mountLibrary(pkgs);
 }
-
-function toolForPackage() {
-  return 'run_package';
-}
-
-const SWITCH_CACHE_TTL_MS = 90_000;
-const switchCache = new Map();
-const MUTATING_TOOLS = new Set([
-  'manage_forecast', 'patch_package', 'update_package_layout', 'customize_package',
-  'rename_package', 'set_package_version', 'apply_package_edit',
-  'manage_package_access', 'fork_package', 'save_package',
-  'set_goals', 'save_goals_slice',
-]);
 
 function callServerToolTracked(params) {
   const name = params?.name, args = params?.arguments;
-  if (MUTATING_TOOLS.has(name) || args?.refresh === true || args?.scenario) switchCache.clear();
+  if (MUTATING_TOOLS.has(name) || args?.refresh === true || args?.scenario) {
+    switchCache.clear(); inFlightSwitches.clear(); listCache = null;
+  }
   return app.callServerTool(params);
 }
 
 async function selectPackage(pkg) {
   if (!hasTools) return;
   lastToolInput = null;
-  const startDelivery = delivery;
-  const key = pkg?.name && toolForPackage(pkg) === 'run_package' ? pkg.name : '';
-  const hit = key ? switchCache.get(key) : null;
-  if (hit && Date.now() - hit.at < SWITCH_CACHE_TTL_MS) {
-    await renderEvent(hit.event, { keepExistingOnError: true });
-    return;
+  const startDelivery = delivery, key = pkg?.name || '', hit = key ? switchCache.get(key) : null;
+  if (fresh(hit)) return renderEvent(hit.event, { keepExistingOnError: true, preUnpacked: hit.payload });
+  let req = key ? inFlightSwitches.get(key) : null;
+  if (!req) {
+    req = app.callServerTool({ name: 'run_package', arguments: { package: pkg.name } })
+      .finally(() => { if (key && inFlightSwitches.get(key) === req) inFlightSwitches.delete(key); });
+    if (key) inFlightSwitches.set(key, req);
   }
-  const res = await app.callServerTool({ name: toolForPackage(pkg), arguments: { package: pkg.name } });
+  const res = await req;
   if (startDelivery !== delivery) return;
   if (!res || res.isError) throw new Error(extractToolError(res, `Could not open ${pkg.title || pkg.name}.`));
-  if (key && res._meta?.package_v2_payload) switchCache.set(key, { event: res, at: Date.now() });
-  await renderEvent(res, { keepExistingOnError: true });
+  await renderEvent(res, { keepExistingOnError: true, cacheKey: key });
 }
 
 function mountLibrary(rawPackages) {
+  clearNative();
+  if (Array.isArray(rawPackages)) listCache = { pkgs: rawPackages, at: Date.now() };
   renderPackageLibrary(document, root, rawPackages, {
     onOpen: hasTools ? selectPackage : undefined,
-    onRefresh: hasTools ? () => openLibrary() : undefined,
+    onRefresh: hasTools ? () => openLibrary(null, true) : undefined,
   });
   root.hidden = false;
-  setStatus('ForkOps packages directory loaded.', 'status', 'sr-only', false);
+  setStatus('ForkOps packages ready.', 'status', 'sr-only', false);
+  notifyHeightChange();
 }
 
 const handleRenderErr = (err, keepExistingOnError, current, event) => {
@@ -346,7 +358,7 @@ const handleRenderErr = (err, keepExistingOnError, current, event) => {
   }
 };
 
-async function renderEvent(event, { keepExistingOnError = false, updatedNotice = '', initialToast = null, allowRehydrate = true } = {}) {
+async function renderEvent(event, { keepExistingOnError = false, updatedNotice = '', initialToast = null, allowRehydrate = true, preUnpacked = null, cacheKey = '' } = {}) {
   applyHostContext(typeof app.getHostContext === 'function' ? app.getHostContext() : null);
   const scStatus = event?.structuredContent?.status;
   if (scStatus === 'syncing' || scStatus === 'pipeline_unavailable') {
@@ -358,8 +370,7 @@ async function renderEvent(event, { keepExistingOnError = false, updatedNotice =
     );
   }
   const current = ++delivery;
-  clearNative();
-  if (!keepExistingOnError) { root.replaceChildren(); root.hidden = true; }
+  if (!keepExistingOnError) { clearNative(); root.replaceChildren(); root.hidden = true; }
   if (event?.isError) {
     const errText = extractToolError(event, "ForkOps couldn't run this package. Please check the package and try again.");
     if (keepExistingOnError) throw new Error(errText);
@@ -377,11 +388,14 @@ async function renderEvent(event, { keepExistingOnError = false, updatedNotice =
   // 2. Native Sales Analytics dashboard (official sales_analytics or legacy SavedPulse)
   if (!event?._meta?.package_v2_payload && event?._meta?.dashboard_payload) {
     try {
-      const embedded = await unpackPayload(event._meta);
+      const embedded = preUnpacked || await unpackPayload(event._meta);
       if (current !== delivery) return;
+      if (keepExistingOnError) clearNative();
       const result = event?.structuredContent || {};
       let activePkg = typeof result?.saved_package?.name === 'string' && result.saved_package.name ? result.saved_package.name : SA_SLUG;
       const compareArg = typeof result?.compare === 'string' && ['month', 'year'].includes(result.compare) ? result.compare : null;
+      const cKey = cacheKey || (!compareArg && !lastToolInput?.version ? activePkg : '');
+      if (cKey && event?._meta?.dashboard_payload) switchCache.set(cKey, { event, payload: embedded, at: Date.now() });
       const isOwner = result?.is_owner !== false && embedded.dashboard_data?.is_owner !== false;
       const isPublicDemo = embedded.dashboard_data?.demo_public === true || result?.demo_public === true;
       const extractSlug = (info) => (
@@ -550,6 +564,7 @@ async function renderEvent(event, { keepExistingOnError = false, updatedNotice =
       if (result.freshness?.stale) parts.push('source data is stale');
       if (refreshNotice) parts.push(refreshNotice);
       setStatus(parts.join(' · '), 'status', 'sr-only', false);
+      notifyHeightChange();
     } catch (err) { handleRenderErr(err, keepExistingOnError, current, event); }
     return;
   }
@@ -609,15 +624,16 @@ async function renderEvent(event, { keepExistingOnError = false, updatedNotice =
 
   // 4. Package v2 sandboxed app
   try {
-    const payload = await unpackPackageV2Payload(event?._meta);
+    const payload = preUnpacked || await unpackPackageV2Payload(event?._meta);
     if (current !== delivery) return;
-    if (
-      payload?.package?.name && event?._meta?.package_v2_payload && !payload.package.preview
+    if (keepExistingOnError) clearNative();
+    const cKey = cacheKey || (
+      payload?.package?.name && !payload.package.preview
       && !payload.draft?.is_draft && !payload.active_scenario && !Object.keys(payload.params || {}).length
       && !lastToolInput?.version
-    ) {
-      switchCache.set(payload.package.name, { event, at: Date.now() });
-    }
+        ? payload.package.name : ''
+    );
+    if (cKey && event?._meta?.package_v2_payload) switchCache.set(cKey, { event, payload, at: Date.now() });
     const payloadWithOutcome = refreshOutcome ? { ...payload, refresh_outcome: refreshOutcome } : payload;
     renderPackageV2(document, root, payloadWithOutcome, {
       callServerTool: callServerToolTracked, openLink, sendMessage: sendRuntimeMessage,
@@ -629,6 +645,7 @@ async function renderEvent(event, { keepExistingOnError = false, updatedNotice =
     });
     root.hidden = false;
     setStatus(`${payload.package.title} · ${payload.package.citation}${payload.as_of ? ` · as of ${payload.as_of}` : ''}${refreshNotice ? ` · ${refreshNotice}` : ''}`, 'status', 'sr-only', false);
+    notifyHeightChange();
   } catch (err) { handleRenderErr(err, keepExistingOnError, current, event); }
 }
 

@@ -89,6 +89,8 @@ def test_universal_mcp_surface_budgets_and_zero_retired_tools():
     assert len(STAGE1_INSTRUCTIONS) <= 2_400, f"Instructions too long: {len(STAGE1_INSTRUCTIONS)} chars"
     assert "render at most one App frame per turn" in STAGE1_INSTRUCTIONS
     assert "include_ui=true" in STAGE1_INSTRUCTIONS
+    assert "without calling list_packages first" in STAGE1_INSTRUCTIONS
+    assert "never chain list_packages + run_package" in STAGE1_INSTRUCTIONS
 
     server = create_server(demo=True)
     tools = _list_tools_sync(server)
@@ -97,9 +99,13 @@ def test_universal_mcp_surface_budgets_and_zero_retired_tools():
     assert tool_names == (EXPECTED_MODEL_TOOLS | EXPECTED_APP_ONLY_TOOLS)
     assert not (tool_names & RETIRED_LEGACY_TOOLS)
 
+    lp_tool = next(t for t in tools if t.name == "list_packages")
+    assert "call run_package directly" in (lp_tool.description or "")
+
     rp_tool = next(t for t in tools if t.name == "run_package")
     assert "once per turn" in (rp_tool.description or "")
     assert "include_ui=false" in (rp_tool.description or "")
+    assert "skip list_packages" in (rp_tool.description or "")
 
     # Verify visibility tags distinguish the 9 app-only tools cleanly.
     app_only_found = set()
@@ -123,6 +129,11 @@ def test_demo_mode_runs_all_official_packages_with_headless_parity():
     # 1. list_packages exposes strictly the 2 official packages routed through universal run_package.
     list_res = _call_tool_sync(server, "list_packages")
     assert not list_res.is_error
+    assert list_res.meta["ui"]["resourceUri"] == app_shell.URI
+    assert list_res.meta["ui/resourceUri"] == app_shell.URI
+    assert "sales_analytics" in list_res.content[0].text
+    assert "sales_forecast" in list_res.content[0].text
+    assert "at most one App frame per turn" in list_res.content[0].text
     pkgs = list_res.structured_content["packages"]
     assert {p["name"] for p in pkgs} == OFFICIAL_PACKAGE_NAMES == frozenset({"sales_analytics", "sales_forecast"})
     assert all(p["tool"] == "run_package" for p in pkgs)

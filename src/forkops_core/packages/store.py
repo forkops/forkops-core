@@ -176,12 +176,18 @@ class PackageStore:
         ).fetchone()
         return dict(row) if row else None
 
-    def list_packages(self, *, include_archived: bool = False) -> list[dict[str, Any]]:
+    def list_packages(
+        self,
+        *,
+        include_archived: bool = False,
+        include_definition: bool = False,
+    ) -> list[dict[str, Any]]:
         clause = "" if include_archived else "AND a.archived_at IS NULL"
+        extra_cols = ", v.definition" if include_definition else ""
         rows = self.conn.execute(
             f"""
             SELECT a.package_name, a.active_version, COALESCE(a.display_title, v.title) AS title,
-                   a.is_workspace_default, a.archived_at, a.updated_at, v.extends, v.note, v.created_by
+                   a.is_workspace_default, a.archived_at, a.updated_at, v.extends, v.note, v.created_by{extra_cols}
             FROM public.workspace_package_active a
             JOIN public.workspace_package_versions v
               ON v.team_id = a.team_id AND v.package_name = a.package_name AND v.version = a.active_version

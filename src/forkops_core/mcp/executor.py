@@ -19,6 +19,7 @@ from contextvars import ContextVar
 from copy import deepcopy
 from datetime import date, datetime
 from decimal import Decimal
+from functools import lru_cache
 from time import perf_counter
 from typing import Any, Protocol, runtime_checkable
 from uuid import UUID
@@ -175,8 +176,8 @@ def pack_package_v2_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def load_official_spec(slug: str) -> dict[str, Any]:
-    """Load and compile an official package's canonical Git directory into a PackageV2 spec."""
+@lru_cache(maxsize=8)
+def _load_official_spec_cached(slug: str) -> dict[str, Any]:
     pkg_dir = builtin_packages_dir() / slug
     if not pkg_dir.is_dir():
         raise PackageError(f"Official package directory not found for {slug!r}")
@@ -194,6 +195,11 @@ def load_official_spec(slug: str) -> dict[str, Any]:
         if not spec.get("config") and eng.default_config:
             spec["config"] = deepcopy(eng.default_config)
     return spec
+
+
+def load_official_spec(slug: str) -> dict[str, Any]:
+    """Load and compile an official package's canonical Git directory into a PackageV2 spec."""
+    return deepcopy(_load_official_spec_cached(slug))
 
 
 def resolve_package_record(
@@ -346,14 +352,17 @@ def list_workspace_and_official_packages(reader: Reader) -> list[dict[str, Any]]
     if getattr(reader, "conn", None) is not None:
         store = PackageStore(reader.conn, reader.team_id)
         access = PackageAccessStore(reader.conn, reader.team_id)
-        for row in store.list_packages():
+        for row in store.list_packages(include_definition=True):
             slug = str(row["package_name"])
             if slug in OFFICIAL_PACKAGE_NAMES:
                 continue
             if not access.can_view_package(package_name=slug, actor=reader.actor):
                 continue
-            ver_row = store.get_version(slug, row["active_version"])
-            spec = dict((ver_row or {}).get("definition") or {})
+            raw_def = row.get("definition")
+            if raw_def is None:
+                ver_row = store.get_version(slug, row["active_version"])
+                raw_def = (ver_row or {}).get("definition")
+            spec = dict(raw_def or {})
             th = spec.get("theme") if isinstance(spec.get("theme"), Mapping) else None
             items.append(
                 {
