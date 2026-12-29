@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
@@ -889,12 +889,18 @@ def build_weekly_trajectory(
     tz: Any,
     primary_call_category: str = "most_likely",
     pit_metrics_fn: Callable[[datetime, str], tuple[Decimal, Decimal] | None] | None = None,
+    as_of_date: date | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
     """Compute chronological week-by-week trajectory for the quarter plus same-time prior-quarter comparison."""
     subs_by_cycle: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
     for s in submissions:
         if s.get("is_current", True):
             subs_by_cycle[str(s.get("cycle_id") or "")].append(s)
+
+    try:
+        fp_q_start, fp_q_end = period_bounds(fiscal_period, fy_start_month=fy_start_month)
+    except Exception:
+        fp_q_start, fp_q_end = None, None
 
     live_quota = _dec_opt(call_brief.get("quota"))
     live_won = _dec_opt(call_brief.get("closed_won_qtd")) or ZERO
@@ -905,6 +911,22 @@ def build_weekly_trajectory(
     live_sub_cnt = int(call_brief.get("submitted_nodes") or 0)
     live_tot_cnt = int(call_brief.get("total_nodes") or max(len(visible_node_keys), 1))
     min_depth = min((int(m.get("layer_depth") or 0) for m in node_meta_by_key.values()), default=0)
+
+    def _cycle_local_date(cyc: Mapping[str, Any], is_live_open: bool, wk_idx: int) -> date | None:
+        if is_live_open and as_of_date is not None:
+            if fp_q_start is not None and fp_q_end is not None:
+                return max(fp_q_start, min(as_of_date, fp_q_end))
+            return as_of_date
+        ts = parse_timestamp(cyc.get("locked_at")) or parse_timestamp(cyc.get("final_due_at"))
+        if ts is not None:
+            try:
+                return ts.astimezone(tz).date()
+            except Exception:
+                return ts.date()
+        if fp_q_start is not None and fp_q_end is not None:
+            span = max(0, (fp_q_end - fp_q_start).days)
+            return fp_q_start + timedelta(days=min(max(0, (wk_idx - 1) * 7 + 6), span))
+        return None
 
     def _cycle_date_label(cyc: Mapping[str, Any], is_live_open: bool) -> str:
         if is_live_open:
@@ -1005,6 +1027,8 @@ def build_weekly_trajectory(
 
         cov = _dec_opt(snap.get("coverage_ratio")) if (not is_live_open and is_org_scope and snap.get("coverage_ratio") is not None) else None
         cov_f = float(cov.quantize(TWO_DP, rounding=ROUND_HALF_UP)) if cov is not None else _cov_of(open_d, won_d, quota_d)
+        c_date = _cycle_local_date(cyc, is_live_open, wk_idx) if fp_target == fiscal_period else None
+        c_day = (c_date - fp_q_start).days + 1 if (c_date is not None and fp_q_start is not None) else None
 
         return {
             "cycle_key": ck,
@@ -1013,6 +1037,8 @@ def build_weekly_trajectory(
             "status": st,
             "is_current": is_active,
             "date_label": _cycle_date_label(cyc, is_live_open),
+            "iso_date": c_date.isoformat() if c_date is not None else None,
+            "day": c_day,
             "won": _r2(won_d),
             "open_pipeline": _r2(open_d),
             "quota": _r2(quota_d),
@@ -1100,3 +1126,158 @@ def build_weekly_trajectory(
         prior_same_week = None
 
     return weeks, prior_same_week
+
+
+def build_trajectory_steps(
+    *,
+    deals: Sequence[Mapping[str, Any]],
+    weeks: Sequence[Mapping[str, Any]],
+    cycles: Sequence[Mapping[str, Any]],
+    root_submission_history: Sequence[Mapping[str, Any]],
+    root_node_keys: set[str],
+    fiscal_period: str,
+    q_start: date,
+    q_end: date,
+    as_of_date: date,
+    tz: Any,
+    tz_name: str | None = None,
+    primary_call_category: str = "most_likely",
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Compute exact pure-Decimal step-up events for closed-won deals and discrete puts/takes for forecast calls."""
+    end_d = max(q_start, min(as_of_date, q_end))
+
+    # 1. Closed-won deal step-ups grouped by exact close date (cumulative staircase across QTD)
+    won_by_date: dict[date, list[Mapping[str, Any]]] = defaultdict(list)
+    for d in deals:
+        if stage_class(d.get("dealstage")) != "closed_won":
+            continue
+        cd = to_date(d.get("closedate"), tz_name=tz_name)
+        if cd is None or not (q_start <= cd <= end_d):
+            continue
+        if _dec(d.get("amount")) <= ZERO:
+            continue
+        won_by_date[cd].append(d)
+
+    won_steps: list[dict[str, Any]] = []
+    running_won = ZERO
+    for cd in sorted(won_by_date.keys()):
+        day_deals = won_by_date[cd]
+        day_sum = sum((_dec(d.get("amount")) for d in day_deals), ZERO)
+        running_won += day_sum
+        top_deal = max(day_deals, key=lambda d: (_dec(d.get("amount")), str(d.get("dealname") or "")))
+        top_name = str(top_deal.get("dealname") or top_deal.get("hubspot_id") or "Closed won deal").strip()[:48]
+        won_steps.append({
+            "day": (cd - q_start).days + 1,
+            "iso_date": cd.isoformat(),
+            "date_label": f"{cd.strftime('%b')} {cd.day}",
+            "delta": _r2(day_sum),
+            "cum": _r2(running_won),
+            "count": len(day_deals),
+            "top": top_name,
+        })
+
+    # 2. Forecast call puts & takes (weekly calls + mid-week root call revisions)
+    cyc_by_key = {
+        str(c.get("cycle_key") or ""): c
+        for c in cycles
+        if str(c.get("fiscal_period") or "") == fiscal_period
+    }
+    hist_by_cycle: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    for s in root_submission_history:
+        if str(s.get("node_key") or "") in root_node_keys:
+            hist_by_cycle[str(s.get("cycle_id") or "")].append(s)
+
+    def _sub_sort_key(s: Mapping[str, Any]) -> tuple[datetime, int]:
+        ts = parse_timestamp(s.get("submitted_at")) or datetime.min.replace(tzinfo=UTC)
+        return (ts, int(s.get("version") or 1))
+
+    call_steps: list[dict[str, Any]] = []
+    prev_call: Decimal | None = None
+    last_day: float = 0.0
+
+    for wk in weeks:
+        ck = str(wk.get("cycle_key") or "")
+        wk_idx = int(wk.get("week_index") or 1)
+        wk_day = float(wk.get("day")) if wk.get("day") is not None else float(max(1, (wk_idx - 1) * 7 + 6))
+        wk_call = _dec_opt(wk.get("human_call"))
+        cyc = cyc_by_key.get(ck)
+        cid = str(cyc.get("cycle_id") or "") if cyc else ""
+        c_hist = sorted(hist_by_cycle.get(cid, ()), key=_sub_sort_key)
+
+        if c_hist:
+            cur_by_root: dict[str, Decimal] = {}
+            for s in c_hist:
+                nk = str(s.get("node_key") or "")
+                cv = _submission_primary_call(s, primary_call_category)
+                if cv is None:
+                    continue
+                cur_by_root[nk] = cv
+                if len(cur_by_root) < len(root_node_keys):
+                    continue
+                total_c = sum(cur_by_root.values(), ZERO)
+                ts = parse_timestamp(s.get("submitted_at"))
+                if ts is not None:
+                    try:
+                        local_dt = ts.astimezone(tz)
+                        s_date = max(q_start, min(local_dt.date(), end_d))
+                        day_frac = (local_dt.hour * 60 + local_dt.minute) / 1440.0
+                        s_day = round((s_date - q_start).days + 1 + day_frac, 3)
+                        d_lbl = f"{s_date.strftime('%b')} {s_date.day}"
+                    except Exception:
+                        s_date = None
+                        s_day = wk_day
+                        d_lbl = str(wk.get("date_label") or "")
+                else:
+                    s_date = None
+                    s_day = wk_day
+                    d_lbl = str(wk.get("date_label") or "")
+
+                # Keep chronological order inside the quarter window up to the cycle's own date
+                s_day = min(max(s_day, last_day), max(wk_day, last_day))
+                if prev_call is not None and abs(total_c - prev_call) < Decimal("1"):
+                    continue
+                # Skip emitting a separate pre-week edit if it equals the final cycle point at the same date
+                if wk_call is not None and abs(total_c - wk_call) < Decimal("1") and abs(wk_day - s_day) < 1.0:
+                    continue
+                call_steps.append({
+                    "day": s_day,
+                    "iso_date": s_date.isoformat() if s_date is not None else str(wk.get("iso_date") or ""),
+                    "date_label": d_lbl,
+                    "week_index": wk_idx,
+                    "cycle_key": ck,
+                    "call": _r2(total_c),
+                    "delta": _r2(total_c - prev_call) if prev_call is not None else None,
+                    "kind": "edit",
+                    "rationale": str(s.get("rationale") or "").strip()[:140],
+                })
+                prev_call = total_c
+                last_day = s_day
+
+        if wk_call is not None:
+            emit_day = max(wk_day, last_day)
+            if (
+                call_steps
+                and call_steps[-1]["cycle_key"] == ck
+                and prev_call is not None
+                and abs(wk_call - prev_call) < Decimal("1")
+                and abs(emit_day - float(call_steps[-1]["day"])) < 1.0
+            ):
+                call_steps[-1]["kind"] = "week"
+                call_steps[-1]["day"] = emit_day
+                call_steps[-1]["date_label"] = str(wk.get("date_label") or call_steps[-1]["date_label"])
+            else:
+                call_steps.append({
+                    "day": emit_day,
+                    "iso_date": str(wk.get("iso_date") or ""),
+                    "date_label": str(wk.get("date_label") or ""),
+                    "week_index": wk_idx,
+                    "cycle_key": ck,
+                    "call": _r2(wk_call),
+                    "delta": _r2(wk_call - prev_call) if prev_call is not None else None,
+                    "kind": "week",
+                    "rationale": "",
+                })
+                prev_call = wk_call
+                last_day = emit_day
+
+    return won_steps, call_steps
