@@ -491,6 +491,10 @@ body.is-forecast-surface :is(.pkg-header, .workflows-bar, .scenarios-bar, .pkg-t
   & .cap-edit { gap: 8px; }
   & .cap-edit .dot { display: grid; place-items: center; width: 16px; height: 16px; }
   & .cap-edit .dot::after { content: ""; width: 6px; height: 7px; border-inline: 2px solid var(--cut); }
+  & .cap-edit .end-cap .tick { width: 4px; height: 18px; border-radius: 2px; background: var(--ink); box-shadow: 0 0 0 2px var(--cut); }
+  & .cap-edit .bench.small-range .end-cap .tick { width: 3px; height: 21px; }
+  & .cap-edit .end-cap.lit .tick { box-shadow: 0 0 0 2px var(--cut), 0 0 0 5px var(--ink-soft); }
+  & .cap-edit .end-cap[aria-disabled="true"] .tick { opacity: .45; }
   & .editor { border-top: 1px solid var(--grid); padding-top: 10px; margin-top: 4px; }
   & .cap-edit-hd { gap: 6px 12px; margin-bottom: 0; }
   & .cap-edit .match { font-size: 13px; min-height: 26px; font-weight: 550; }
@@ -507,7 +511,8 @@ body.is-forecast-surface :is(.pkg-header, .workflows-bar, .scenarios-bar, .pkg-t
   & .editor .ul-field:last-child .snug-money { justify-content: flex-end; }
   & .editor .ul-field.is-hero { text-align: center; }
   & .editor .ul-field.is-hero .snug-money { justify-content: center; }
-  & .ul-field:focus-within { border-bottom-color: var(--ink); color: var(--ink); box-shadow: 0 1px 0 var(--ink); }
+  & .ul-field:focus-within, & .ul-field.is-drag { border-bottom-color: var(--ink); color: var(--ink); box-shadow: 0 1px 0 var(--ink); }
+  & .ul-field.is-drag .ul-lbl { color: var(--ink); }
   & .ul-field.invalid { border-color: var(--bad); }
   & .ul-lbl { display: block; font-size: 11px; line-height: 15px; font-weight: 500; color: var(--muted); }
   & .ul-field.is-hero .ul-lbl { color: var(--ink); }

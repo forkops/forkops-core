@@ -2701,3 +2701,102 @@ test('Unified top-level One Scale home: 2-decimal precision, direct Edit call, 4
   assert(css.includes('.period-btn .short') && css.includes('.period-btn .long'), 'forecast-surface.css must toggle .period-btn .short and .long responsively');
   assert(css.includes('.cap-del.is-tog .cap-del-v') && css.includes('underline dotted'), 'Toggleable %/$ stat must carry dotted underline affordance');
 });
+
+test('Edit forecast One Scale bench supports dragging Worst Case and Best Case endcaps as well as center Forecast dot', () => {
+  const { window, doc, host } = makeDom();
+  const payload = makeForecastCallPayload('org');
+  payload.datasets.agenda_queue.rows[0] = {
+    ...payload.datasets.agenda_queue.rows[0],
+    display_name: 'Dana Voss · CRO',
+    quota: 4000000, closed_won_qtd: 2040000, commit_amount: 2040000, most_likely_amount: 4300000, best_case_amount: 8000000,
+    human_call: 4300000, model_p50: 3910000, submission_status: 'submitted_on_time', has_submission: true,
+  };
+  const ctrl = renderForecastSurface(doc, host, payload, { refreshPackage: async () => payload });
+  host.querySelector('.cap-top [data-go="edit:org_root"]').click();
+
+  const plot = host.querySelector('.bench .plot');
+  const scrub = host.querySelector('.scrub[role="slider"]');
+  const loMk = host.querySelector('.end-lo[role="slider"]');
+  const hiMk = host.querySelector('.end-hi[role="slider"]');
+  const callMk = host.querySelector('.call-mark');
+  const n0 = host.querySelector('input[name="n0"]');
+  const n1 = host.querySelector('input[name="n1"]');
+  const n2 = host.querySelector('input[name="n2"]');
+  assert.ok(loMk && hiMk && scrub, 'Edit mode exposes slider roles on Worst Case, Forecast, and Best Case handles');
+
+  // Mock 800px-wide plot geometry matching current CSS percentages (dMax = $8.00M -> $10K/px)
+  const rect = (left, width) => ({ left, right: left + width, width, top: 0, bottom: 28, height: 28 });
+  const pctX = el => (parseFloat(plot.style.getPropertyValue(el)) || 0) * 8;
+  plot.getBoundingClientRect = () => rect(0, 800);
+  loMk.getBoundingClientRect = () => rect(pctX('--lo') - 10, 20);
+  callMk.getBoundingClientRect = () => rect(pctX('--call') - 16, 32);
+  hiMk.getBoundingClientRect = () => rect(pctX('--hi') - 10, 20);
+
+  const pEv = (type, clientX, pointerId = 1) => Object.assign(
+    new window.Event(type, { bubbles: true, cancelable: true }),
+    { clientX, pointerId, button: 0, isPrimary: true, pointerType: 'mouse' },
+  );
+
+  // 1. Drag left endcap (Worst Case at 204px) right to 300px ($3.00M), then try past Forecast -> clamps at $4.30M
+  scrub.dispatchEvent(pEv('pointerdown', 204));
+  assert.equal(host.querySelector('.cap-lbl .metric').textContent, 'Worst Case');
+  assert.ok(n0.closest('label').classList.contains('is-drag'));
+  scrub.dispatchEvent(pEv('pointermove', 300));
+  assert.equal(n0.value, '3000');
+  assert.equal(n1.value, '4300', 'Dragging Worst Case must not move Forecast');
+  assert.equal(host.querySelector('.cap-hero').textContent, '$3.00M');
+  scrub.dispatchEvent(pEv('pointermove', 500));
+  assert.equal(n0.value, '4300', 'Worst Case clamps cleanly at Forecast');
+  scrub.dispatchEvent(pEv('pointermove', 250));
+  assert.equal(n0.value, '2500');
+  scrub.dispatchEvent(pEv('pointerup', 250));
+  assert(!n0.closest('label').classList.contains('is-drag'));
+  assert.equal(host.querySelector('.cap-lbl .metric').textContent, 'Forecast');
+
+  // 2. Drag right endcap (Best Case at 800px) left to 600px ($6.00M), then verify pointercancel rollback on a second drag
+  scrub.dispatchEvent(pEv('pointerdown', 800, 2));
+  assert.equal(host.querySelector('.cap-lbl .metric').textContent, 'Best Case');
+  assert.ok(n2.closest('label').classList.contains('is-drag'));
+  scrub.dispatchEvent(pEv('pointermove', 600, 2));
+  assert.equal(n2.value, '6000');
+  assert.equal(n1.value, '4300', 'Dragging Best Case must not move Forecast');
+  assert.equal(host.querySelector('.cap-hero').textContent, '$6.00M');
+  scrub.dispatchEvent(pEv('pointerup', 600, 2));
+  // After releasing at $6.00M, dMax rescales to $6.00M -> Best Case stays at 100% of rescaled axis
+  assert.equal(plot.style.getPropertyValue('--hi'), '100%');
+
+  // Drag Best Case right past the 100% edge (to 960px -> $7.20M) and release -> axis expands to fit $7.20M
+  scrub.dispatchEvent(pEv('pointerdown', 800, 3));
+  scrub.dispatchEvent(pEv('pointermove', 960, 3));
+  assert.equal(n2.value, '7200');
+  assert.equal(plot.style.getPropertyValue('--hi'), '100%', 'Visual marker stays clamped inside plot during drag');
+  scrub.dispatchEvent(pEv('pointerup', 960, 3));
+  assert.equal(n2.value, '7200');
+  assert.equal(plot.style.getPropertyValue('--hi'), '100%', 'Rescales cleanly on pointerup');
+
+  // pointercancel rolls back dragged Best Case cleanly
+  scrub.dispatchEvent(pEv('pointerdown', 800, 4));
+  scrub.dispatchEvent(pEv('pointermove', 550, 4));
+  assert.notEqual(n2.value, '7200');
+  scrub.dispatchEvent(pEv('pointercancel', 550, 4));
+  assert.equal(n2.value, '7200');
+
+  // 3. Drag center dot (Forecast at pctX('--call')) to new value within [Worst, Best]
+  const cStart = pctX('--call');
+  scrub.dispatchEvent(pEv('pointerdown', cStart, 5));
+  assert.ok(n1.closest('label').classList.contains('is-drag'));
+  scrub.dispatchEvent(pEv('pointermove', 600, 5));
+  assert.equal(n1.value, '5400');
+  assert.equal(n0.value, '2500', 'Dragging Forecast leaves Worst Case intact');
+  assert.equal(n2.value, '7200', 'Dragging Forecast leaves Best Case intact');
+  scrub.dispatchEvent(pEv('pointerup', 600, 5));
+
+  // 4. Keyboard arrows on Worst Case and Best Case endcap sliders adjust n0 and n2 cleanly
+  const kEv = (key, o = {}) => Object.assign(new window.Event('keydown', { bubbles: true }), { key, ...o });
+  loMk.dispatchEvent(kEv('ArrowRight', { shiftKey: true }));
+  assert.equal(n0.value, '2510');
+  hiMk.dispatchEvent(kEv('ArrowLeft', { shiftKey: true }));
+  assert.equal(n2.value, '7190');
+
+  ctrl.destroy();
+});
