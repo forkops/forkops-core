@@ -1503,22 +1503,23 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     edit() {
       const n = edN();
       if (!n) return hd('Cannot edit', 'Select a node first.');
-      const own = n.k === m.ak, vO = !own && !n.ru, ed = edOf(n), td = curD(), nTot = max(n.ds.length, num(n.oc));
+      const own = n.k === m.ak, vO = !own && !n.ru, ed = edOf(n), td = curD();
       const [pn, seg] = spN(n, n.rl);
-      const saveB = okB('save', busy ? K_SV : (own ? (n.sub ? 'Update forecast' : 'Submit forecast') : (vO ? 'Save verdict' : 'Save adjustment')));
-      return D0(
-        avHd(n, own ? 'Your forecast' : (vO ? 'Your verdict' : `Your read on ${pn}`),
-          own ? `${seg || n.rl} · ${n.fb && !n.sub ? `Starting from ${n.ru ? 'team sum' : 'closed won'}` : n.sl}` : (vO ? 'Rep’s call stays intact.' : `${seg || n.rl} · ${n.sl}`)),
-        ...(!vO ? [
+      const saveLbl = busy ? K_SV : (own ? (n.sub ? 'Update forecast' : 'Submit forecast') : (vO ? 'Save verdict' : 'Save adjustment'));
+      const saveB = btn('save', `act ${K_PR}`, dis(), saveLbl);
+      if (!vO) {
+        return D0(
+          avHd(n, own ? 'Your forecast' : `Your read on ${pn}`,
+            own ? `${seg || n.rl} · ${n.fb && !n.sub ? `Starting from ${n.ru ? 'team sum' : 'closed won'}` : n.sl}` : `${seg || n.rl} · ${n.sl}`),
           stNote(n),
-          buildBenchCard(n, true, saveB),
+          buildBenchCard(n, true, saveB, { cta: D('cap-acts', cancelB('cancel'), saveB) }),
           S('field-lbl', 'Rationale'),
           inp(K_NT, dr.note, 'Rationale (optional)', 240),
-        ] : []),
+          errP(true, errC && refP && sAct('refresh', 'Refresh now', K_RS)));
+      }
+      return D0(
+        avHd(n, 'Your verdict', 'Rep’s call stays intact.'),
         td && rDeal(td, true, vds[td.id], ed),
-        td && nTot > ed.length && P(`Showing top ${ed.length} of ${nTot} open deals.`, K_MT),
-        SEC(K_BL, BW(S(K_FRM, 'Field note'), rTab('Field note tag', INSIGHT_TAGS.map(cap), cap(iTag || K_GN), 'itag')),
-          inp('insight', dr.insight, 'Deal or market intel (optional)', 280, 'Field note')),
         errP(true, errC && refP && sAct('refresh', 'Refresh now', K_RS)),
         A(cancelB('cancel'), saveB));
     },
@@ -1902,18 +1903,18 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       [c, ml, bc] = rw.map(v => v * 1000);
       if (c > ml || ml > bc) return fail(`${lvls()[1]} must sit between ${lvls()[0]} and ${lvls()[2]}.`, '[name="n1"]');
     }
-    const df = ed.filter(d => vds[d.id]?.dirty && vds[d.id]?.v);
-    const chD = ed.length === 1 ? (vds[ed[0].id]?.v ? [ed[0]] : []) : (df.length ? df : (vO && cd && vds[cd.id]?.v ? [cd] : []));
-    const needV = ed.find(d => str(vds[d.id]?.why) && !vds[d.id]?.v) || ((ed.length === 1 || vO) && ed.length && !chD.length ? (cd || ed[0]) : null);
-    if (needV) { const ni = ed.indexOf(needV); if (ni !== -1 && ni !== dIdx) { dIdx = ni; paint(); } return fail(`Pick a verdict for ${needV.t}.`, '[role="radio"]'); }
     const oV = [], sv = [];
-    chD.forEach(d => { const v = vds[d.id], w = str(v.why); oV.push({ hubspot_id: d.id, category: lo(v.v).replace(' ', '_'), ...(w ? { note: w } : {}) }); sv.push({ t: d.t, v: v.v, w }); });
-    const iT = str(dr.insight);
+    if (vO) {
+      const df = ed.filter(d => vds[d.id]?.dirty && vds[d.id]?.v);
+      const chD = ed.length === 1 ? (vds[ed[0].id]?.v ? [ed[0]] : []) : (df.length ? df : (cd && vds[cd.id]?.v ? [cd] : []));
+      const needV = ed.find(d => str(vds[d.id]?.why) && !vds[d.id]?.v) || (ed.length && !chD.length ? (cd || ed[0]) : null);
+      if (needV) { const ni = ed.indexOf(needV); if (ni !== -1 && ni !== dIdx) { dIdx = ni; paint(); } return fail(`Pick a verdict for ${needV.t}.`, '[role="radio"]'); }
+      chD.forEach(d => { const v = vds[d.id], w = str(v.why); oV.push({ hubspot_id: d.id, category: lo(v.v).replace(' ', '_'), ...(w ? { note: w } : {}) }); sv.push({ t: d.t, v: v.v, w }); });
+    }
     if (!await write('submit', {
       node_key: n.k, submission_kind: own ? 'submission' : 'assessment', expected_version: n.ver, ...cyc(),
       ...(!vO ? { commit_amount: c, most_likely_amount: ml, best_case_amount: bc } : {}),
       ...(dr.note ? { rationale: str(dr.note) } : {}), ...(oV.length ? { deal_verdicts: oV } : {}),
-      ...(iT ? { field_insights: [{ tag: iTag || K_GN, note: iT, ...(cd ? { deal_hubspot_id: cd.id } : {}) }] } : {}),
     }, 'Save failed.')) return;
     const vs = {};
     for (const k in vds) vs[k] = { ...vds[k] };
