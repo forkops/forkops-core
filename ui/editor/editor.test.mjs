@@ -1240,3 +1240,96 @@ test('AC-PLT-32: Host assistant patch_package -> run_package auto-surfaces slim 
   bar.querySelector('[data-recent-action="dismiss"]').click();
   assert.equal(bar.hidden, true);
 });
+
+test('AC-UX-1: edit-assumptions folds tier="advanced" fields into collapsed <details> with plain-English descriptions while keeping tier="basic" upfront', async () => {
+  const { renderAssumptionsTab } = await import('./edit-assumptions.js');
+  const forecastSchema = {
+    type: 'object',
+    properties: {
+      primary_call_category: {
+        type: 'string', enum: ['commit', 'most_likely', 'best_case'], default: 'most_likely',
+        tier: 'basic', description: 'Primary call tier shown across the weekly roll-up.',
+      },
+      include_create_and_close: {
+        type: 'boolean', default: true,
+        tier: 'basic', description: 'Include in-quarter create-and-close velocity in model landing.',
+      },
+      min_deal_amount: {
+        type: ['number', 'null'], minimum: 0, default: null,
+        tier: 'basic', description: 'Ignore deals smaller than this dollar threshold.',
+      },
+      stage_prior_strength: {
+        type: 'number', minimum: 0, maximum: 50, default: 5.0,
+        tier: 'advanced', description: 'Empirical Bayes prior weight for sparse stages.',
+      },
+      stagnation_days: {
+        type: 'integer', minimum: 5, maximum: 180, default: 21,
+        tier: 'advanced', description: 'Days in stage before flagging a deal as stalled.',
+      },
+      agenda_weights: {
+        type: 'object', tier: 'advanced',
+        properties: {
+          model_gap_weight: { type: 'number', minimum: 0, default: 1.0, description: 'Weight applied to Human vs. Model gap.' },
+          overdue_bonus: { type: 'number', minimum: 0, default: 50000, description: 'Priority boost for overdue submissions.' },
+        },
+      },
+      deal_filter_query: {
+        type: ['string', 'null'], default: null,
+        tier: 'advanced', description: 'Legacy SQL hook slug (skipped from assumptions inputs).',
+      },
+    },
+  };
+
+  const { document, window, root } = makeDoc();
+  const patches = [];
+  renderAssumptionsTab(document, root, {
+    config: {
+      primary_call_category: 'most_likely',
+      include_create_and_close: true,
+      min_deal_amount: 10000,
+      stage_prior_strength: 5.0,
+      stagnation_days: 21,
+      agenda_weights: { model_gap_weight: 1.0, overdue_bonus: 50000 },
+    },
+    configOverrides: { min_deal_amount: 10000 },
+    configSchema: forecastSchema,
+    onApply: p => patches.push(p),
+  });
+
+  // Forecast schema without pacing.curve omits Quarterly Pacing Curve UI
+  assert.equal(root.querySelector('[data-curve-type="linear"]'), null);
+
+  // Basic fields render upfront (outside <details>) with plain-English descriptions
+  const basicSec = root.querySelector('section[data-settings-tier="basic"]');
+  assert.ok(basicSec, 'Basic settings section must render upfront');
+  assert.ok(basicSec.querySelector('[data-config-field="primary_call_category"]'));
+  assert.ok(basicSec.querySelector('[data-config-field="include_create_and_close"]'));
+  assert.ok(basicSec.querySelector('[data-config-field="min_deal_amount"]'));
+  assert.match(basicSec.textContent, /Primary call tier shown across the weekly roll-up/);
+  assert.match(basicSec.textContent, /Include in-quarter create-and-close velocity/);
+  assert.match(basicSec.textContent, /Ignore deals smaller than this dollar threshold/);
+
+  // Advanced fields (including nested agenda_weights.*) sit inside collapsed <details>
+  const advDet = root.querySelector('details.edit-advanced[data-settings-tier="advanced"]');
+  assert.ok(advDet, 'Advanced settings must render in a <details> disclosure');
+  assert.equal(advDet.hasAttribute('open'), false, 'Advanced settings <details> must be collapsed by default');
+  assert.match(advDet.querySelector('summary').textContent, /Advanced settings \(4\)/);
+  assert.ok(advDet.querySelector('[data-config-field="stage_prior_strength"]'));
+  assert.ok(advDet.querySelector('[data-config-field="stagnation_days"]'));
+  assert.ok(advDet.querySelector('[data-config-field="agenda_weights.model_gap_weight"]'));
+  assert.ok(advDet.querySelector('[data-config-field="agenda_weights.overdue_bonus"]'));
+  assert.equal(root.querySelector('[data-config-field="deal_filter_query"]'), null, 'SQL query ref must stay skipped');
+  assert.match(advDet.textContent, /Empirical Bayes prior weight for sparse stages/);
+  assert.match(advDet.textContent, /Weight applied to Human vs\. Model gap/);
+  assert.equal(basicSec.querySelector('[data-config-field="stage_prior_strength"]'), null, 'Advanced field must not leak into basic section');
+
+  // Editing basic + advanced fields emits clean patch without spurious pacing.curve
+  const minIn = root.querySelector('[data-config-field="min_deal_amount"]');
+  minIn.value = '25000';
+  minIn.dispatchEvent(new window.Event('input', { bubbles: true }));
+  const stagIn = root.querySelector('[data-config-field="stagnation_days"]');
+  stagIn.value = '30';
+  stagIn.dispatchEvent(new window.Event('input', { bubbles: true }));
+  root.querySelector('[data-edit-action="apply-assumptions"]').click();
+  assert.deepEqual(patches, [{ min_deal_amount: 25000, stagnation_days: 30 }]);
+});

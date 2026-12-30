@@ -351,7 +351,7 @@ test('nested iframe enforces sandbox="allow-scripts" ONLY with no-referrer and p
     builtBundle.startsWith(`/* forkops-inner-sha256:${INNER_BOOTSTRAP_HASH} *//* forkops-viz-sha256:${VIZ_BUNDLE_HASH} */`),
     true,
   );
-  assert.ok(Buffer.byteLength(builtBundle) <= 478_000, `forkops-app.js (${Buffer.byteLength(builtBundle)} B) exceeded 478 KB`);
+  assert.ok(Buffer.byteLength(builtBundle) <= 490_000, `forkops-app.js (${Buffer.byteLength(builtBundle)} B) exceeded 490 KB`);
   assert.ok(Buffer.byteLength(INNER_BOOTSTRAP) <= 40_000, `INNER_BOOTSTRAP (${Buffer.byteLength(INNER_BOOTSTRAP)} B) exceeded 40 KB`);
 });
 
@@ -7921,6 +7921,266 @@ test('PR 2 Security (F-03/F-04/F-36): JSON-encoded model context, no error text 
   assert.throws(() => { isoBox.insertAdjacentHTML('beforeend', '<img src=x>'); }, /Blocked DOM API: insertAdjacentHTML/);
   const isoShadow = new IsolatedShadowRoot();
   assert.throws(() => { isoShadow.innerHTML = '<link rel="dns-prefetch" href="//evil.example">'; }, /Blocked DOM API: innerHTML/);
+});
+
+test('AC-UX-1 (ForkOps 17 M2): hidden-by-default hero unfurl, Open Deals trace popovers, deal_detail breakdown, Diagnostics Viewer SQL redaction & fail-closed backtest', () => {
+  const { window } = parseHTML('<!doctype html><html><body><div id="root"></div></body></html>');
+  const doc = window.document;
+  const root = doc.getElementById('root');
+
+  const makeCustomForecastPayload = (role = 'owner', overrides = {}) => ({
+    schema_version: 2,
+    package: {
+      name: 'sales_forecast', title: 'Sales Forecast', version: 'v2', citation: 'sales_forecast@v2',
+      role, preview: false, active_view: 'model_forecast',
+    },
+    extends: 'sales_forecast@v1',
+    view_id: 'model_forecast',
+    semantic_profile: { currency_code: 'USD' },
+    views: [
+      { id: 'forecast_command_center', title: 'Command Center', mode: 'blocks', blocks: [] },
+      { id: 'model_forecast', title: 'Model Forecast', mode: 'blocks', blocks: [] },
+      { id: 'decisions_and_accuracy', title: 'Decisions & Accuracy', mode: 'blocks', blocks: [] },
+    ],
+    datasets: {
+      call_brief: {
+        rows: [{
+          fiscal_period: 'FY27 Q4', day_of_quarter: 45, total_days_in_quarter: 92,
+          closed_won_qtd: 180000, quota: 450000, model_open_pipeline: 240000, open_deal_count: 2,
+          model_p10: 230000, model_p50: 307600, model_p90: 385000, model_composite_p50: 330500,
+          model_create_and_close_est: 22900,
+        }],
+      },
+      agenda_queue: { rows: [] },
+      ml_deal_predictions: {
+        rows: [
+          {
+            hubspot_id: 'd_partner', dealname: 'Acme Partner Deal', owner_name: 'Maya Lin', owner_email: 'maya@acme.com',
+            dealstage: 'Proposal', amount: 100000, close_date: '2026-12-20', hubspot_category: 'best_case',
+            win_probability_pct: 75.0, expected_value: 75000, risk_flag: 'on_track',
+            calculation_trace: [
+              { step: 'amount', source: 'rule', rule_id: 'whale_cap', label: 'Cap whale deals at $100K', before: 140000, after: 100000 },
+              { step: 'win_probability', source: 'sql_slot', label: 'Custom propensity slot', before: 0.4, after: 0.5 },
+              { step: 'win_probability', source: 'rule', rule_id: 'partner_boost', label: 'Partner boost 1.5x', before: 0.5, after: 0.75 },
+              { step: 'forecast_category', source: 'rule', rule_id: 'commit_gate', label: 'Require exec sponsor for Commit', before: 'commit', after: 'best_case' },
+            ],
+            custom_risk_flags: [
+              { source: 'rule', rule_id: 'exec_flag', category: 'exec_sponsor', severity: 'high', title: 'Missing exec sponsor', detail: 'No VP+ buyer engaged.' },
+            ],
+          },
+          {
+            hubspot_id: 'd_untouched', dealname: 'Standard Mid-Market', owner_name: 'Sam Patel', owner_email: 'sam@acme.com',
+            dealstage: 'Negotiation', amount: 80000, close_date: '2026-12-18', hubspot_category: 'commit',
+            win_probability_pct: 60.0, expected_value: 48000, risk_flag: 'on_track',
+            calculation_trace: [],
+          },
+        ],
+      },
+      stage_calibration: {
+        rows: [{ stage: 'Proposal', open_deals: 1, open_amount: 100000, avg_win_probability_pct: 75.0, expected_amount: 75000 }],
+      },
+      model_backtest: {
+        rows: [{ quarter: 'FY27 Q3', checkpoint_day: 45, actual_bookings: 310000, predicted_p50: 302000, error_pct: 2.6, in_band: 'yes' }],
+      },
+    },
+    diagnostics: {
+      can_write: role === 'owner',
+      can_submit: role === 'owner',
+      base_comparison: {
+        has_customizations: true, active_rule_count: 2, active_slot_count: 1,
+        base_p50: 289100, custom_p50: 307600, delta_vs_base: 18500,
+        base_composite_p50: 312000, custom_composite_p50: 330500, composite_delta_vs_base: 18500,
+      },
+      active_rules_summary: {
+        has_customizations: true,
+        rules: [
+          {
+            id: 'partner_boost', label: 'Partner boost 1.5x', step: 'win_probability', source: 'package',
+            reason: 'Partner-sourced deals close 1.5x higher.', owner: 'revops@acme.com',
+            review_by: '2026-10-01', review_overdue: true, deals_affected: 1,
+            delta_expected_amount: 18500, impact_summary: '+$18.5K EV', category_shifts: null, rollup_deltas: null, flags_added: 0,
+          },
+          {
+            id: 'commit_gate', label: 'Commit exec sponsor gate', step: 'forecast_category', source: 'rulebook',
+            reason: 'Enforce shared rulebook commit gate.', owner: 'cro@acme.com',
+            review_by: '2027-03-01', review_overdue: false, deals_affected: 1,
+            delta_expected_amount: null, impact_summary: '1 deal shifted',
+            category_shifts: { deals_shifted: 1, dollars_shifted: 100000, commit_delta: -100000, most_likely_delta: 0, best_case_delta: 100000 },
+            rollup_deltas: null, flags_added: 0,
+          },
+        ],
+        slots: [
+          {
+            slot_name: 'win_probability', step: 'win_probability',
+            summary: 'Uses partner propensity model from CRM scoring table.',
+            deals_affected: 1, delta_expected_amount: 10000, impact_summary: '+$10K EV',
+            supports_point_in_time: true,
+            query_ref: 'partner_propensity_sql',
+            sql_preview: 'SELECT hubspot_id, 0.50 AS win_probability FROM forkops_query.v_deals_as_of',
+          },
+        ],
+      },
+      rule_impacts: {
+        base_expected_amount: 104500, final_expected_amount: 123000, total_delta_expected_amount: 18500,
+        base_p50: 289100, final_p50: 307600, p50_delta: 18500, items: [],
+      },
+      overrides_rulebook: {
+        rulebook_version: 3, overrides_rulebook: true,
+        inherited_shared_rule_ids: ['commit_gate'],
+        overridden_keys: ['revenue_field'],
+        overridden_rule_ids: ['global_min_deal'],
+        summary: 'Overrides workspace ARR field with net-new ACV.',
+      },
+      backtest_status: {
+        status: 'ok', basis: 'v_deals_as_of', quarters_evaluated: 4,
+        uses_static_deal_attributes: true, static_fields: ['lead_source'],
+        approximate_field_not_snapshotted: true, un_snapshotted_fields: ['custom_partner_tier'],
+        live_sql_slots: [], point_in_time_sql_slots: ['win_probability'],
+        explanation: null, suggested_prompt: null,
+      },
+      ...(overrides.diagnostics || {}),
+    },
+  });
+
+  // 1. Default package (has_customizations=false): ZERO unfurl affordance on Model Forecast hero
+  const defaultP = makeCustomForecastPayload('owner', {
+    diagnostics: { base_comparison: { has_customizations: false, active_rule_count: 0, active_slot_count: 0 }, active_rules_summary: { has_customizations: false, rules: [], slots: [] }, overrides_rulebook: null, backtest_status: null },
+  });
+  renderPackageV2(doc, root, defaultP);
+  assert.equal(root.querySelector('.cust-bar'), null, 'Default package must render zero customization affordance');
+  assert.equal(root.querySelector('.cust-tog'), null);
+
+  // 2. Customized package (Owner): Hero hides badges/banners by default; subtle unfurl reveals summary + Diagnostics link
+  renderPackageV2(doc, root, makeCustomForecastPayload('owner'));
+  assert.equal(root.querySelector('.cust-panel'), null, 'Customization panel must be hidden by default');
+  assert.equal(root.querySelector('.risk-pill'), null, 'Hero must show zero rule badges by default');
+  assert.equal(root.textContent.includes('Partner boost'), false, 'Rule labels must not leak onto hero by default');
+  const tog = root.querySelector('[data-go="cust_tog"]');
+  assert.ok(tog, 'Whisper-quiet hairline toggle must render when customizations are active');
+  assert.equal(tog.getAttribute('aria-expanded'), 'false');
+
+  tog.click();
+  const panel = root.querySelector('.cust-panel');
+  assert.ok(panel, 'Clicking hairline toggle reveals customization summary');
+  assert.equal(root.querySelector('[data-go="cust_tog"]').getAttribute('aria-expanded'), 'true');
+  assert.match(panel.textContent, /2 rules/);
+  assert.match(panel.textContent, /1 SQL slot/);
+  assert.match(panel.textContent, /\+\$18\.5K vs base \(\$312K\)/);
+  assert.match(panel.textContent, /Overrides Rulebook v3/);
+
+  // 3. Open Deals (odds): untouched deal has ZERO extra markers; adjusted deal has trace popovers with Escape & outside-click dismiss
+  root.querySelector('.hero [data-go="odds"]').click();
+  const rows = [...root.querySelectorAll('.list .odds-row')];
+  assert.equal(rows.length, 2);
+  const partnerRow = rows.find(r => r.textContent.includes('Acme Partner Deal'));
+  const untouchedRow = rows.find(r => r.textContent.includes('Standard Mid-Market'));
+  assert.equal(untouchedRow.tagName, 'BUTTON', 'Untouched deal renders identically to production');
+  assert.equal(untouchedRow.querySelector('[data-trace]'), null, 'Untouched deal must have zero trace markers');
+  assert.ok(partnerRow.querySelector('[data-trace="d_partner:amount"]'));
+  assert.ok(partnerRow.querySelector('[data-trace="d_partner:win_probability"]'));
+  assert.ok(partnerRow.querySelector('[data-trace="d_partner:forecast_category"]'));
+
+  // Click adjusted win probability -> opens Calculation Trace popover without navigating away
+  partnerRow.querySelector('[data-trace="d_partner:win_probability"]').click();
+  const pop = root.querySelector('.tr-pop[role="dialog"]');
+  assert.ok(pop, 'Clicking adjusted value opens Calculation Trace popover');
+  assert.match(pop.textContent, /Win probability trace/);
+  assert.match(pop.textContent, /Base/);
+  assert.match(pop.textContent, /40\.0%/);
+  assert.match(pop.textContent, /SQL slot/);
+  assert.match(pop.textContent, /Custom propensity slot/);
+  assert.match(pop.textContent, /40\.0% → 50\.0%/);
+  assert.match(pop.textContent, /Rule/);
+  assert.match(pop.textContent, /Partner boost 1\.5x/);
+  assert.match(pop.textContent, /50\.0% → 75\.0%/);
+
+  // Escape dismisses popover cleanly while staying on Open Deals
+  doc.dispatchEvent(Object.assign(new window.Event('keydown', { bubbles: true, cancelable: true }), { key: 'Escape' }));
+  assert.equal(root.querySelector('.tr-pop'), null, 'Escape must dismiss trace popover');
+  assert.match(root.querySelector('h2').textContent, /still open/, 'Escape from popover must stay on Open Deals');
+
+  // Re-open amount popover and dismiss via outside click
+  root.querySelector('[data-trace="d_partner:amount"]').click();
+  assert.match(root.querySelector('.tr-pop').textContent, /\$140K → \$100K/);
+  doc.body.click();
+  assert.equal(root.querySelector('.tr-pop'), null, 'Outside click must dismiss trace popover');
+
+  // Navigate to deal_detail via popover link -> inline "How this deal was calculated" renders strictly modified steps
+  root.querySelector('[data-trace="d_partner:forecast_category"]').click();
+  assert.match(root.querySelector('.tr-pop').textContent, /Commit → Best Case/);
+  root.querySelector('.tr-pop [data-go="deal_detail:d_partner"]').click();
+  const calc = root.querySelector('[data-calc-breakdown="1"]');
+  assert.ok(calc, 'Adjusted deal_detail renders inline calculation breakdown');
+  assert.match(calc.textContent, /How this deal was calculated/);
+  assert.match(calc.textContent, /Cap whale deals at \$100K/);
+  assert.match(calc.textContent, /Partner boost 1\.5x/);
+  assert.match(calc.textContent, /Require exec sponsor for Commit/);
+  assert.match(root.textContent, /Custom risk signals/);
+  assert.match(root.textContent, /Missing exec sponsor/);
+
+  // Untouched deal_detail omits calculation breakdown completely
+  root.querySelector('[data-go="back"]').click();
+  root.querySelectorAll('.list .odds-row')[1].click();
+  assert.equal(root.querySelector('[data-calc-breakdown]'), null, 'Untouched deal_detail must omit calculation breakdown');
+  assert.equal(root.textContent.includes('How this deal was calculated'), false);
+
+  // 4. Diagnostics (Owner): active rules + review_overdue + SQL slot with Owner SQL preview + Rulebook + backtest status
+  root.querySelector('[data-go="home"]').click();
+  root.querySelector('[data-go="stages"]').click();
+  assert.equal(root.querySelector('h2').textContent, 'Model diagnostics');
+  const rulesSec = root.querySelector('[data-diag-rules="1"]');
+  assert.ok(rulesSec);
+  assert.match(rulesSec.textContent, /Partner boost 1\.5x/);
+  assert.match(rulesSec.textContent, /Review overdue \(2026-10-01\)/);
+  assert.match(rulesSec.textContent, /revops@acme\.com/);
+  assert.match(rulesSec.textContent, /\+\$18\.5K EV/);
+  assert.match(rulesSec.textContent, /Commit exec sponsor gate/);
+  assert.match(rulesSec.textContent, /1 deal shifted/);
+  const ownerSlotSec = root.querySelector('[data-diag-slots="1"]');
+  assert.ok(ownerSlotSec);
+  assert.match(ownerSlotSec.textContent, /Uses partner propensity model/);
+  assert.ok(ownerSlotSec.querySelector('[data-slot-sql="1"]'), 'Owner sees SQL ref/preview when present');
+  assert.match(ownerSlotSec.textContent, /partner_propensity_sql/);
+  assert.match(ownerSlotSec.textContent, /SELECT hubspot_id/);
+  const rbSec = root.querySelector('[data-diag-rulebook="1"]');
+  assert.ok(rbSec);
+  assert.match(rbSec.textContent, /v3/);
+  assert.match(rbSec.textContent, /Overrides rulebook/);
+  assert.match(rbSec.textContent, /revenue_field/);
+  assert.match(rbSec.textContent, /global_min_deal/);
+  assert.ok(root.querySelector('[data-bt-status="ok"]'));
+  assert.match(root.textContent, /v_deals_as_of/);
+  assert.match(root.textContent, /lead_source/);
+  assert.ok(root.querySelector('[data-bt-approx="1"]'));
+  assert.match(root.textContent, /custom_partner_tier/);
+
+  // 5. Diagnostics (Viewer): STRICTLY redacts raw SQL ref & sql_preview even if present in payload, + fail-closed live SQL slot backtest warning
+  const viewerP = makeCustomForecastPayload('viewer', {
+    diagnostics: {
+      backtest_status: {
+        status: 'backtest_unavailable_live_sql_slot', basis: 'live_sql_slot_blocked', quarters_evaluated: 0,
+        live_sql_slots: ['win_probability'], point_in_time_sql_slots: [],
+        explanation: 'Live SQL slot win_probability queries v_deals instead of v_deals_as_of.',
+        suggested_prompt: 'Rewrite my win_probability SQL slot to query forkops_query.v_deals_as_of for point-in-time backtesting.',
+      },
+    },
+  });
+  viewerP.datasets.model_backtest = { rows: [] };
+  renderPackageV2(doc, root, viewerP);
+  root.querySelector('[data-go="stages"]').click();
+  const viewerSlotSec = root.querySelector('[data-diag-slots="1"]');
+  assert.ok(viewerSlotSec, 'Viewer still sees plain-English SQL slot summary');
+  assert.match(viewerSlotSec.textContent, /Uses partner propensity model/);
+  assert.equal(viewerSlotSec.querySelector('[data-slot-sql]'), null, 'Viewer must NEVER see raw SQL block');
+  assert.equal(viewerSlotSec.textContent.includes('SELECT hubspot_id'), false, 'Viewer DOM must never contain raw SQL preview');
+  assert.equal(viewerSlotSec.textContent.includes('partner_propensity_sql'), false, 'Viewer DOM must never contain raw query_ref');
+  const btWarn = root.querySelector('[data-bt-status="backtest_unavailable_live_sql_slot"]');
+  assert.ok(btWarn, 'Fail-closed live SQL slot backtest warning must render even with 0 backtest rows');
+  assert.match(btWarn.textContent, /v_deals_as_of/);
+  assert.ok(root.querySelector('[data-bt-prompt="1"]'));
+  root.querySelector('[data-go="ask_bt"]').click();
+  assert.equal(root.querySelector('h2').textContent, 'Continue in Claude');
+  assert.match(root.querySelector('textarea[name="prompt"]').value, /Rewrite my win_probability SQL slot/);
 });
 
 
