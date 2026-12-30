@@ -4,6 +4,16 @@ All notable changes to **ForkOps Core** (`forkops-core`) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.4] - 2026-12-30
+
+### Fixed & Improved
+
+- **Per-Run DB Read Caching for `sales_forecast` & Package Executor (`src/forkops_core/mcp/executor.py`, `packages/sales_forecast/engine/compute.py`, `packages/sales_forecast/engine/human.py`)**
+  - Wrapped `execute_package()`, `compute_sales_forecast()`, and `compute_human_forecast()` in `reader.cached_reads()` (matching `sales_analytics` and `goals/drawer.py`), and passed `precomputed_store` from `compute_sales_forecast()` into `compute_human_forecast()` to eliminate ~3× redundant Postgres round-trips per forecast run (`deals` 4× → 1×, `deal_history_stream` 3× → 1×, `reps`/`sync_state`/`goal_*` 4× → 1×, forecast store 2× → 1×).
+- **Instant Quarter-Switch Loading Feedback & Client-Side Period Cache (`ui/shared/forecast-surface.js`, `ui/design-system/forecast-surface.css`, `ui/dist/*`)**
+  - Enabled the top `.load-bar` progress indicator on `period_pick`, optimistically highlighted the clicked quarter tab with an inline spinner, switched the subtitle to `Loading <period>…`, dimmed `.tj-body` during fetches, and ignored clicks on the already-active quarter.
+  - Added a 60-second client-side period payload cache (auto-invalidated on writes, manual refresh, and scenario switches) so returning to a recently viewed quarter switches in 0ms while keeping `forkops-app.js` at `477,784 B` (under the `478,000 B` cap).
+
 ## [1.8.3] - 2026-12-30
 
 ### Changed & Added
