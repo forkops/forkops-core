@@ -318,8 +318,11 @@ def test_build_trajectory_steps_captures_deal_step_ups_and_midweek_call_puts_tak
         {"cycle_key": "2026-W53", "week_index": 9, "day": 59, "iso_date": "2026-12-29", "date_label": "Live", "human_call": 4430000.0},
     ]
     hist = [
-        {"cycle_id": "c9", "node_key": "cro", "version": 1, "is_current": False, "submitted_at": datetime(2026, 12, 22, 16, 0, tzinfo=UTC), "most_likely_amount": Decimal("4550000"), "rationale": "Early Wk 9 read"},
-        {"cycle_id": "c9", "node_key": "cro", "version": 2, "is_current": True, "submitted_at": datetime(2026, 12, 29, 16, 0, tzinfo=UTC), "most_likely_amount": Decimal("4430000"), "rationale": "Slipped deal"},
+        {"cycle_id": "c9", "node_key": "cro", "version": 1, "is_current": False, "submitted_at": datetime(2026, 12, 22, 14, 0, tzinfo=UTC), "most_likely_amount": Decimal("4580000"), "rationale": "Morning pass"},
+        {"cycle_id": "c9", "node_key": "cro", "version": 2, "is_current": False, "submitted_at": datetime(2026, 12, 22, 18, 0, tzinfo=UTC), "most_likely_amount": Decimal("4550000"), "rationale": "Early Wk 9 read"},
+        {"cycle_id": "c9", "node_key": "cro", "version": 3, "is_current": False, "submitted_at": datetime(2026, 12, 29, 14, 0, tzinfo=UTC), "most_likely_amount": Decimal("4200000"), "rationale": "Intraday draft 1"},
+        {"cycle_id": "c9", "node_key": "cro", "version": 4, "is_current": False, "submitted_at": datetime(2026, 12, 29, 15, 0, tzinfo=UTC), "most_likely_amount": Decimal("3500000"), "rationale": "Intraday draft 2"},
+        {"cycle_id": "c9", "node_key": "cro", "version": 5, "is_current": True, "submitted_at": datetime(2026, 12, 29, 16, 0, tzinfo=UTC), "most_likely_amount": Decimal("4430000"), "rationale": "Slipped deal"},
     ]
     won_steps, call_steps = build_trajectory_steps(
         deals=deals,

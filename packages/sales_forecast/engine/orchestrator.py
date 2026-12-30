@@ -1193,18 +1193,21 @@ def build_trajectory_steps(
 
     call_steps: list[dict[str, Any]] = []
     prev_call: Decimal | None = None
-    last_day: float = 0.0
+    last_day: int = 0
 
     for wk in weeks:
         ck = str(wk.get("cycle_key") or "")
         wk_idx = int(wk.get("week_index") or 1)
-        wk_day = float(wk.get("day")) if wk.get("day") is not None else float(max(1, (wk_idx - 1) * 7 + 6))
+        wk_day = int(wk.get("day")) if wk.get("day") is not None else max(1, (wk_idx - 1) * 7 + 6)
         wk_call = _dec_opt(wk.get("human_call"))
         cyc = cyc_by_key.get(ck)
         cid = str(cyc.get("cycle_id") or "") if cyc else ""
         c_hist = sorted(hist_by_cycle.get(cid, ()), key=_sub_sort_key)
 
         if c_hist:
+            # Consolidate intraday edits to the single end-of-day settled call per distinct calendar day
+            # strictly between the previous week's day and this week's checkpoint day (prevents vertical pile-ups).
+            settled_by_day: dict[int, tuple[date | None, str, Decimal, str]] = {}
             cur_by_root: dict[str, Decimal] = {}
             for s in c_hist:
                 nk = str(s.get("node_key") or "")
@@ -1216,68 +1219,50 @@ def build_trajectory_steps(
                     continue
                 total_c = sum(cur_by_root.values(), ZERO)
                 ts = parse_timestamp(s.get("submitted_at"))
-                if ts is not None:
-                    try:
-                        local_dt = ts.astimezone(tz)
-                        s_date = max(q_start, min(local_dt.date(), end_d))
-                        day_frac = (local_dt.hour * 60 + local_dt.minute) / 1440.0
-                        s_day = round((s_date - q_start).days + 1 + day_frac, 3)
-                        d_lbl = f"{s_date.strftime('%b')} {s_date.day}"
-                    except Exception:
-                        s_date = None
-                        s_day = wk_day
-                        d_lbl = str(wk.get("date_label") or "")
-                else:
-                    s_date = None
-                    s_day = wk_day
-                    d_lbl = str(wk.get("date_label") or "")
-
-                # Keep chronological order inside the quarter window up to the cycle's own date
-                s_day = min(max(s_day, last_day), max(wk_day, last_day))
-                if prev_call is not None and abs(total_c - prev_call) < Decimal("1"):
+                if ts is None:
                     continue
-                # Skip emitting a separate pre-week edit if it equals the final cycle point at the same date
-                if wk_call is not None and abs(total_c - wk_call) < Decimal("1") and abs(wk_day - s_day) < 1.0:
+                try:
+                    local_dt = ts.astimezone(tz)
+                    s_date = max(q_start, min(local_dt.date(), end_d))
+                    s_day = (s_date - q_start).days + 1
+                    d_lbl = f"{s_date.strftime('%b')} {s_date.day}"
+                except Exception:
+                    continue
+                if last_day < s_day < wk_day:
+                    settled_by_day[s_day] = (s_date, d_lbl, total_c, str(s.get("rationale") or "").strip()[:140])
+
+            for s_day in sorted(settled_by_day.keys()):
+                s_date, d_lbl, total_c, rat = settled_by_day[s_day]
+                if prev_call is not None and abs(total_c - prev_call) < Decimal("1"):
                     continue
                 call_steps.append({
                     "day": s_day,
-                    "iso_date": s_date.isoformat() if s_date is not None else str(wk.get("iso_date") or ""),
+                    "iso_date": s_date.isoformat() if s_date is not None else "",
                     "date_label": d_lbl,
                     "week_index": wk_idx,
                     "cycle_key": ck,
                     "call": _r2(total_c),
                     "delta": _r2(total_c - prev_call) if prev_call is not None else None,
                     "kind": "edit",
-                    "rationale": str(s.get("rationale") or "").strip()[:140],
+                    "rationale": rat,
                 })
                 prev_call = total_c
                 last_day = s_day
 
         if wk_call is not None:
             emit_day = max(wk_day, last_day)
-            if (
-                call_steps
-                and call_steps[-1]["cycle_key"] == ck
-                and prev_call is not None
-                and abs(wk_call - prev_call) < Decimal("1")
-                and abs(emit_day - float(call_steps[-1]["day"])) < 1.0
-            ):
-                call_steps[-1]["kind"] = "week"
-                call_steps[-1]["day"] = emit_day
-                call_steps[-1]["date_label"] = str(wk.get("date_label") or call_steps[-1]["date_label"])
-            else:
-                call_steps.append({
-                    "day": emit_day,
-                    "iso_date": str(wk.get("iso_date") or ""),
-                    "date_label": str(wk.get("date_label") or ""),
-                    "week_index": wk_idx,
-                    "cycle_key": ck,
-                    "call": _r2(wk_call),
-                    "delta": _r2(wk_call - prev_call) if prev_call is not None else None,
-                    "kind": "week",
-                    "rationale": "",
-                })
-                prev_call = wk_call
-                last_day = emit_day
+            call_steps.append({
+                "day": emit_day,
+                "iso_date": str(wk.get("iso_date") or ""),
+                "date_label": str(wk.get("date_label") or ""),
+                "week_index": wk_idx,
+                "cycle_key": ck,
+                "call": _r2(wk_call),
+                "delta": _r2(wk_call - prev_call) if prev_call is not None else None,
+                "kind": "week",
+                "rationale": "",
+            })
+            prev_call = wk_call
+            last_day = emit_day
 
     return won_steps, call_steps

@@ -3035,6 +3035,7 @@ test('Compact Week X masthead opens interactive Quarter trajectory with multi-se
     { day: 38, date_label: 'Dec 8', week_index: 6, cycle_key: '2026-W49', call: 4500000, delta: null, kind: 'week' },
     { day: 52, date_label: 'Dec 22', week_index: 8, cycle_key: '2026-W51', call: 4210000, delta: -290000, kind: 'week' },
     { day: 55, date_label: 'Dec 25', week_index: 9, cycle_key: '2026-W52', call: 4260000, delta: 50000, kind: 'edit', rationale: 'Pull-in upside' },
+    { day: 59, date_label: 'Dec 29', week_index: 9, cycle_key: '2026-W52', call: 3500000, delta: -760000, kind: 'edit', rationale: 'Same-day draft' },
     { day: 59, date_label: 'Live', week_index: 9, cycle_key: '2026-W52', call: 4300000, delta: 40000, kind: 'week' },
   ];
   const cs = renderForecastSurface(ds.doc, ds.host, ps, { refreshPackage: async () => ps });
@@ -3048,6 +3049,15 @@ test('Compact Week X masthead opens interactive Quarter trajectory with multi-se
   assert(!mPath.includes('L') && mPath.includes('H') && mPath.includes('V'), 'Model P50 must be a pure H/V step-after line');
   assert(!vPath.includes('L') && vPath.includes('H') && vPath.includes('V'), 'Coverage companion strip must be a pure H/V step-after line');
   assert.ok(ds.host.querySelector('.tj-vq'), 'Coverage strip renders 3x target guide');
+  // Same-day draft at day 59 must collapse so zero dots stack at the same x coordinate
+  assert.equal(ds.host.querySelectorAll('.tj-dc').length, 4, 'Same-day duplicate edit collapses to single settled Week 9 dot');
+  // Last dot sits well inside right edge with a visible trailing horizontal shelf
+  const svgW = Number(ds.host.querySelector('svg.tj-s').getAttribute('width'));
+  const lastDotX = Number([...ds.host.querySelectorAll('.tj-dc')].at(-1).getAttribute('cx'));
+  assert(svgW - lastDotX >= 45, `Last dot (${lastDotX}) must leave right shelf + gutter inside SVG width (${svgW})`);
+  // Quarter switcher renders chronologically oldest -> newest
+  const qBtns = [...ds.host.querySelectorAll('.tj-qb')].map(b => b.textContent);
+  assert.deepEqual(qBtns, ['FY27 Q3', 'FY27 Q4', 'FY28 Q1']);
   assert.ok(ds.host.querySelector('.tj-rs.dn'), 'Call cut renders downward put riser');
   assert.ok(ds.host.querySelector('.tj-rs.up'), 'Call raise renders upward take riser');
   // Scrub left from Week 9 -> Dec 26 won deal step -> Dec 25 mid-week call edit

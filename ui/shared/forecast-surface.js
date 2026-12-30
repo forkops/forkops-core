@@ -1584,7 +1584,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     },
     period_pick() {
       const wks = m.traj, cur = wks.find(w => w.cur) || wks.at(-1), cvT = v => (v != null ? `${v.toFixed(1)}×` : DH);
-      const qO = refP && m.availP.length > 1 ? m.availP.slice(0, 3) : [];
+      const qO = refP && m.availP.length > 1 ? [...m.availP.slice(0, 3)].reverse() : [];
       const qT = qO.length > 1 ? D('tj-qt', ...qO.map(p => btn(`pick_p:${p.period}`, cx('tj-qb', p.is_selected ? 'is-on' : ''), dis(), p.period))) : null;
       const psw = m.psw, cmp = psw && cur ? ok([
         cur.wp != null && psw.wp != null && (() => { const d = round(cur.wp - psw.wp); return S0('Won ', B(`${round(cur.wp)}%`), ` vs ${round(psw.wp)}%`, d && S(cx('tj-d', d > 0 ? K_GD : K_WT), ` (${d > 0 ? '+' : '\u2212'}${abs(d)} pts)`)); })(),
@@ -1594,14 +1594,16 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       const rM = new Map();
       let card = null;
       if (wks.length >= 2) {
-        const w = max(260, min(650, gw() - 36)), pL = 8, pR = 10, pT = 10, pW = w - pL - pR;
         const hasDy = wks.every(x => x.dy != null) && wks.at(-1).dy > wks[0].dy;
+        const hasCv = wks.some(r => r.cv != null);
+        const w = max(260, min(650, gw() - 36)), pL = 8, pR = hasCv ? 26 : 14, pT = 10;
+        const xEnd = w - pR, shW = max(24, min(42, round((xEnd - pL) * 0.08))), xNow = xEnd - shW, pW = max(120, xNow - pL);
         const t0 = hasDy ? wks[0].dy : 0, t1 = hasDy ? max(wks.at(-1).dy, ...m.wonS.map(x => x.dy), ...m.callS.map(x => x.dy)) : wks.length - 1;
         const X = t => pL + ((max(t0, min(t1, t)) - t0) / max(1, t1 - t0)) * pW;
         const wIn = hasDy ? m.wonS.filter(s => s.dy > t0 && s.dy <= t1) : [];
         const cIn = hasDy ? m.callS.filter(s => s.dy >= t0 && s.dy <= t1) : [];
         const cvRaw = wks.flatMap((r, i) => (r.cv != null ? [{ x: X(hasDy ? r.dy : i), v: r.cv, r }] : []));
-        const hasCv = cvRaw.length > 0, pH = hasCv ? 142 : 148, cT = pT + pH + 22, cH = 44, yBot = hasCv ? cT + cH : pT + pH, ht = yBot + 22;
+        const pH = hasCv ? 142 : 148, cT = pT + pH + 22, cH = 44, yBot = hasCv ? cT + cH : pT + pH, ht = yBot + 22;
         const baseW = (hasDy && m.wonS.length ? [...m.wonS].reverse().find(s => s.dy <= t0)?.cm : null) ?? wks[0].w ?? 0;
         const qV = max(...wks.map(x => num(x.q)), num(cur?.q), 0);
         const hi = max(qV, baseW, ...wks.flatMap(x => [num(x.c), num(x.m), num(x.w)]), ...wIn.map(x => x.cm), ...cIn.map(x => x.c), 1) * 1.1;
@@ -1610,24 +1612,26 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         const wPts = wIn.length
           ? [{ x: X(t0), y: Y(baseW), v: baseW }, ...wIn.map(s => ({ x: X(s.dy), y: Y(s.cm), v: s.cm, s }))]
           : wks.flatMap((r, i) => (r.w != null ? [{ x: X(hasDy ? r.dy : i), y: Y(r.w), v: r.w }] : []));
-        const cPts = cIn.length >= 2
+        const cPts0 = cIn.length >= 2
           ? cIn.map(s => ({ x: X(s.dy), y: Y(s.c), v: s.c, dl: s.dl, kd: s.kd, s }))
           : wks.flatMap((r, i) => (r.c != null ? [{ x: X(hasDy ? r.dy : i), y: Y(r.c), v: r.c, dl: r.d, kd: 'week', r }] : []));
+        const cPts = [];
+        for (const p of cPts0) { const pr = cPts.at(-1); if (pr && abs(p.x - pr.x) < 8) cPts[cPts.length - 1] = pr.kd === 'week' && p.kd === 'edit' ? pr : p; else cPts.push(p); }
         const mPts = wks.flatMap((r, i) => (r.m != null ? [{ x: X(hasDy ? r.dy : i), y: Y(r.m) }] : []));
-        const xEnd = X(t1), wLn = stP(wPts, xEnd), cLn = stP(cPts, xEnd), mLn = mPts.length >= 2 ? stP(mPts, mPts.at(-1).x) : '';
+        const wLn = stP(wPts, xEnd), cLn = stP(cPts, xEnd), mLn = stP(mPts, xEnd);
         const wA = wPts.length ? `${wLn}V${(pT + pH).toFixed(1)}H${wPts[0].x.toFixed(1)}Z` : '';
-        const cHi = hasCv ? max(3.2, ...cvRaw.map(p => p.v)) * 1.15 : 1, Yc = v => cT + cH - (max(0, v) / cHi) * cH;
+        const cHi = hasCv ? max(3.2, ...cvRaw.map(p => p.v)) * 1.18 : 1, Yc = v => cT + cH - (max(0, v) / cHi) * cH;
         const cvPts = cvRaw.map(p => ({ ...p, y: Yc(p.v) })), cvLn = stP(cvPts, xEnd), cvA = cvPts.length ? `${cvLn}V${(cT + cH).toFixed(1)}H${cvPts[0].x.toFixed(1)}Z` : '';
         const cvDots = cvPts.map(p => cir(p.x, p.y, 2.5, { class: 'tj-vd' }));
-        const cu = svg('line', { class: 'tj-cu', x1: xEnd, x2: xEnd, y1: pT - 4, y2: yBot });
-        const actMk = cir(xEnd, pT, 4.5, { class: 'tj-act', style: 'display:none' });
+        const cu = svg('line', { class: 'tj-cu', x1: xNow, x2: xNow, y1: pT - 4, y2: yBot });
+        const actMk = cir(xNow, pT, 4.5, { class: 'tj-act', style: 'display:none' });
         const art = svg('svg', { class: 'tj-s', viewBox: `0 0 ${w} ${ht}`, width: w, height: ht, interactive: 1 });
         let prevLx = -99;
         const lbls = wks.flatMap((r, i) => {
           const x = X(hasDy ? r.dy : i), last = i === wks.length - 1;
-          if (i && !last && (x - prevLx < 36 || xEnd - x < 36)) return [];
+          if (i && !last && (x - prevLx < 36 || xNow - x < 36)) return [];
           prevLx = x;
-          return [svg('text', { x, y: ht - 5, 'text-anchor': !i ? 'start' : (last ? 'end' : 'middle') }, `Wk ${r.wi}`)];
+          return [svg('text', { x, y: ht - 5, 'text-anchor': !i ? 'start' : 'middle' }, `Wk ${r.wi}`)];
         });
         const risers = cPts.slice(1).flatMap((p, i) => {
           const pr = cPts[i];
@@ -1635,18 +1639,18 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         });
         const cDots = cPts.map(p => cir(p.x, p.y, p.kd === 'edit' ? 2.3 : 2.8, { class: cx('tj-dc', p.kd === 'edit' ? 'is-ed' : '') }));
         ap(art,
-          svg('line', { class: 'tj-b', x1: pL, x2: w - pR, y1: pT + pH, y2: pT + pH }),
-          qY != null && svg('line', { class: 'tj-q', x1: pL, x2: w - pR, y1: qY, y2: qY }),
+          svg('line', { class: 'tj-b', x1: pL, x2: xEnd, y1: pT + pH, y2: pT + pH }),
+          qY != null && svg('line', { class: 'tj-q', x1: pL, x2: xEnd, y1: qY, y2: qY }),
           wA && svg('path', { class: 'tj-a', d: wA }),
           wLn && svg('path', { class: 'tj-lw', d: wLn }),
           mLn && svg('path', { class: 'tj-lm', d: mLn }),
           cLn && svg('path', { class: 'tj-lc', d: cLn }),
           ...risers,
           ...(hasCv ? [
-            svg('text', { class: 'tj-vlb', x: pL, y: cT - 6 }, 'COVERAGE'),
-            svg('text', { class: 'tj-vlb', x: w - pR, y: cT - 6, 'text-anchor': 'end' }, '--- 3×'),
-            svg('line', { class: 'tj-b', x1: pL, x2: w - pR, y1: cT + cH, y2: cT + cH }),
-            svg('line', { class: 'tj-vq', x1: pL, x2: w - pR, y1: Yc(3), y2: Yc(3) }),
+            svg('text', { class: 'tj-vlb', x: pL, y: cT - 7 }, 'COVERAGE'),
+            svg('line', { class: 'tj-b', x1: pL, x2: xEnd, y1: cT + cH, y2: cT + cH }),
+            svg('line', { class: 'tj-vq', x1: pL, x2: xEnd, y1: Yc(3), y2: Yc(3) }),
+            svg('text', { class: 'tj-vlb', x: xEnd + 5, y: Yc(3) + 3.5 }, '3×'),
             cvA && svg('path', { class: 'tj-va', d: cvA }),
             cvLn && svg('path', { class: 'tj-vl', d: cvLn }),
           ] : []),
