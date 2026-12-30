@@ -1473,6 +1473,18 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
     return nextPayload;
   }
 
+  async function applyForecastEditedMeta(res) {
+    if (!res?._meta?.package_v2_payload) return null;
+    const nextPayload = await unpackPackageV2Payload(res._meta);
+    if (!nextPayload) return null;
+    payload = nextPayload;
+    syncCurrency(payload);
+    viewCache.clear();
+    loadedGeoPacks = { ...(payload.geo_packs || {}) };
+    seedCacheFromPayload(payload);
+    return nextPayload;
+  }
+
   function applyPackagePayload(nextPayload, { refreshActiveView = false, preserveSyncNotice = false, skipModelContext = false } = {}) {
     const prevWasNative = isNativeActive(), prevView = currentView();
     viewLoadToken++;
@@ -2304,6 +2316,7 @@ export function renderPackageV2(document, root, initialPayload, actions = {}) {
         sendMessage: hasMsg() ? (prompt) => sendChatPrompt(prompt) : undefined,
         updateModelContext: actions.updateModelContext,
         refreshPackage: hasTool() && payload.package.preview !== true ? refreshForecastPayload : undefined,
+        applyEditedMeta: hasTool() && payload.package.preview !== true ? applyForecastEditedMeta : undefined,
         autoSync: payload.is_demo !== true && payload.demo_public !== true,
         selectPackage: typeof actions.selectPackage === T_FN ? actions.selectPackage : undefined,
         openLibrary: typeof actions.openLibrary === T_FN ? actions.openLibrary : undefined,

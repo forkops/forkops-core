@@ -1531,6 +1531,11 @@ def _execute_package_inner(
             "workflows": list(spec.get("workflows") or []),
             "scenarios": list(spec.get("scenarios") or []),
             "active_scenario": active_scenario,
+            "config": {
+                k: v
+                for k, v in (effective_config or {}).items()
+                if k not in {"custom_play_queries", "deal_filter_query", "stage_weights_query"}
+            },
             "diagnostics": diagnostics or None,
             "headline": headline,
             "draft": rec["draft_info"],

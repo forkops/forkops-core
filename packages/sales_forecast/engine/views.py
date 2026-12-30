@@ -193,7 +193,7 @@ SALES_FORECAST_CONFIG_SCHEMA: dict[str, Any] = {
             "minimum": 0,
             "maximum": 80,
             "default": 0.0,
-            "tier": "basic",
+            "tier": "advanced",
             "description": "Extra slippage haircut (%) applied to open deal win odds and in-quarter new-deal velocity.",
         },
         "win_rate_multiplier": {
@@ -201,7 +201,7 @@ SALES_FORECAST_CONFIG_SCHEMA: dict[str, Any] = {
             "minimum": 0.5,
             "maximum": 1.5,
             "default": 1.0,
-            "tier": "basic",
+            "tier": "advanced",
             "description": "Scenario multiplier applied to historical stage conversion rates (e.g. 1.1 for +10% upside).",
         },
         "min_stage_sample": {
@@ -215,7 +215,7 @@ SALES_FORECAST_CONFIG_SCHEMA: dict[str, Any] = {
             "type": "integer",
             "minimum": 30,
             "default": 365,
-            "tier": "advanced",
+            "tier": "basic",
             "description": "Trailing lookback window (in days) of closed deals used to calibrate win probabilities.",
         },
         "include_create_and_close": {

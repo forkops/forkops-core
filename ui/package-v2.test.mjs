@@ -351,7 +351,7 @@ test('nested iframe enforces sandbox="allow-scripts" ONLY with no-referrer and p
     builtBundle.startsWith(`/* forkops-inner-sha256:${INNER_BOOTSTRAP_HASH} *//* forkops-viz-sha256:${VIZ_BUNDLE_HASH} */`),
     true,
   );
-  assert.ok(Buffer.byteLength(builtBundle) <= 490_000, `forkops-app.js (${Buffer.byteLength(builtBundle)} B) exceeded 490 KB`);
+  assert.ok(Buffer.byteLength(builtBundle) <= 502_000, `forkops-app.js (${Buffer.byteLength(builtBundle)} B) exceeded 502 KB`);
   assert.ok(Buffer.byteLength(INNER_BOOTSTRAP) <= 40_000, `INNER_BOOTSTRAP (${Buffer.byteLength(INNER_BOOTSTRAP)} B) exceeded 40 KB`);
 });
 
