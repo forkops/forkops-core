@@ -240,6 +240,23 @@ def test_ac_pkg_3_required_metadata_step_actions_and_advisory_review_by():
     assert res.final_value == Decimal("0.600")
     assert res.matched_rule_ids == ("partner_boost",)
 
+    # Quoted negative numeric literals (e.g. "-0.15", "-5.5") parse cleanly while arithmetic stays rejected
+    neg_add = validate_rule(
+        _base_rule(id="neg_prob_nudge", step="win_probability", adjust={"add": "-0.15"}),
+        step_contracts=SALES_FORECAST_STEP_CONTRACTS,
+    )
+    assert neg_add["adjust"] == {"add": -0.15}
+    neg_bias = validate_rule(
+        _base_rule(id="neg_rollup_bias", step="rollup", adjust={"bias_adjust": "-5.5"}),
+        step_contracts=SALES_FORECAST_STEP_CONTRACTS,
+    )
+    assert neg_bias["adjust"] == {"bias_adjust": -5.5}
+    with pytest.raises(RuleValidationError, match="slots:"):
+        validate_rule(
+            _base_rule(id="bad_sub", step="amount", adjust={"set": "amount - 10"}),
+            step_contracts=SALES_FORECAST_STEP_CONTRACTS,
+        )
+
     # Explicitly disabled rule does NOT fire
     disabled = validate_rule(_base_rule(enabled=False), step_contracts=SALES_FORECAST_STEP_CONTRACTS)
     res_off = apply_step_rules("win_probability", {"hs_analytics_source": "PARTNER"}, Decimal("0.40"), [disabled])
@@ -541,11 +558,19 @@ def test_ac_pkg_2_legacy_config_hooks_shim_exact_parity_with_slots():
         slot_contracts=SALES_ANALYTICS_SLOT_CONTRACTS,
         sql_datasets=datasets,
     )
+    slots_queries = {
+        "ent_deals": {"sql": "SELECT hubspot_id FROM forkops_query.v_deal_timeline WHERE is_open"},
+        "custom_curve": {"sql": "SELECT 1 AS month_index, 20::numeric AS weight"},
+        "custom_weights": {"sql": "SELECT stage_id, stage_label, 75::numeric AS weight FROM forkops_query.v_pipeline_stages"},
+    }
     slots_sr = resolve_slot_results_from_datasets(
         bindings=slot_bindings,
         slot_contracts=SALES_ANALYTICS_SLOT_CONTRACTS,
         sql_datasets=datasets,
+        queries=slots_queries,
     )
+    assert slots_sr["deal_scope"].sql == slots_queries["ent_deals"]["sql"]
+    assert slots_sr["deal_scope"].point_in_time_compatible is True
     legacy_hooks, legacy_ov = slot_results_to_legacy_hook_results(legacy_sr)
     slots_hooks, slots_ov = slot_results_to_legacy_hook_results(slots_sr)
 

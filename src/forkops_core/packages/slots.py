@@ -201,6 +201,7 @@ class SlotExecutionResult:
     warning: str | None = None
     error: dict[str, Any] | None = None
     matched_shape_index: int = 0
+    sql: str | None = None
 
 
 # ── Official Built-In SQL Slot Contracts ──────────────────────────────────────
@@ -1076,6 +1077,7 @@ def execute_slot_queries(
             execution_ms=round(elapsed_ms, 2),
             warning=warning,
             matched_shape_index=shape_idx,
+            sql=vsql.sql.strip() or None,
         )
     return results
 
@@ -1127,10 +1129,12 @@ def resolve_slot_results_from_datasets(
 
         views_ref: tuple[str, ...] = ()
         pit_ok = True
+        slot_sql: str | None = None
         if queries and binding.query_ref in queries:
             qdef = queries[binding.query_ref]
-            qsql = qdef if isinstance(qdef, str) else str(qdef.get("sql") or "")
+            qsql = (qdef if isinstance(qdef, str) else str(qdef.get("sql") or "")).strip()
             if qsql:
+                slot_sql = qsql
                 try:
                     vsql = validate_sql(qsql)
                     views_ref = vsql.views
@@ -1154,6 +1158,7 @@ def resolve_slot_results_from_datasets(
                 else None
             ),
             matched_shape_index=shape_idx,
+            sql=slot_sql,
         )
     return results
 

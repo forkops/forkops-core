@@ -106,6 +106,8 @@ def test_live_pg_slot_gate2_validation_and_row_scope_isolation(pg_database_url: 
             )
             assert len(owner_results["scope"].rows) > 0
             assert owner_results["win_probability"].rows[0]["win_probability"] == Decimal("0.55")
+            assert owner_results["scope"].sql == valid_spec["queries"]["open_scope"]["sql"]
+            assert owner_results["win_probability"].sql == valid_spec["queries"]["custom_wp"]["sql"]
 
             maya_viewer = Reader(
                 rconn,

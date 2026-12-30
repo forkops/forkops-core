@@ -321,12 +321,12 @@ def _validate_numeric_literal(
         )
     if isinstance(raw, str):
         _reject_expression_string(raw, path=path)
-        if _ARITH_EXPR_RE.search(raw.strip()):
+    d = _to_decimal(raw)
+    if d is None:
+        if isinstance(raw, str) and _ARITH_EXPR_RE.search(raw.strip()):
             raise RuleValidationError(
                 f"{path} contains arithmetic or aggregation syntax ({raw!r}). {_SLOTS_HINT}"
             )
-    d = _to_decimal(raw)
-    if d is None:
         raise RuleValidationError(f"{path} must be a finite numeric literal; got {raw!r}")
     if min_val is not None and d < min_val:
         raise RuleValidationError(f"{path} must be >= {min_val}; got {d}")
