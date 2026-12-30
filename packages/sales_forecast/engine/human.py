@@ -20,7 +20,6 @@ from forkops_core.packages.engine_helpers import (
     load_effective_goals_bundle,
     load_engine_semantic_profile,
     load_stage_label_map,
-    project_engine_deals,
     stage_class,
     to_date,
     to_float,
@@ -63,6 +62,7 @@ from .steps import (
     currency_symbol,
     extract_forecast_customizations,
     order_deal_trace,
+    project_deals_for_forecast,
 )
 from .views import HUMAN_FORECAST_DEFAULT_CONFIG
 
@@ -498,7 +498,7 @@ def _compute_human_forecast_inner(
             pass
 
     raw_deals_all = list(reader.rows("deals"))
-    baseline_deals = project_engine_deals(
+    baseline_deals = project_deals_for_forecast(
         raw_deals_all,
         reader=reader,
         profile=profile,
@@ -531,7 +531,7 @@ def _compute_human_forecast_inner(
             hf_history_signals = None
 
     raw_for_scope = (
-        project_engine_deals(
+        project_deals_for_forecast(
             raw_deals_all,
             reader=reader,
             profile=profile,

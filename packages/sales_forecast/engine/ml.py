@@ -16,7 +16,6 @@ from forkops_core.packages.engine_helpers import (
     load_deal_history_stream,
     load_engine_semantic_profile,
     load_stage_label_map,
-    project_engine_deals,
     stage_class,
     to_date,
     to_float,
@@ -47,6 +46,7 @@ from .steps import (
     dec,
     extract_forecast_customizations,
     order_deal_trace,
+    project_deals_for_forecast,
 )
 from .views import ML_FORECAST_DEFAULT_CONFIG
 
@@ -180,7 +180,7 @@ def _compute_ml_forecast_inner(
     raw_deals = list(reader.rows("deals"))
 
     # Baseline deals after workspace semantic profile + stock config filters + row_scope (pre-Step-1 custom scope)
-    baseline_deals = project_engine_deals(
+    baseline_deals = project_deals_for_forecast(
         raw_deals,
         reader=reader,
         profile=profile,
@@ -192,7 +192,7 @@ def _compute_ml_forecast_inner(
 
     has_scope_cust = cust.slot_for_step("scope") is not None or bool(cust.rules_for_step("scope"))
     raw_for_scope = (
-        project_engine_deals(
+        project_deals_for_forecast(
             raw_deals,
             reader=reader,
             profile=profile,

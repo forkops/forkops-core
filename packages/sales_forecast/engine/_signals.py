@@ -1196,7 +1196,6 @@ def compute_call_signals(
         float_opt,
         load_active_goals_for_period,
         load_engine_semantic_profile,
-        project_engine_deals,
         workspace_timezone,
     )
     from forkops_core.time import resolve_zone, use_workspace_timezone
@@ -1209,6 +1208,7 @@ def compute_call_signals(
         apply_scope_step,
         currency_symbol,
         extract_forecast_customizations,
+        project_deals_for_forecast,
     )
 
     ws_tz = workspace_timezone(reader)
@@ -1225,7 +1225,7 @@ def compute_call_signals(
             float_opt=float_opt,
             load_active_goals_for_period=load_active_goals_for_period,
             load_engine_semantic_profile=load_engine_semantic_profile,
-            project_engine_deals=project_engine_deals,
+            project_engine_deals=project_deals_for_forecast,
             resolve_zone=resolve_zone,
             compute_human_forecast=compute_human_forecast,
             extract_deal_history_signals=extract_deal_history_signals,

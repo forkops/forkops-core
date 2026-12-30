@@ -71,6 +71,7 @@ class _ForecastM2StubReader:
         actor_email: str = "vp@acme.test",
         row_scope: dict[str, str] | None = None,
         rulebook: dict[str, Any] | None = None,
+        profile_overrides: dict[str, Any] | None = None,
         submissions: list[dict[str, Any]] | None = None,
         include_program: bool = False,
     ) -> None:
@@ -86,6 +87,7 @@ class _ForecastM2StubReader:
             is_demo=False,
         )
         self._rulebook = rulebook
+        self._profile_overrides = dict(profile_overrides or {})
         self.deal_property_history = list(history or [])
         self.backtest_snapshots = list(snapshots or [])
         self.backtest_snapshot_deals = dict(snapshot_deals or {})
@@ -206,13 +208,15 @@ class _ForecastM2StubReader:
         return list(self._tables.get(table, ()))
 
     def semantic_profile(self) -> dict[str, Any]:
-        return {
+        base: dict[str, Any] = {
             "fiscal_year_start_month": 2,
             "revenue_field": "amount",
             "currency_code": "USD",
             "default_pipeline_id": "default",
             "version": 1,
         }
+        base.update(self._profile_overrides)
+        return base
 
     def rulebook(self) -> dict[str, Any] | None:
         return self._rulebook
@@ -1483,3 +1487,153 @@ def test_zero_cross_package_imports_from_sales_analytics():
                 if "sales_analytics" in mod:
                     offenders.append(f"{py_file.relative_to(REPO_ROOT)}: from {mod} import ...")
     assert offenders == [], f"Cross-package imports found: {offenders}"
+
+
+# ── 11. M2 + M3 Integration: Rulebook `shared_rules` Must Never Double-Apply ─
+
+
+def test_rulebook_shared_rules_not_double_applied_with_m3_project_engine_deals(monkeypatch):
+    """When `project_engine_deals` supports M3 `apply_shared_rules=True`, sales_forecast MUST pass
+    `apply_shared_rules=False` everywhere so Rulebook `scope`/`amount` rules apply exactly once
+    inside MECE Steps 1–2 with accurate baseline trace and `disabled_rulebook_rules` semantics."""
+    from forkops_core.packages import engine_helpers as eh
+
+    orig_project = eh.project_engine_deals
+    observed_flags: list[bool] = []
+
+    def _m3_style_project_engine_deals(
+        deals,
+        *,
+        reader,
+        profile,
+        selected_pipeline,
+        config,
+        row_scope,
+        allowed_deal_ids=None,
+        apply_shared_rules: bool = True,
+    ):
+        observed_flags.append(apply_shared_rules)
+        base_kwargs = {
+            "reader": reader,
+            "profile": profile,
+            "selected_pipeline": selected_pipeline,
+            "config": config,
+            "row_scope": row_scope,
+            "allowed_deal_ids": allowed_deal_ids,
+        }
+        import inspect
+
+        if "apply_shared_rules" in inspect.signature(orig_project).parameters:
+            base_kwargs["apply_shared_rules"] = False
+        projected = orig_project(deals, **base_kwargs)
+        # Simulate M3's default shared_rules evaluation when caller forgets `apply_shared_rules=False`
+        if apply_shared_rules and profile.get("shared_rules"):
+            mutated = []
+            for d in projected:
+                copy_d = dict(d)
+                if copy_d.get("dealtype") == "renewal":
+                    continue
+                if copy_d.get("hubspot_id") == "d_partner":
+                    copy_d["amount"] = float(copy_d["amount"]) * 0.5
+                mutated.append(copy_d)
+            return mutated
+        return projected
+
+    monkeypatch.setattr(eh, "project_engine_deals", _m3_style_project_engine_deals)
+
+    deals, history = _seed_deals_and_history()
+    shared_rules = [
+        {
+            "id": "rb_excl_renewal",
+            "label": "Exclude renewals company-wide",
+            "step": "scope",
+            "enabled": True,
+            "when": {"field": "dealtype", "op": "eq", "value": "renewal"},
+            "adjust": {"exclude": True},
+            "reason": "Renewals live in CS forecast.",
+            "owner": "revops@acme.test",
+        },
+        {
+            "id": "rb_half_partner",
+            "label": "50% partner net revenue split",
+            "step": "amount",
+            "enabled": True,
+            "when": {"field": "hubspot_id", "op": "eq", "value": "d_partner"},
+            "adjust": {"multiply": 0.5},
+            "reason": "Net revenue after 50% channel split.",
+            "owner": "revops@acme.test",
+        },
+    ]
+    rulebook = {
+        "version": 4,
+        "profile": {"currency_code": "USD", "fiscal_year_start_month": 2, "default_pipeline_id": "default"},
+        "shared_rules": shared_rules,
+    }
+    reader = _ForecastM2StubReader(
+        deals=deals,
+        history=history,
+        profile_overrides={"rulebook_version": 4, "shared_rules": shared_rules},
+        rulebook=rulebook,
+    )
+
+    # Case A: Both Rulebook shared rules inherited -> applied EXACTLY ONCE
+    res = compute_sales_forecast(
+        reader,
+        as_of="2026-11-18",
+        params={"period": "FY27 Q4"},
+        config={"backtest_quarters": 0},
+        rulebook=rulebook,
+    )
+    assert observed_flags, "Expected project_engine_deals to be invoked"
+    assert all(flag is False for flag in observed_flags), (
+        f"Every sales_forecast call site must pass apply_shared_rules=False; got {observed_flags}"
+    )
+
+    preds = _ml_preds_by_id(res)
+    # d_partner started at $100K; 0.5x must produce $50K (NOT $25K from double application!)
+    assert preds["d_partner"]["amount"] == 50_000.0
+    amt_trace = [e for e in preds["d_partner"]["calculation_trace"] if e["step"] == "amount"]
+    assert [e["source"] for e in amt_trace] == ["baseline", "rule"]
+    assert amt_trace[0]["before"] == 100_000.0
+    assert amt_trace[1]["rule_id"] == "rb_half_partner"
+    assert amt_trace[1]["before"] == 100_000.0
+    assert amt_trace[1]["after"] == 50_000.0
+
+    # d_renewal excluded cleanly by Step 1 (`scope`) once
+    assert "d_renewal" not in preds
+    rb_summary = res["diagnostics"]["active_rules_summary"]
+    by_id = {r["id"]: r for r in rb_summary["rules"]}
+    assert by_id["rb_excl_renewal"]["source"] == "rulebook"
+    assert by_id["rb_excl_renewal"]["deals_affected"] == 1
+    assert by_id["rb_half_partner"]["source"] == "rulebook"
+    assert by_id["rb_half_partner"]["deals_affected"] == 1
+    assert res["diagnostics"]["overrides_rulebook"]["overrides_rulebook"] is False
+
+    # Case B: Package disables `rb_excl_renewal` via `disabled_rulebook_rules` -> deal MUST stay in scope!
+    observed_flags.clear()
+    res_disabled = compute_sales_forecast(
+        reader,
+        as_of="2026-11-18",
+        params={"period": "FY27 Q4"},
+        config={"backtest_quarters": 0, "disabled_rulebook_rules": ["rb_excl_renewal"]},
+        rulebook=rulebook,
+    )
+    assert all(flag is False for flag in observed_flags)
+    preds_disabled = _ml_preds_by_id(res_disabled)
+    assert "d_renewal" in preds_disabled
+    assert preds_disabled["d_partner"]["amount"] == 50_000.0
+    orb = res_disabled["diagnostics"]["overrides_rulebook"]
+    assert orb["overrides_rulebook"] is True
+    assert "rb_excl_renewal" in orb["overridden_rule_ids"]
+
+    # Case C: Package disables `rb_half_partner` via M3 `rulebook_overrides.disabled_rules` -> stays $100K!
+    res_rb_ovr = compute_sales_forecast(
+        reader,
+        as_of="2026-11-18",
+        params={"period": "FY27 Q4"},
+        config={"backtest_quarters": 0, "rulebook_overrides": {"disabled_rules": ["rb_half_partner"]}},
+        rulebook=rulebook,
+    )
+    preds_ovr = _ml_preds_by_id(res_rb_ovr)
+    assert preds_ovr["d_partner"]["amount"] == 100_000.0
+    assert "rb_half_partner" in res_rb_ovr["diagnostics"]["overrides_rulebook"]["overridden_rule_ids"]

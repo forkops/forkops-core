@@ -29,6 +29,7 @@ Precedence:
 
 from __future__ import annotations
 
+import inspect
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -37,6 +38,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 from forkops_core.db.sql_query import SQLValidationError, validate_sql
+from forkops_core.packages import engine_helpers as _engine_helpers
 from forkops_core.packages.engine_helpers import (
     filter_deal_for_engine,
     stage_class,
@@ -239,6 +241,46 @@ def currency_symbol(currency_code: str | None = None) -> str:
     if _ISO_CURRENCY_RE.fullmatch(code):
         return f"{code} "
     return "$"
+
+
+def project_deals_for_forecast(
+    deals: list[Mapping[str, Any]],
+    *,
+    reader: Any,
+    profile: Mapping[str, Any],
+    selected_pipeline: str | None,
+    config: Mapping[str, Any],
+    row_scope: Mapping[str, Any] | None,
+    allowed_deal_ids: frozenset[str] | None = None,
+    project_fn: Any = None,
+) -> list[dict[str, Any]]:
+    """Project deals while deferring Workspace Rulebook `shared_rules` to MECE Steps 1–2.
+
+    In ForkOps 17 M3+, `engine_helpers.project_engine_deals` defaults to `apply_shared_rules=True`.
+    Because `sales_forecast` evaluates inherited Rulebook `shared_rules` (`scope`, `amount`)
+    inside `apply_scope_step` / `apply_amount_step` for sequential waterfall attribution,
+    per-deal `calculation_trace`, and `disabled_rulebook_rules` / `overrides_rulebook` tracking,
+    we pass `apply_shared_rules=False` whenever supported while staying compatible with pre-M3
+    `project_engine_deals` signatures.
+    """
+    fn = project_fn if project_fn is not None else _engine_helpers.project_engine_deals
+    kwargs: dict[str, Any] = {
+        "reader": reader,
+        "profile": profile,
+        "selected_pipeline": selected_pipeline,
+        "config": config,
+        "row_scope": row_scope,
+        "allowed_deal_ids": allowed_deal_ids,
+    }
+    try:
+        sig = inspect.signature(fn)
+        if "apply_shared_rules" in sig.parameters or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+        ):
+            kwargs["apply_shared_rules"] = False
+    except (TypeError, ValueError):
+        pass
+    return fn(deals, **kwargs)
 
 
 def dec(val: Any, default: Decimal = ZERO) -> Decimal:
@@ -536,9 +578,14 @@ def extract_forecast_customizations(
         else []
     )
 
+    rb_overrides_cfg = cfg.get("rulebook_overrides") if isinstance(cfg.get("rulebook_overrides"), Mapping) else {}
     disabled_rb_ids = {
         str(x).strip()
-        for x in (cfg.get("disabled_rulebook_rules") or cfg.get("rules_disabled") or ())
+        for x in (
+            *(cfg.get("disabled_rulebook_rules") or ()),
+            *(cfg.get("rules_disabled") or ()),
+            *(rb_overrides_cfg.get("disabled_rules") or ()),
+        )
         if str(x).strip()
     }
     pkg_rule_ids_all: set[str] = set()
