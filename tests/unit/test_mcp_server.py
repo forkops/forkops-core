@@ -637,7 +637,7 @@ def test_deferred_packages_absent_from_registry_mcp_and_cli(tmp_path):
     )
 
     assert OFFICIAL_PACKAGE_NAMES == expected_two
-    assert BASE_ENGINE_NAMES == frozenset({"sales_forecast"})
+    assert BASE_ENGINE_NAMES == expected_two
 
     server = create_server(demo=True)
 

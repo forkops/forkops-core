@@ -245,8 +245,8 @@ def test_all_seven_packages_execute_reconcile_and_respect_headless_budget(pg_con
     team_id = uuid4()
     reader = _seed_rich_workspace(pg_conn, team_id)
 
-    # Single non-Analytics BaseEngine (`sales_forecast`) registered cleanly
-    assert {e.name for e in list_base_engines()} == OFFICIAL_PACKAGE_NAMES - {"sales_analytics"}
+    # Both official BaseEngines (`sales_analytics`, `sales_forecast`) registered uniformly
+    assert {e.name for e in list_base_engines()} == OFFICIAL_PACKAGE_NAMES
 
     # Package #1: sales_analytics
     rp_res = run_revenue_pulse(reader, quarter="FY27 Q4", as_of=AS_OF_STR, scope="all")

@@ -3,6 +3,11 @@
 from .compute import compute_sales_forecast
 from .human import compute_human_forecast
 from .ml import compute_ml_forecast
+from .steps import (
+    SALES_FORECAST_SLOT_SCHEMAS,
+    SALES_FORECAST_STEPS,
+    STEP_ALLOWED_ACTIONS,
+)
 from .views import (
     HUMAN_FORECAST_DEFAULT_CONFIG,
     ML_FORECAST_DEFAULT_CONFIG,
@@ -25,6 +30,9 @@ __all__ = [
     "SALES_FORECAST_DEFAULT_VIEWS",
     "SALES_FORECAST_DEFAULT_WORKFLOWS",
     "SALES_FORECAST_OUTPUTS_SCHEMA",
+    "SALES_FORECAST_SLOT_SCHEMAS",
+    "SALES_FORECAST_STEPS",
+    "STEP_ALLOWED_ACTIONS",
     "compute_human_forecast",
     "compute_ml_forecast",
     "compute_sales_forecast",

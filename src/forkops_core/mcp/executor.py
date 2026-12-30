@@ -29,15 +29,17 @@ from forkops_core.db.sql_query import execute_datasets
 from forkops_core.mcp import app_shell, geo_packs, sync_refresh
 from forkops_core.mcp.revenue_presentation import dashboard_builder
 from forkops_core.mcp.untrusted import UNTRUSTED_DATA_NOTICE, attach_untrusted_boundary
-from forkops_core.packages import base_datasets, config_hooks
+from forkops_core.packages import base_datasets, slots
 from forkops_core.packages.access import AccessDeniedError, PackageAccessStore, validate_row_scope
 from forkops_core.packages.compiler import classify_package_tier, compute_spec_sha256, dir_to_spec
+from forkops_core.packages.engine_helpers import load_engine_rulebook
 from forkops_core.packages.errors import PackageError, package_name
-from forkops_core.packages.official import import_official_engine
+from forkops_core.packages.overrides import build_run_lineage
 from forkops_core.packages.registry import (
-    BASE_ENGINE_NAMES,
     OFFICIAL_PACKAGE_NAMES,
+    allow_local_engines,
     get_base_engine,
+    invoke_base_engine,
     list_base_engines,
 )
 from forkops_core.packages.schema import (
@@ -225,7 +227,7 @@ def resolve_package_record(
             "version": "v1",
             "citation": f"{slug}@v1",
             "parent": None,
-            "extends": f"{slug}@v1" if slug in BASE_ENGINE_NAMES else None,
+            "extends": spec.get("extends"),
             "is_official": True,
             "is_draft": False,
             "draft_info": None,
@@ -233,6 +235,33 @@ def resolve_package_record(
             "role": actor.actor_role,
             "effective_row_scope": validate_row_scope(actor.row_scope),
             "pinned_version": bool(version and version != "v1"),
+        }
+
+    # 1b. Dynamically registered engine (Python entry point `forkops.engines` or self-hosted Tier L3)
+    dyn_eng = get_base_engine(slug)
+    if dyn_eng is not None:
+        if dyn_eng.source == "local_l3" and not allow_local_engines():
+            raise PackageError(
+                f"Local Tier L3 engine '{slug}' is disabled (requires self-hosted FORKOPS_ALLOW_LOCAL_ENGINES=1)."
+            )
+        if draft:
+            raise PackageError(
+                f"Registered engine package '{slug}' does not support private drafts directly."
+            )
+        spec = dyn_eng.to_spec()
+        return {
+            "name": dyn_eng.name,
+            "version": dyn_eng.version,
+            "citation": dyn_eng.citation,
+            "parent": None,
+            "extends": dyn_eng.citation,
+            "is_official": False,
+            "is_draft": False,
+            "draft_info": None,
+            "spec": spec,
+            "role": actor.actor_role,
+            "effective_row_scope": validate_row_scope(actor.row_scope),
+            "pinned_version": bool(version and version != dyn_eng.version),
         }
 
     # 2. Workspace fork stored in PostgreSQL
@@ -297,6 +326,7 @@ def resolve_package_record(
         "is_draft": False,
         "draft_info": None,
         "spec": spec,
+        "overrides": row.get("overrides"),
         "role": actor.actor_role,
         "effective_row_scope": effective_scope,
         "pinned_version": bool(version is not None and version != active_ver),
@@ -304,57 +334,57 @@ def resolve_package_record(
 
 
 def list_workspace_and_official_packages(reader: Reader) -> list[dict[str, Any]]:
-    """List both official packages (`sales_analytics`, `sales_forecast`) plus accessible workspace forks."""
+    """List registered official/plugin/local engines plus accessible workspace forks."""
     items: list[dict[str, Any]] = []
+    registered_names: set[str] = set()
 
-    # 1. Official Sales Analytics
-    rp_spec = load_official_spec("sales_analytics")
-    items.append(
-        {
-            "name": "sales_analytics",
-            "version": "v1",
-            "active_version": "v1",
-            "citation": "sales_analytics@v1",
-            "title": str(rp_spec.get("title") or "Sales Analytics"),
-            "summary": str(rp_spec.get("summary") or ""),
-            "when_to_use": str(rp_spec.get("when_to_use") or ""),
-            "source": "repo",
-            "schema_version": 2,
-            "extends": None,
-            "tool": "run_package",
-            "role": reader.actor_role,
-            "views": [{"id": v["id"], "title": v["title"]} for v in rp_spec.get("views", []) if isinstance(v, Mapping)],
-        }
-    )
-
-    # 2. Official Base Engines (Sales Forecast)
+    # 1. Uniformly list all registered engines (`sales_analytics`, `sales_forecast`, entry points, local L3)
     for eng in list_base_engines():
+        if eng.source == "local_l3" and not allow_local_engines():
+            continue
+        registered_names.add(eng.name)
+        is_builtin = eng.name in OFFICIAL_PACKAGE_NAMES
+        if is_builtin:
+            raw_spec = load_official_spec(eng.name)
+            views_list = raw_spec.get("views") or eng.default_views
+            title_val = str(raw_spec.get("title") or eng.title)
+            summary_val = str(raw_spec.get("summary") or eng.summary)
+            wtu_val = str(raw_spec.get("when_to_use") or eng.when_to_use)
+        else:
+            views_list = eng.default_views
+            title_val = eng.title
+            summary_val = eng.summary
+            wtu_val = eng.when_to_use
         items.append(
             {
                 "name": eng.name,
                 "version": eng.version,
                 "active_version": eng.version,
                 "citation": eng.citation,
-                "title": eng.title,
-                "summary": eng.summary,
-                "when_to_use": eng.when_to_use,
-                "source": "repo",
+                "title": title_val,
+                "summary": summary_val,
+                "when_to_use": wtu_val,
+                "source": "repo" if is_builtin else eng.source,
                 "schema_version": 2,
                 "extends": None,
                 "execution_mode": eng.execution_mode,
                 "tool": "run_package",
                 "role": reader.actor_role,
-                "views": [{"id": v["id"], "title": v["title"]} for v in eng.default_views if isinstance(v, Mapping)],
+                "views": [
+                    {"id": v["id"], "title": v["title"]}
+                    for v in views_list
+                    if isinstance(v, Mapping) and v.get("id")
+                ],
             }
         )
 
-    # 3. Workspace forks (when Postgres-backed)
+    # 2. Workspace forks (when Postgres-backed)
     if getattr(reader, "conn", None) is not None:
         store = PackageStore(reader.conn, reader.team_id)
         access = PackageAccessStore(reader.conn, reader.team_id)
         for row in store.list_packages(include_definition=True):
             slug = str(row["package_name"])
-            if slug in OFFICIAL_PACKAGE_NAMES:
+            if slug in OFFICIAL_PACKAGE_NAMES or slug in registered_names:
                 continue
             if not access.can_view_package(package_name=slug, actor=reader.actor):
                 continue
@@ -661,78 +691,66 @@ def _trim_waterfall_rows(rows: Sequence[Any], *, max_rows: int) -> list[Any]:
     return [items[i] for i in sorted(keep_idx)]
 
 
+def _resolve_sql_slots_and_hooks(
+    spec: Mapping[str, Any],
+    config: Mapping[str, Any] | None,
+    *,
+    extends: str | None,
+    sql_datasets: Mapping[str, Mapping[str, Any]],
+    slot_contracts: Mapping[str, slots.SqlSlotContract] | None = None,
+) -> tuple[dict[str, slots.SlotExecutionResult], dict[str, Any], dict[str, Any]]:
+    """Resolve engine-declared SQL slots (`slots.py`) and legacy `config_hooks` from `sql_datasets`.
+
+    Returns `(slot_results, resolved_legacy_hooks, effective_config_overrides)`.
+    """
+    if not sql_datasets:
+        return {}, {}, {}
+    effective_spec: dict[str, Any] = {
+        "extends": extends,
+        "slots": spec.get("slots"),
+        "config": config if isinstance(config, Mapping) else spec.get("config"),
+    }
+    bindings = slots.extract_spec_slot_bindings(
+        effective_spec,
+        extends=extends,
+        include_legacy_hooks=True,
+    )
+    if not bindings:
+        return {}, {}, {}
+
+    contracts = dict(slot_contracts or {})
+    if not contracts:
+        ext_base = str(extends or "").split("@", 1)[0].strip()
+        if ext_base == "sales_forecast":
+            contracts = dict(slots.SALES_FORECAST_SLOT_CONTRACTS)
+        else:
+            contracts = dict(slots.SALES_ANALYTICS_SLOT_CONTRACTS)
+
+    slot_results = slots.resolve_slot_results_from_datasets(
+        bindings=bindings,
+        slot_contracts=contracts,
+        sql_datasets=sql_datasets,
+        queries=spec.get("queries") if isinstance(spec.get("queries"), Mapping) else None,
+    )
+    resolved_hooks, cfg_overrides = slots.slot_results_to_legacy_hook_results(slot_results)
+    return slot_results, resolved_hooks, cfg_overrides
+
+
 def _resolve_sql_hooks(
     config: Mapping[str, Any] | None,
     *,
     extends: str | None,
     sql_datasets: Mapping[str, Mapping[str, Any]],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Resolve Layer-3 SQL compute hooks (`config_hooks.py`) from executed `sql_datasets`.
-
-    Returns `(resolved_hooks, effective_config_overrides)` for both `sales_analytics` and `BASE_ENGINE_NAMES`.
-    """
+    """Backwards-compatible helper delegating legacy hook resolution through `slots.py`."""
     if not isinstance(config, Mapping) or not sql_datasets:
         return {}, {}
-    bindings = config_hooks.extract_active_config_sql_hooks(config, extends=extends)
-    if not bindings:
-        return {}, {}
-
-    resolved: dict[str, Any] = {}
-    cfg_overrides: dict[str, Any] = {}
-    allowed_sets: list[frozenset[str]] = []
-    custom_play_batches: list[tuple[str, list[dict[str, Any]]]] = []
-
-    for binding in bindings:
-        ds = sql_datasets.get(binding.query_ref)
-        if not isinstance(ds, Mapping) or ds.get("error"):
-            continue
-        rows = list(ds.get("rows") or ())
-        if binding.hook_kind == config_hooks.HOOK_KIND_DEAL_FILTER:
-            allowed_sets.append(
-                config_hooks.parse_sql_deal_filter_rows(rows, query_ref=binding.query_ref)
-            )
-        elif binding.hook_kind == config_hooks.HOOK_KIND_CUSTOM_PLAY:
-            parsed_plays = config_hooks.parse_sql_custom_play_rows(rows, query_ref=binding.query_ref)
-            custom_play_batches.append((binding.query_ref, parsed_plays))
-        elif binding.hook_kind == config_hooks.HOOK_KIND_STAGE_WEIGHTS:
-            weights = config_hooks.parse_sql_stage_weights_rows(rows, query_ref=binding.query_ref)
-            if weights:
-                resolved["stage_weights"] = weights
-                cov_ov = dict(cfg_overrides.get("coverage") or {})
-                cov_ov["stage_weights"] = {str(k): float(v) for k, v in weights.items()}
-                cov_ov["weighting"] = "stage_weights"
-                cfg_overrides["coverage"] = cov_ov
-        elif binding.hook_kind == config_hooks.HOOK_KIND_PACING_CURVE:
-            parsed_curve = config_hooks.parse_sql_pacing_curve_rows(rows, query_ref=binding.query_ref)
-            resolved["pacing_curve"] = parsed_curve
-            resolved["pacing_curve_rows"] = rows
-            resolved["pacing_curve_query_ref"] = binding.query_ref
-            if parsed_curve.get("shape") == "monthly_weights":
-                pacing_ov = dict(cfg_overrides.get("pacing") or {})
-                pacing_ov["curve"] = {
-                    "type": "monthly_weights",
-                    "weights": [float(w) for w in parsed_curve["weights"]],
-                }
-                cfg_overrides["pacing"] = pacing_ov
-            elif parsed_curve.get("shape") == "day_points":
-                pacing_ov = dict(cfg_overrides.get("pacing") or {})
-                pacing_ov["curve"] = {
-                    "type": "day_points",
-                    "points": [
-                        {"day": int(pt["day"]), "cum_pct": float(pt["cum_pct"])}
-                        for pt in parsed_curve["points"]
-                    ],
-                }
-                cfg_overrides["pacing"] = pacing_ov
-
-    if allowed_sets:
-        combined_allowed = allowed_sets[0]
-        for s in allowed_sets[1:]:
-            combined_allowed = combined_allowed & s
-        resolved["allowed_deal_ids"] = combined_allowed
-    if custom_play_batches:
-        resolved["custom_play_rows"] = custom_play_batches
-
+    _, resolved, cfg_overrides = _resolve_sql_slots_and_hooks(
+        {"config": config, "extends": extends},
+        config,
+        extends=extends,
+        sql_datasets=sql_datasets,
+    )
     return resolved, cfg_overrides
 
 
@@ -1134,15 +1152,30 @@ def _execute_package_inner(
                     "params": bound_params,
                 }
             )
-        sql_datasets = execute_datasets(reader, query_list, row_scope=row_scope)
+        sql_datasets = execute_datasets(
+            reader,
+            query_list,
+            row_scope=row_scope,
+            as_of_date=as_of_arg,
+        )
 
-    # 2. Resolve Layer-3 SQL compute hooks (`config_hooks.py`) and execute canonical Python engine.
+    # 2. Resolve engine-declared SQL slots (`slots.py`) + legacy hooks and execute registered BaseEngine.
     extends_slug = (rec["extends"] or "").split("@", 1)[0]
-    engine_target = slug if slug in OFFICIAL_PACKAGE_NAMES else extends_slug
-    resolved_sql_hooks, hook_cfg_overrides = _resolve_sql_hooks(
+    direct_engine = get_base_engine(slug)
+    engine_target = slug if direct_engine is not None else extends_slug
+    target_engine = direct_engine or get_base_engine(engine_target)
+    if target_engine is not None and target_engine.source == "local_l3" and not allow_local_engines():
+        raise PackageError(
+            f"Local Tier L3 engine '{target_engine.name}' is disabled (requires self-hosted FORKOPS_ALLOW_LOCAL_ENGINES=1)."
+        )
+
+    extends_citation = rec["extends"] or (target_engine.citation if target_engine is not None else None)
+    resolved_slots, resolved_sql_hooks, hook_cfg_overrides = _resolve_sql_slots_and_hooks(
+        spec,
         merged_config,
-        extends=rec["extends"] or (f"{slug}@v1" if slug in OFFICIAL_PACKAGE_NAMES else None),
+        extends=extends_citation,
         sql_datasets=sql_datasets,
+        slot_contracts=target_engine.slot_contracts if target_engine is not None else None,
     )
     effective_config = deepcopy(merged_config)
     for hk, hv in hook_cfg_overrides.items():
@@ -1174,27 +1207,53 @@ def _execute_package_inner(
     pipeline_id_val: str | None = prof.get("default_pipeline_id")
     pipeline_label_val: str = _resolve_pipeline_label(reader, pipeline_id_val)
     compare_arg = str(sel_dict.get("compare") or params_dict.get("compare") or "quarter")
+    spec_rules = list(spec.get("rules") or [])
+    pkg_overrides = rec.get("overrides") if isinstance(rec.get("overrides"), Mapping) else None
+    rb_for_exec = load_engine_rulebook(reader)
+    rb_payload_for_engine: dict[str, Any] = {
+        "version": rb_for_exec.get("rulebook_version"),
+        "rulebook_version": rb_for_exec.get("rulebook_version"),
+        "shared_rules": list(rb_for_exec.get("shared_rules") or ()),
+        "profile": dict(rb_for_exec),
+    }
 
     if needs_revenue_pulse:
-        rp_adapter = import_official_engine("sales_analytics", "pulse_adapter")
+        sa_engine = get_base_engine("sales_analytics")
+        assert sa_engine is not None
         if as_of_arg is None and reader.actor.is_demo:
             snaps = reader.rows("snapshots")
             if snaps:
                 latest_snap = max(snaps, key=lambda s: s["taken_at"])
                 as_of_arg = local_date(latest_snap["taken_at"], timezone_name=tz_name).isoformat()
-        rp_res = rp_adapter.run_revenue_pulse(
+        sa_params = {
+            **params_dict,
+            **({"period": str(period_arg)} if period_arg else {}),
+            "compare": compare_arg if compare_arg in {"month", "quarter", "year"} else "quarter",
+        }
+        rp_res = invoke_base_engine(
+            sa_engine,
             reader,
-            quarter=str(period_arg) if period_arg else None,
-            as_of=as_of_arg,
-            compare=compare_arg if compare_arg in {"month", "quarter", "year"} else "quarter",
             config=effective_config,
+            params=sa_params,
+            row_scope=row_scope,
+            as_of=str(as_of_arg) if as_of_arg else None,
             sql_hook_results=resolved_sql_hooks or None,
+            slot_results=resolved_slots or None,
+            rules=spec_rules or None,
+            package_rules=spec_rules or None,
+            package_overrides=pkg_overrides,
         )
         as_of_str = str(rp_res.get("as_of") or as_of_str)
         pipeline_id_val = rp_res.get("pipeline_id") or pipeline_id_val
         pipeline_label_val = str(rp_res.get("pipeline_label") or pipeline_label_val)
         if engine_target == "sales_analytics":
             outputs = list(rp_res.get("outputs") or [])
+            if rp_res.get("overrides_rulebook") is not None:
+                diagnostics["overrides_rulebook"] = rp_res["overrides_rulebook"]
+            if rp_res.get("rulebook_version") is not None:
+                diagnostics["rulebook_version"] = rp_res["rulebook_version"]
+            if rp_res.get("rule_impacts"):
+                diagnostics["rule_impacts"] = rp_res["rule_impacts"]
 
         if include_ui:
             rp_bundle = dashboard_builder.build_revenue_pulse_bundle(
@@ -1231,9 +1290,7 @@ def _execute_package_inner(
             }
             engine_datasets = {**engine_datasets, **(base_datasets.project_base_datasets(dash_views_stub) or {})}
 
-    if engine_target in BASE_ENGINE_NAMES:
-        eng = get_base_engine(engine_target)
-        assert eng is not None
+    if target_engine is not None and target_engine.name != "sales_analytics":
         if as_of_arg is None and reader.actor.is_demo:
             snaps = reader.rows("snapshots")
             if snaps:
@@ -1244,13 +1301,18 @@ def _execute_package_inner(
             **({"period": period_arg} if period_arg else {}),
             **({"cycle_key": sel_dict["cycle_key"]} if sel_dict.get("cycle_key") and not params_dict.get("cycle_key") else {}),
         }
-        eng_res = eng.compute_fn(
+        eng_res = invoke_base_engine(
+            target_engine,
             reader,
             config=effective_config,
             params=eng_params,
             row_scope=row_scope,
             as_of=str(as_of_arg) if as_of_arg else None,
             sql_hook_results=resolved_sql_hooks or None,
+            slot_results=resolved_slots or None,
+            slots=spec.get("slots") or None,
+            rules=spec_rules or None,
+            rulebook=rb_payload_for_engine,
         )
         as_of_str = str(eng_res.get("as_of") or as_of_str)
         if isinstance(eng_res.get("headline"), str) and eng_res["headline"].strip():
@@ -1260,7 +1322,7 @@ def _execute_package_inner(
             outputs = raw_outputs
         elif isinstance(raw_outputs, Mapping):
             outputs = [{"id": k, "title": str(k).replace("_", " ").title(), "data": v} for k, v in raw_outputs.items()]
-        engine_datasets = {**engine_datasets, **_engine_outputs_to_datasets(eng, outputs)}
+        engine_datasets = {**engine_datasets, **_engine_outputs_to_datasets(target_engine, outputs)}
         raw_ds = eng_res.get("datasets")
         if isinstance(raw_ds, Mapping):
             engine_datasets.update({str(k): dict(v) for k, v in raw_ds.items() if isinstance(v, Mapping)})
@@ -1291,7 +1353,29 @@ def _execute_package_inner(
     headline = engine_headline or _extract_headline(slug, outputs, str(spec.get("title") or slug))
     exec_ms = round((perf_counter() - t0) * 1000.0, 2)
 
-    # 3. Record run in public.package_runs when a writable DB connection is available.
+    # 3. Record run + M3 provenance lineage in public.package_runs when a writable DB connection is available.
+    rb_for_lineage = rb_for_exec
+    rb_ver_lineage = (
+        diagnostics.get("rulebook_version")
+        if diagnostics.get("rulebook_version") is not None
+        else (
+            (diagnostics.get("overrides_rulebook") or {}).get("rulebook_version")
+            if isinstance(diagnostics.get("overrides_rulebook"), Mapping)
+            else rb_for_lineage.get("rulebook_version")
+        )
+    )
+    lineage_rules = [
+        *(rb_for_lineage.get("shared_rules") or ()),
+        *(spec.get("rules") or ()),
+    ]
+    run_lineage = build_run_lineage(
+        spec=spec,
+        effective_config=effective_config,
+        rulebook_version=rb_ver_lineage,
+        effective_rules=lineage_rules,
+        parent_package_version=rec.get("parent") or rec.get("extends"),
+        rule_impacts=diagnostics.get("rule_impacts"),
+    )
     run_id: str | None = None
     if writer is not None and getattr(writer, "conn", None) is not None and not reader.actor.is_demo:
         try:
@@ -1307,6 +1391,10 @@ def _execute_package_inner(
                 params=params_dict,
                 selection=sel_dict,
                 headline=headline,
+                rulebook_version=run_lineage["rulebook_version"],
+                parent_package_version=run_lineage["parent_package_version"],
+                applied_rules_digest=run_lineage["applied_rules_digest"],
+                rule_impacts=run_lineage["rule_impacts"],
             )
             run_id = str(rid)
         except Exception as rec_exc:
@@ -1665,9 +1753,7 @@ def get_recorded_run(reader: Reader, run_id: str) -> dict[str, Any]:
     with rls_ctx:
         row = reader.conn.execute(
             """
-            SELECT run_id, package_name, package_version, scenario_name, params, selection,
-                   row_scope, executed_by_user_id, executed_by_email, snapshot_id,
-                   status, headline, outputs, payload_bytes, started_at, completed_at
+            SELECT *
             FROM public.package_runs
             WHERE team_id = %s AND run_id = %s
             """,
@@ -1728,5 +1814,6 @@ def get_recorded_run(reader: Reader, run_id: str) -> dict[str, Any]:
 
     out_row = json_safe(dict(row))
     if isinstance(out_row, dict):
+        out_row.pop("team_id", None)
         attach_untrusted_boundary(out_row, fields=["outputs", "headline"])
     return out_row

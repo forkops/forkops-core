@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
-from datetime import UTC, datetime, time
+from datetime import UTC, date, datetime, time
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
@@ -15,7 +15,6 @@ from forkops_core.packages.engine_helpers import (
     float_opt,
     is_history_syncing,
     load_engine_semantic_profile,
-    project_engine_deals,
     stage_class,
     to_date,
     workspace_timezone,
@@ -23,9 +22,9 @@ from forkops_core.packages.engine_helpers import (
 from forkops_core.packages.semantic_profile import DEFAULT_REVENUE_FIELD
 from forkops_core.time import DEFAULT_FY_START_MONTH, period_bounds, resolve_zone, use_workspace_timezone
 
-from ...sales_analytics.engine import formatters as fmt
 from ._history import _index_history_by_deal
 from ._signals import compute_call_signals, resolve_adaptive_deal_floor
+from .backtest import build_backtest_status
 from .hierarchy import expand_row_scope_for_hierarchy
 from .human import (
     _load_forecast_store_data,
@@ -46,6 +45,17 @@ from .orchestrator import (
     build_weekly_trajectory,
     compute_call_movement,
     resolve_movement_window,
+)
+from .steps import (
+    ZERO,
+    BoundSlot,
+    apply_amount_step,
+    apply_scope_step,
+    build_customization_diagnostics,
+    currency_symbol,
+    extract_forecast_customizations,
+    order_deal_trace,
+    project_deals_for_forecast,
 )
 from .views import SALES_FORECAST_DEFAULT_CONFIG
 
@@ -82,6 +92,11 @@ def compute_sales_forecast(
     row_scope: Mapping[str, str] | None = None,
     as_of: str | None = None,
     sql_hook_results: Mapping[str, Any] | None = None,
+    rules: Sequence[Any] | None = None,
+    slots: Mapping[str, Any] | None = None,
+    slot_results: Mapping[str, Any] | None = None,
+    rulebook: Mapping[str, Any] | None = None,
+    slot_executor: Callable[[BoundSlot, date], Sequence[Mapping[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     """Unified Sales Forecast engine joining Human Roll-Up, Empirical Bayes Model, Movement & Inspection."""
     cache_cm = reader.cached_reads() if hasattr(reader, "cached_reads") else nullcontext()
@@ -96,6 +111,11 @@ def compute_sales_forecast(
                 row_scope=row_scope,
                 as_of=as_of,
                 sql_hook_results=sql_hook_results,
+                rules=rules,
+                slots=slots,
+                slot_results=slot_results,
+                rulebook=rulebook,
+                slot_executor=slot_executor,
             )
 
 
@@ -108,13 +128,18 @@ def _compute_sales_forecast_inner(
     row_scope: Mapping[str, str] | None = None,
     as_of: str | None = None,
     sql_hook_results: Mapping[str, Any] | None = None,
+    rules: Sequence[Any] | None = None,
+    slots: Mapping[str, Any] | None = None,
+    slot_results: Mapping[str, Any] | None = None,
+    rulebook: Mapping[str, Any] | None = None,
+    slot_executor: Callable[[BoundSlot, date], Sequence[Mapping[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     cfg = {**SALES_FORECAST_DEFAULT_CONFIG, **(dict(config) if isinstance(config, Mapping) else {})}
     profile = load_engine_semantic_profile(reader)
     fy_start_month = int(profile.get("fiscal_year_start_month") or DEFAULT_FY_START_MONTH)
     rev_field = str(profile.get("revenue_field") or DEFAULT_REVENUE_FIELD)
     currency_code = profile.get("currency_code")
-    sym = fmt.currency_symbol(currency_code)
+    sym = currency_symbol(currency_code)
 
     state = {r["key"]: r["value"] for r in reader.rows("sync_state")}
     portal_id = str(state.get("hubspot.portal_id") or "").strip()
@@ -192,7 +217,21 @@ def _compute_sales_forecast_inner(
         expand_row_scope_for_hierarchy(prepared_nodes, row_scope) if prepared_nodes else row_scope
     )
 
-    # 1. Run canonical sub-engines over the exact same snapshot & Viewer row_scope!
+    # Resolve MECE 6+1 customizations (YAML rules + Workspace Rulebook + SQL slots) ONCE for the entire run
+    customizations = extract_forecast_customizations(
+        reader,
+        config=cfg,
+        profile=profile,
+        as_of_date=as_of_date,
+        rules=rules,
+        slots=slots,
+        slot_results=slot_results,
+        sql_hook_results=sql_hook_results,
+        rulebook=rulebook,
+        is_owner=is_owner,
+    )
+
+    # 1. Run canonical sub-engines over the exact same snapshot, customizations & Viewer row_scope!
     ml_cfg: dict[str, Any] = dict(shared_filter_cfg)
     for k in (
         "slip_discount_pct",
@@ -214,6 +253,7 @@ def _compute_sales_forecast_inner(
     if "concentration_threshold_pct" not in ml_cfg and cfg.get("concentration_pct") is not None:
         ml_cfg["concentration_threshold_pct"] = cfg["concentration_pct"]
 
+    ml_step_collector: dict[str, Any] = {}
     ml_res = compute_ml_forecast(
         reader,
         config=ml_cfg,
@@ -221,6 +261,9 @@ def _compute_sales_forecast_inner(
         row_scope=effective_deal_scope,
         as_of=as_of_iso,
         sql_hook_results=sub_hook_results,
+        customizations=customizations,
+        slot_executor=slot_executor,
+        step_collector=ml_step_collector,
     )
     ml_outs = {str(o["id"]): list(o.get("rows") or ()) for o in (ml_res.get("outputs") or ())}
     ml_summary = (ml_outs.get("forecast_summary") or [{}])[0]
@@ -261,6 +304,7 @@ def _compute_sales_forecast_inner(
     if requested_cycle_key:
         hf_params["cycle_key"] = requested_cycle_key
 
+    hf_step_collector: dict[str, Any] = {}
     hf_res = compute_human_forecast(
         reader,
         config=hf_cfg,
@@ -270,6 +314,8 @@ def _compute_sales_forecast_inner(
         sql_hook_results=sub_hook_results,
         precomputed_ml=ml_res,
         precomputed_store=(raw_prog, raw_nodes, raw_cycles, raw_subs),
+        customizations=customizations,
+        step_collector=hf_step_collector,
     )
     hf_outs = {str(o["id"]): list(o.get("rows") or ()) for o in (hf_res.get("outputs") or ())}
     hf_summary = (hf_outs.get("rollup_summary") or [{}])[0]
@@ -306,6 +352,7 @@ def _compute_sales_forecast_inner(
         if k in cfg and cfg[k] is not None:
             pc_cfg[k] = cfg[k]
 
+    sig_step_collector: dict[str, Any] = {}
     sig_res = compute_call_signals(
         reader,
         config=pc_cfg,
@@ -314,22 +361,91 @@ def _compute_sales_forecast_inner(
         as_of=as_of_iso,
         sql_hook_results=pc_sub_hook_results,
         precomputed_hf=hf_res,
+        customizations=customizations,
+        effective_category_by_id=hf_step_collector.get("effective_category_by_id"),
+        probs_by_id=ml_step_collector.get("probs_by_id"),
+        step_collector=sig_step_collector,
     )
     pc_summary = sig_res["summary"]
     pc_ranked = sig_res["ranked_plays"]
     pc_deals = sig_res["play_deals"]
     pc_rep_matrix = sig_res["rep_play_matrix"]
 
-    # 2. Load scoped deals, history, and forecast store records for What-Moved & Decisions Ledger
-    deals = project_engine_deals(
-        list(reader.rows("deals")),
+    # 2. Load scoped deals, apply shared Steps 1 & 2 (`scope`, `amount`), history, and forecast store records
+    companies_by_id: dict[str, Mapping[str, Any]] = {}
+    if customizations.has_customizations:
+        try:
+            for c in reader.rows("companies"):
+                if c.get("hubspot_id"):
+                    companies_by_id[str(c["hubspot_id"])] = c
+        except Exception:
+            pass
+    raw_deals_all = list(reader.rows("deals"))
+    baseline_deals = project_deals_for_forecast(
+        raw_deals_all,
         reader=reader,
         profile=profile,
         selected_pipeline=selected_pipeline,
         config=cfg,
         row_scope=effective_deal_scope,
-        allowed_deal_ids=allowed_deal_ids,
+        allowed_deal_ids=None,
     )
+    raw_for_scope = (
+        project_deals_for_forecast(
+            raw_deals_all,
+            reader=reader,
+            profile=profile,
+            selected_pipeline=None,
+            config={},
+            row_scope=effective_deal_scope,
+            allowed_deal_ids=None,
+        )
+        if (customizations.slot_for_step("scope") or customizations.rules_for_step("scope"))
+        else baseline_deals
+    )
+    scope_res_main = apply_scope_step(
+        raw_tenant_deals=raw_for_scope,
+        baseline_deals=baseline_deals,
+        customizations=customizations,
+        companies_by_id=companies_by_id,
+        row_scope=effective_deal_scope,
+        selected_pipeline=selected_pipeline,
+        as_of_date=as_of_date,
+    )
+    amt_res_main = apply_amount_step(
+        scope_res_main.scoped_deals,
+        customizations=customizations,
+        companies_by_id=companies_by_id,
+        as_of_date=as_of_date,
+        q_end=q_end,
+        current_quarter_only=bool(cfg.get("current_quarter_only", True)),
+    )
+    deals = amt_res_main.deals
+
+    # Merge compact per-deal calculation_trace across Steps 2 (`amount`), 3 (`forecast_category`), 5 (`win_probability`)
+    merged_deal_traces: dict[str, list[dict[str, Any]]] = {}
+    ml_traces: Mapping[str, list[dict[str, Any]]] = ml_step_collector.get("trace_by_deal") or {}
+    cat_traces: Mapping[str, list[dict[str, Any]]] = hf_step_collector.get("category_traces") or {}
+    for hid in set(ml_traces.keys()) | set(cat_traces.keys()):
+        combined = [*(ml_traces.get(hid) or ()), *(cat_traces.get(hid) or ())]
+        if combined:
+            merged_deal_traces[hid] = order_deal_trace(combined)
+
+    effective_categories: Mapping[str, str] = hf_step_collector.get("effective_category_by_id") or {}
+    custom_risk_flags_by_deal: Mapping[str, list[dict[str, Any]]] = sig_step_collector.get("custom_risk_flags_by_deal") or {}
+
+    # Propagate merged traces & custom risk flags onto ml_deal_predictions dataset rows
+    enriched_ml_preds: list[dict[str, Any]] = []
+    for pred in ml_deal_preds:
+        hid = str(pred.get("hubspot_id") or "")
+        row_copy = dict(pred)
+        row_copy["calculation_trace"] = merged_deal_traces.get(hid, [])
+        if hid in effective_categories:
+            row_copy["hubspot_category"] = effective_categories[hid]
+        if hid in custom_risk_flags_by_deal and custom_risk_flags_by_deal[hid]:
+            row_copy["custom_risk_flags"] = list(custom_risk_flags_by_deal[hid])
+        enriched_ml_preds.append(row_copy)
+    ml_deal_preds = enriched_ml_preds
     qtd_win_rate_pct: float | None = None
     if include_mbr:
         effective_end = min(as_of_date, q_end)
@@ -487,6 +603,9 @@ def _compute_sales_forecast_inner(
         min_docket_deal_amount=min_docket_amt,
         max_docket_deals=max_docket,
         portal_id=portal_id,
+        deal_traces=merged_deal_traces,
+        effective_categories=effective_categories,
+        custom_risk_flags_by_deal=custom_risk_flags_by_deal,
     )
 
     # 7. Trailing Accuracy & Weekly Call Stability Panel
@@ -730,6 +849,7 @@ def _compute_sales_forecast_inner(
                 "what_moved_bucket", "what_moved_delta", "what_moved_note",
                 "play_type", "signal_detail", "inspection_question", "recommended_action",
                 "slip_count", "days_in_stage", "concentration_pct", "hubspot_url",
+                "calculation_trace",
             ],
             "rows": docket,
             "row_count": len(docket),
@@ -765,6 +885,69 @@ def _compute_sales_forecast_inner(
     ]
 
     ml_diag = ml_res.get("diagnostics") if isinstance(ml_res.get("diagnostics"), Mapping) else {}
+
+    # Assemble unified 6+1 sequential waterfall in MECE order:
+    # 1. scope -> 2. amount -> 3. forecast_category -> 4. rollup -> 5. win_probability -> 6. create_and_close -> 7. risk_flags
+    ml_wf_all = list(ml_step_collector.get("waterfall_items") or ())
+    unified_waterfall: list[dict[str, Any]] = []
+    unified_waterfall.extend(it for it in ml_wf_all if it.get("step") == "scope")
+    unified_waterfall.extend(it for it in ml_wf_all if it.get("step") == "amount")
+    for cat_imp in hf_step_collector.get("category_impacts") or ():
+        unified_waterfall.append({
+            "step": "forecast_category",
+            "source": cat_imp.source,
+            "id": cat_imp.id,
+            "label": cat_imp.label,
+            "deals_affected": cat_imp.deals_affected,
+            "delta_expected_amount": ZERO,
+            "delta_open_pipeline": ZERO,
+            "category_shifts": cat_imp.category_shifts,
+            "rollup_deltas": None,
+            "flags_added": 0,
+        })
+    for ru_imp in hf_step_collector.get("rollup_impacts") or ():
+        unified_waterfall.append({
+            "step": "rollup",
+            "source": ru_imp.source,
+            "id": ru_imp.id,
+            "label": ru_imp.label,
+            "deals_affected": ru_imp.deals_affected,
+            "delta_expected_amount": ZERO,
+            "delta_open_pipeline": ZERO,
+            "category_shifts": None,
+            "rollup_deltas": ru_imp.rollup_deltas,
+            "flags_added": 0,
+        })
+    unified_waterfall.extend(it for it in ml_wf_all if it.get("step") == "win_probability")
+    unified_waterfall.extend(it for it in ml_wf_all if it.get("step") == "create_and_close")
+    for rf_imp in sig_step_collector.get("risk_flag_impacts") or ():
+        unified_waterfall.append({
+            "step": "risk_flags",
+            "source": rf_imp.source,
+            "id": rf_imp.id,
+            "label": rf_imp.label,
+            "deals_affected": rf_imp.deals_affected,
+            "delta_expected_amount": ZERO,
+            "delta_open_pipeline": ZERO,
+            "category_shifts": None,
+            "rollup_deltas": None,
+            "flags_added": rf_imp.flags_added,
+        })
+
+    cust_diag = build_customization_diagnostics(
+        customizations=customizations,
+        waterfall_items=unified_waterfall,
+        base_landing=ml_step_collector.get("base_landing") or ml_diag.get("base_landing"),
+        final_landing=ml_step_collector.get("final_landing") or ml_diag.get("exact_landing"),
+        base_human_call=hf_step_collector.get("base_human_call"),
+        custom_human_call=hf_step_collector.get("custom_human_call"),
+        sym=sym,
+    )
+    bt_status_obj = (
+        ml_step_collector.get("backtest_status")
+        or (ml_diag.get("backtest_status") if isinstance(ml_diag.get("backtest_status"), Mapping) else build_backtest_status({"status": "cannot_compute"}))
+    )
+
     return {
         "status": "cannot_compute" if empty_workspace else "ok",
         "headline": headline,
@@ -778,8 +961,10 @@ def _compute_sales_forecast_inner(
             "ml_status": str(ml_res.get("status") or "cannot_compute") if isinstance(ml_res, Mapping) else "cannot_compute",
             "historical_closed_deals": ml_diag.get("historical_closed_deals"),
             "at_risk_pipeline": ml_diag.get("at_risk_pipeline"),
+            "backtest_status": bt_status_obj,
             "backtest_mape_pct": ml_diag.get("backtest_mape_pct"),
             "backtest_bias_pct": ml_diag.get("backtest_bias_pct"),
+            **cust_diag,
             "history_syncing": history_syncing,
             "program_slug": program_slug,
             "fiscal_period": fiscal_period,

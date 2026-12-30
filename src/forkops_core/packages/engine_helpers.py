@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections.abc import Mapping
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from datetime import date, datetime, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 from forkops_core.goals.service import (
@@ -15,10 +17,14 @@ from forkops_core.goals.service import (
     resolve_goal_metric,
 )
 from forkops_core.packages.semantic_profile import (
+    DEFAULT_CLOSE_DATE_FIELD,
     DEFAULT_REVENUE_FIELD,
     PROP_NAME_RE,
+    evaluate_shared_rules_on_deals,
+    extract_deal_close_date,
     extract_deal_revenue_amount,
-    resolve_semantic_profile,
+    resolve_rulebook,
+    resolve_rulebook_inheritance,
 )
 from forkops_core.protocols.goals import hierarchy_dimension_key
 from forkops_core.time import (
@@ -179,22 +185,124 @@ def _normalize_profile_row(raw: Mapping[str, Any]) -> dict[str, Any]:
     return row
 
 
-def load_engine_semantic_profile(reader) -> dict[str, Any]:
-    """Load workspace_semantic_profile from `reader.semantic_profile()`, attribute/cache, or canonical DB columns."""
+def fetch_rulebook_versions(reader, *, limit: int = 20) -> list[dict[str, Any]]:
+    """Return Workspace Rulebook versions newest-first across PG Reader, DemoMemoryReader, and stubs."""
+    explicit = getattr(reader, "rulebook_versions", None)
+    if callable(explicit):
+        try:
+            rows = explicit(limit=limit)
+            if isinstance(rows, list):
+                return [dict(r) for r in rows]
+        except Exception:
+            pass
+    conn = getattr(reader, "conn", None)
+    team_id = getattr(reader, "team_id", None)
+    if is_real_pg_connection(conn) and team_id is not None:
+        try:
+            rls_ctx = reader.rls_scope() if hasattr(reader, "rls_scope") else nullcontext()
+            with rls_ctx:
+                with conn.transaction():
+                    reg = conn.execute(
+                        "SELECT to_regclass('public.workspace_rulebook_versions') AS reg"
+                    ).fetchone()
+                    if not reg or reg.get("reg") is None:
+                        return []
+                    rows = conn.execute(
+                        """
+                        SELECT team_id, version, profile, shared_rules, note, created_by, created_at
+                        FROM public.workspace_rulebook_versions
+                        WHERE team_id = %s
+                        ORDER BY version DESC
+                        LIMIT %s
+                        """,
+                        (team_id, max(1, min(100, int(limit)))),
+                    ).fetchall()
+            return [dict(r) for r in rows]
+        except Exception:
+            return []
+    if hasattr(reader, "rows"):
+        try:
+            rows = list(reader.rows("workspace_rulebook_versions"))
+            rows.sort(key=lambda r: int(r.get("version") or 0), reverse=True)
+            return [dict(r) for r in rows[: max(1, min(100, int(limit)))]]
+        except Exception:
+            pass
+    return []
+
+
+def fetch_latest_rulebook_row(reader, *, version: int | None = None) -> dict[str, Any] | None:
+    """Return requested or latest `workspace_rulebook_versions` row (None on pre-0010 DBs or empty)."""
+    explicit = getattr(reader, "latest_rulebook_version", None)
+    if callable(explicit):
+        try:
+            fetched = explicit(version=version) if version is not None else explicit()
+            if isinstance(fetched, Mapping):
+                return dict(fetched)
+        except TypeError:
+            if version is None:
+                fetched = explicit()
+                if isinstance(fetched, Mapping):
+                    return dict(fetched)
+        except Exception:
+            pass
+    conn = getattr(reader, "conn", None)
+    team_id = getattr(reader, "team_id", None)
+    if is_real_pg_connection(conn) and team_id is not None:
+        try:
+            rls_ctx = reader.rls_scope() if hasattr(reader, "rls_scope") else nullcontext()
+            with rls_ctx:
+                with conn.transaction():
+                    reg = conn.execute(
+                        "SELECT to_regclass('public.workspace_rulebook_versions') AS reg"
+                    ).fetchone()
+                    if not reg or reg.get("reg") is None:
+                        return None
+                    if version is not None:
+                        row = conn.execute(
+                            """
+                            SELECT team_id, version, profile, shared_rules, note, created_by, created_at
+                            FROM public.workspace_rulebook_versions
+                            WHERE team_id = %s AND version = %s
+                            """,
+                            (team_id, int(version)),
+                        ).fetchone()
+                    else:
+                        row = conn.execute(
+                            """
+                            SELECT team_id, version, profile, shared_rules, note, created_by, created_at
+                            FROM public.workspace_rulebook_versions
+                            WHERE team_id = %s
+                            ORDER BY version DESC
+                            LIMIT 1
+                            """,
+                            (team_id,),
+                        ).fetchone()
+            return dict(row) if isinstance(row, Mapping) else None
+        except Exception:
+            return None
+    versions = fetch_rulebook_versions(reader, limit=100)
+    if not versions:
+        return None
+    if version is not None:
+        for row in versions:
+            if int(row.get("version") or 0) == int(version):
+                return dict(row)
+        return None
+    return dict(versions[0])
+
+
+def _load_legacy_semantic_profile_row(reader) -> dict[str, Any] | None:
     explicit = getattr(reader, "semantic_profile", None)
     if callable(explicit):
         fetched = explicit()
-        if isinstance(fetched, Mapping):
-            return resolve_semantic_profile(_normalize_profile_row(fetched))
-        return resolve_semantic_profile(None)
+        return _normalize_profile_row(fetched) if isinstance(fetched, Mapping) else None
     if isinstance(explicit, Mapping):
-        return resolve_semantic_profile(_normalize_profile_row(explicit))
+        return _normalize_profile_row(explicit)
     cache = getattr(reader, "_semantic_profile_cache", None)
     team_id = getattr(reader, "team_id", None)
     if isinstance(cache, dict) and team_id in cache and isinstance(cache[team_id], Mapping):
-        return resolve_semantic_profile(_normalize_profile_row(cache[team_id]))
+        return _normalize_profile_row(cache[team_id])
     conn = getattr(reader, "conn", None)
-    row = None
     if is_real_pg_connection(conn) and team_id is not None:
         rls_ctx = reader.rls_scope() if hasattr(reader, "rls_scope") else nullcontext()
         with rls_ctx:
@@ -208,7 +316,25 @@ def load_engine_semantic_profile(reader) -> dict[str, Any]:
                        WHERE team_id = %s""",
                     (team_id,),
                 ).fetchone()
-    return resolve_semantic_profile(_normalize_profile_row(row) if isinstance(row, Mapping) else None)
+        if isinstance(row, Mapping):
+            return _normalize_profile_row(row)
+    return None
+
+
+def load_engine_rulebook(reader) -> dict[str, Any]:
+    """Load latest versioned Workspace Rulebook with seamless `workspace_semantic_profile` fallback."""
+    legacy_row = _load_legacy_semantic_profile_row(reader)
+    rb_row = fetch_latest_rulebook_row(reader)
+    if rb_row is not None:
+        return resolve_rulebook(rb_row, fallback_profile=legacy_row)
+    if legacy_row is not None:
+        return resolve_rulebook(None, fallback_profile=legacy_row)
+    return resolve_rulebook(None)
+
+
+def load_engine_semantic_profile(reader) -> dict[str, Any]:
+    """Load workspace semantic profile + versioned Rulebook fields for engines and services."""
+    return load_engine_rulebook(reader)
 
 
 def is_history_syncing(reader: Any, state: Mapping[str, str] | None = None) -> bool:
@@ -416,7 +542,61 @@ def filter_deal_for_engine(
     return True
 
 
-def project_engine_deals(
+def _apply_dimension_segment_mapping(
+    deal: dict[str, Any],
+    *,
+    dimension_mappings: Mapping[str, Any],
+    segments: Mapping[str, Any],
+) -> None:
+    """Populate `deal['segment']` from Workspace Rulebook `dimension_mappings` / `segments` when unset."""
+    if deal.get("segment"):
+        return
+    seg_map = dimension_mappings.get("segment")
+    source = str(seg_map.get("source") or "").strip() if isinstance(seg_map, Mapping) else (str(seg_map).strip() if isinstance(seg_map, str) else "")
+    if source:
+        if source.startswith("deals.custom_fields."):
+            prop = source[len("deals.custom_fields."):]
+            cf = deal.get("custom_fields")
+            if isinstance(cf, Mapping) and cf.get(prop):
+                deal["segment"] = str(cf[prop]).strip()
+                return
+        elif source.startswith("deals.revenue_fields."):
+            prop = source[len("deals.revenue_fields."):]
+            rf = deal.get("revenue_fields")
+            if isinstance(rf, Mapping) and rf.get(prop):
+                deal["segment"] = str(rf[prop]).strip()
+                return
+        elif source.startswith("deals."):
+            prop = source[len("deals."):]
+            if deal.get(prop):
+                deal["segment"] = str(deal[prop]).strip()
+                return
+    if segments:
+        amt = to_float(deal.get("amount"))
+        emp = to_float(deal.get("company_employees") or (deal.get("revenue_fields") or {}).get("company_size"))
+        for seg_key, seg_def in segments.items():
+            if not isinstance(seg_def, Mapping):
+                continue
+            min_amt = to_float(seg_def.get("min_amount"))
+            max_amt = to_float(seg_def.get("max_amount"))
+            min_emp = to_float(seg_def.get("min_employees"))
+            max_emp = to_float(seg_def.get("max_employees"))
+            has_bounds = any(x is not None for x in (min_amt, max_amt, min_emp, max_emp))
+            if not has_bounds:
+                continue
+            if min_amt is not None and (amt is None or amt < min_amt):
+                continue
+            if max_amt is not None and (amt is None or amt > max_amt):
+                continue
+            if min_emp is not None and (emp is None or emp < min_emp):
+                continue
+            if max_emp is not None and (emp is None or emp > max_emp):
+                continue
+            deal["segment"] = str(seg_def.get("label") or seg_key)
+            return
+
+
+def project_engine_deals_with_provenance(
     deals: list[Mapping[str, Any]],
     *,
     reader,
@@ -425,31 +605,57 @@ def project_engine_deals(
     config: Mapping[str, Any],
     row_scope: Mapping[str, Any] | None,
     allowed_deal_ids: frozenset[str] | None = None,
-) -> list[dict[str, Any]]:
+    package_rules: list[Mapping[str, Any]] | None = None,
+    package_overrides: Mapping[str, Any] | None = None,
+    apply_shared_rules: bool = True,
+) -> tuple[list[dict[str, Any]], dict[str, Any], list[dict[str, Any]]]:
+    """Project deals inheriting Workspace Rulebook exclusions, fields, segments, and shared rules.
+
+    Returns `(projected_deals, overrides_rulebook_provenance, rulebook_rule_impacts)`.
+    """
+    inherited = resolve_rulebook_inheritance(
+        profile,
+        package_config=config,
+        package_rules=package_rules,
+        package_overrides=package_overrides,
+    )
+    eff_prof = inherited["effective_profile"]
     ex_types = {
         str(t).strip().lower()
-        for t in (profile.get("excluded_deal_types") or ())
+        for t in (eff_prof.get("excluded_deal_types") or ())
         if isinstance(t, str) and t.strip()
     }
     ex_stages = {
         str(s).strip()
-        for s in (profile.get("excluded_stage_ids") or ())
+        for s in (eff_prof.get("excluded_stage_ids") or ())
         if isinstance(s, str) and s.strip()
     }
     ex_stages_lower = {s.lower() for s in ex_stages}
     ex_owners = {
         str(e).strip().lower()
-        for e in (profile.get("excluded_owner_emails") or ())
+        for e in (eff_prof.get("excluded_owner_emails") or ())
         if isinstance(e, str) and e.strip()
     }
-    rev_field = str(profile.get("revenue_field") or DEFAULT_REVENUE_FIELD)
-    custom_fields_by_id = (
-        load_engine_custom_fields(reader, rev_field)
-        if rev_field != DEFAULT_REVENUE_FIELD and any("custom_fields" not in d for d in deals)
-        else {}
-    )
+    rev_field = str(eff_prof.get("revenue_field") or DEFAULT_REVENUE_FIELD)
+    close_field = eff_prof.get("close_date_field")
+    dim_mappings = eff_prof.get("dimension_mappings") if isinstance(eff_prof.get("dimension_mappings"), Mapping) else {}
+    segments = eff_prof.get("segments") if isinstance(eff_prof.get("segments"), Mapping) else {}
 
-    out: list[dict[str, Any]] = []
+    custom_fields_by_id: dict[str, dict[str, Any]] = {}
+    if rev_field != DEFAULT_REVENUE_FIELD and any("custom_fields" not in d for d in deals):
+        custom_fields_by_id = load_engine_custom_fields(reader, rev_field)
+    if close_field and close_field != DEFAULT_CLOSE_DATE_FIELD and any("custom_fields" not in d for d in deals):
+        close_cf = load_engine_custom_fields(reader, str(close_field))
+        for hid, props in close_cf.items():
+            custom_fields_by_id.setdefault(hid, {}).update(props)
+
+    # Strip `exclude_deal_types` from config when rulebook inheritance already reconciled exclusions
+    # (so an explicit `override_rulebook_exclusions` or `include_deal_types` is respected cleanly).
+    effective_filter_cfg = dict(config)
+    if inherited["overrides_rulebook"] and "excluded_deal_types" in inherited["overridden_keys"]:
+        effective_filter_cfg.pop("exclude_deal_types", None)
+
+    projected: list[dict[str, Any]] = []
     for raw in deals:
         if ex_types and str(raw.get("dealtype") or "").strip().lower() in ex_types:
             continue
@@ -460,24 +666,71 @@ def project_engine_deals(
                 continue
         if ex_owners and str(raw.get("owner_email") or "").strip().lower() in ex_owners:
             continue
-        if rev_field != DEFAULT_REVENUE_FIELD:
-            deal = dict(raw)
-            hid = str(raw.get("hubspot_id") or "")
-            if "custom_fields" not in deal and hid in custom_fields_by_id:
-                deal["custom_fields"] = custom_fields_by_id[hid]
-            if "custom_fields" in deal or "revenue_fields" in deal:
-                deal["amount"] = extract_deal_revenue_amount(deal, rev_field)
-        else:
-            deal = raw  # type: ignore[assignment]
+
+        needs_copy = (
+            rev_field != DEFAULT_REVENUE_FIELD
+            or (close_field and close_field != DEFAULT_CLOSE_DATE_FIELD)
+            or bool(dim_mappings.get("segment"))
+            or bool(segments)
+        )
+        deal = dict(raw) if needs_copy else raw  # type: ignore[assignment]
+        hid = str(raw.get("hubspot_id") or "")
+        if needs_copy and "custom_fields" not in deal and hid in custom_fields_by_id:
+            deal["custom_fields"] = custom_fields_by_id[hid]
+        if rev_field != DEFAULT_REVENUE_FIELD and ("custom_fields" in deal or "revenue_fields" in deal):
+            deal["amount"] = extract_deal_revenue_amount(deal, rev_field)
+        if close_field and close_field != DEFAULT_CLOSE_DATE_FIELD:
+            recog_close = extract_deal_close_date(deal, str(close_field))
+            if recog_close is not None:
+                deal["closedate"] = recog_close
+        if needs_copy and (dim_mappings.get("segment") or segments):
+            _apply_dimension_segment_mapping(deal, dimension_mappings=dim_mappings, segments=segments)
+
         if filter_deal_for_engine(
             deal,
             selected_pipeline=selected_pipeline,
-            config=config,
+            config=effective_filter_cfg,
             row_scope=row_scope,
             allowed_deal_ids=allowed_deal_ids,
         ):
-            out.append(deal)
-    return out
+            projected.append(deal)
+
+    shared_impacts: list[dict[str, Any]] = []
+    if apply_shared_rules and inherited["effective_shared_rules"]:
+        projected, shared_impacts = evaluate_shared_rules_on_deals(
+            projected,
+            inherited["effective_shared_rules"],
+        )
+
+    return projected, inherited["provenance"], shared_impacts
+
+
+def project_engine_deals(
+    deals: list[Mapping[str, Any]],
+    *,
+    reader,
+    profile: Mapping[str, Any],
+    selected_pipeline: str | None,
+    config: Mapping[str, Any],
+    row_scope: Mapping[str, Any] | None,
+    allowed_deal_ids: frozenset[str] | None = None,
+    package_rules: list[Mapping[str, Any]] | None = None,
+    package_overrides: Mapping[str, Any] | None = None,
+    apply_shared_rules: bool = True,
+) -> list[dict[str, Any]]:
+    projected, _, _ = project_engine_deals_with_provenance(
+        deals,
+        reader=reader,
+        profile=profile,
+        selected_pipeline=selected_pipeline,
+        config=config,
+        row_scope=row_scope,
+        allowed_deal_ids=allowed_deal_ids,
+        package_rules=package_rules,
+        package_overrides=package_overrides,
+        apply_shared_rules=apply_shared_rules,
+    )
+    return projected
 
 
 def collect_won_deals(
@@ -874,3 +1127,250 @@ def load_active_goals_for_period(
         fy_start_month=fy_start_month,
     )
     return bundle["rep_quotas"], bundle["effective_team_goal"]
+
+
+# ── Shared Display Number & Currency Formatting (zero cross-package coupling) ──
+
+MINUS = "\u2212"  # True mathematical minus (−), never hyphen-minus (-).
+
+_BAND_K_RE = re.compile(r"(\d)k\b")
+_ISO_CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
+
+CURRENCY_SYMBOLS: dict[str, str] = {
+    "USD": "$",
+    "EUR": "€",
+    "GBP": "£",
+    "CAD": "CA$",
+    "AUD": "A$",
+    "NZD": "NZ$",
+    "JPY": "¥",
+    "CHF": "CHF ",
+}
+
+_CURRENCY_CODE: ContextVar[str | None] = ContextVar("forkops_currency_code", default=None)
+
+
+def currency_symbol(currency_code: str | None = None) -> str:
+    """Resolve display currency prefix for an ISO 4217 currency code (defaults to '$')."""
+    raw = currency_code if currency_code is not None else _CURRENCY_CODE.get()
+    if not isinstance(raw, str) or not raw.strip():
+        return "$"
+    code = raw.strip().upper()
+    if code in CURRENCY_SYMBOLS:
+        return CURRENCY_SYMBOLS[code]
+    if _ISO_CURRENCY_RE.fullmatch(code):
+        return f"{code} "
+    return "$"
+
+
+@contextmanager
+def currency_context(currency_code: str | None):
+    """Temporarily bind default currency_code for nested display formatting calls."""
+    token = _CURRENCY_CODE.set(currency_code)
+    try:
+        yield
+    finally:
+        _CURRENCY_CODE.reset(token)
+
+
+def _fmt_dec(value: Any) -> Decimal | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, Decimal):
+        return value if value.is_finite() else None
+    try:
+        d = Decimal(str(value))
+    except Exception:
+        return None
+    return d if d.is_finite() else None
+
+
+def _round_half_up(value: Decimal, digits: int) -> Decimal:
+    q = Decimal(1) if digits <= 0 else Decimal(10) ** (-digits)
+    return value.quantize(q, rounding=ROUND_HALF_UP)
+
+
+def money(value: Any, *, exact: bool = False, unit: str | None = None, currency_code: str | None = None) -> str:
+    """Display money: exact under 10K; otherwise 3 significant figures with K/M/B."""
+    d = _fmt_dec(value)
+    if d is None:
+        return "Unavailable"
+    sym = currency_symbol(currency_code)
+    if d == 0:
+        if unit == "M":
+            return f"{sym}0.00M"
+        if unit == "K":
+            return f"{sym}0K"
+        if unit == "B":
+            return f"{sym}0.00B"
+        return f"{sym}0"
+    sign = MINUS if d < 0 else ""
+    a = abs(d)
+    if exact or (a < Decimal(10_000) and unit is None):
+        rounded = int(_round_half_up(a, 0))
+        if rounded == 0:
+            return f"{sym}0"
+        return f"{sign}{sym}{rounded:,}"
+    if unit is not None:
+        div = {"K": Decimal(1_000), "M": Decimal(1_000_000), "B": Decimal(1_000_000_000)}[unit]
+        digits = 0 if unit == "K" else 2
+        r = _round_half_up(a / div, digits)
+        return f"{sign}{sym}{r:.{digits}f}{unit}"
+    for div, suf in (
+        (Decimal(1_000), "K"),
+        (Decimal(1_000_000), "M"),
+        (Decimal(1_000_000_000), "B"),
+    ):
+        x = a / div
+        if x >= Decimal(1000) and suf != "B":
+            continue
+        digits = 2 if x < Decimal(10) else 1 if x < Decimal(100) else 0
+        r = _round_half_up(x, digits)
+        if r >= Decimal(1000) and suf != "B":
+            continue
+        if r >= Decimal(100) and digits > 0:
+            digits = 0
+            r = _round_half_up(x, 0)
+        elif r >= Decimal(10) and digits > 1:
+            digits = 1
+            r = _round_half_up(x, 1)
+        return f"{sign}{sym}{r:.{digits}f}{suf}"
+    return f"{sign}{sym}{int(_round_half_up(a, 0)):,}"
+
+
+def signed_money(value: Any, *, exact: bool = False, unit: str | None = None, currency_code: str | None = None) -> str:
+    d = _fmt_dec(value)
+    if d is None:
+        return "Unavailable"
+    if d == 0:
+        return money(0, exact=exact, unit=unit, currency_code=currency_code)
+    formatted = money(d, exact=exact, unit=unit, currency_code=currency_code)
+    return ("+" + formatted) if d > 0 else formatted
+
+
+def pct(value: Any, *, signed: bool = False) -> str:
+    d = _fmt_dec(value)
+    if d is None:
+        return "Unavailable"
+    r = _round_half_up(abs(d), 1)
+    if r == 0:
+        return "0.0%"
+    if signed:
+        prefix = "+" if d > 0 else MINUS
+    else:
+        prefix = MINUS if d < 0 else ""
+    return f"{prefix}{r:.1f}%"
+
+
+def pts(value: Any) -> str:
+    d = _fmt_dec(value)
+    if d is None:
+        return "Unavailable"
+    r = _round_half_up(abs(d), 1)
+    if r == 0:
+        return "0.0 pts"
+    prefix = "+" if d > 0 else MINUS
+    return f"{prefix}{r:.1f} pts"
+
+
+def multiple(value: Any, *, signed: bool = False) -> str:
+    d = _fmt_dec(value)
+    if d is None:
+        return "Unavailable"
+    r = _round_half_up(abs(d), 1)
+    if r == 0:
+        return "0.0x"
+    if signed:
+        prefix = "+" if d > 0 else MINUS
+    else:
+        prefix = MINUS if d < 0 else ""
+    return f"{prefix}{r:.1f}x"
+
+
+def count(value: Any) -> str:
+    d = _fmt_dec(value)
+    if d is None:
+        return "Unavailable"
+    return f"{int(_round_half_up(d, 0)):,}"
+
+
+def days_text(value: Any) -> str:
+    d = _fmt_dec(value)
+    if d is None:
+        return "Unavailable"
+    rounded = int(_round_half_up(d, 0))
+    return f"{rounded:,} {'day' if rounded == 1 else 'days'}"
+
+
+def axis_money(value: Any, *, currency_code: str | None = None) -> str:
+    """Clean axis tick labels ($0, $20K, $1M, $4M) using uppercase K/M/B."""
+    d = _fmt_dec(value)
+    if d is None:
+        return ""
+    sym = currency_symbol(currency_code)
+    if d == 0:
+        return f"{sym}0"
+    sign = MINUS if d < 0 else ""
+    a = abs(d)
+    if a >= Decimal(1_000_000_000):
+        v = float(a / Decimal(1_000_000_000))
+        return f"{sign}{sym}{v:g}B"
+    if a >= Decimal(1_000_000):
+        v = float(a / Decimal(1_000_000))
+        return f"{sign}{sym}{v:g}M"
+    if a >= Decimal(1_000):
+        v = float(a / Decimal(1_000))
+        return f"{sign}{sym}{v:g}K"
+    return f"{sign}{sym}{float(a):g}"
+
+
+def deal_size_label(label: str, *, currency_code: str | None = None) -> str:
+    """Normalize deal-size band labels to uppercase K (e.g. '<$10k' -> '<$10K')."""
+    if not isinstance(label, str):
+        return str(label)
+    normalized = _BAND_K_RE.sub(r"\1K", label)
+    sym = currency_symbol(currency_code)
+    if sym != "$":
+        normalized = normalized.replace("$", sym)
+    return normalized
+
+
+def short_date(iso_value: str | date | datetime | None, *, include_year: bool = True) -> str:
+    if not iso_value:
+        return "—"
+    if isinstance(iso_value, datetime):
+        d = iso_value.date()
+    elif isinstance(iso_value, date):
+        d = iso_value
+    else:
+        raw = str(iso_value).strip()
+        if not raw:
+            return "—"
+        try:
+            d = date.fromisoformat(raw[:10])
+        except ValueError:
+            return raw
+    if include_year:
+        return f"{d.strftime('%b')} {d.day}, {d.year}"
+    return f"{d.strftime('%b')} {d.day}"
+
+
+def short_date_range(start_iso: str, end_iso: str) -> str:
+    s = date.fromisoformat(start_iso[:10])
+    e = date.fromisoformat(end_iso[:10])
+    if s.year == e.year:
+        return f"{s.strftime('%b')} {s.day} – {e.strftime('%b')} {e.day}"
+    return f"{short_date(s)} – {short_date(e)}"
+
+
+def same_unit_pair(a: Any, b: Any) -> str | None:
+    """Return a shared unit ('M' or 'K') when comparing two dollar amounts in one sentence."""
+    da, db = _fmt_dec(a), _fmt_dec(b)
+    if da is None or db is None:
+        return None
+    peak = max(abs(da), abs(db))
+    if peak >= Decimal(1_000_000):
+        return "M"
+    if peak >= Decimal(10_000):
+        return "K"
+    return None

@@ -17,7 +17,23 @@ from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from forkops_core.packages.overrides import apply_spec_overrides, compute_spec_overrides
 from forkops_core.packages.schema import diff_specs
+
+# Lists whose elements carry a stable identifier for ID-keyed 3-way override merging.
+_ID_KEYED_LIST_FIELDS: dict[str, tuple[str, bool]] = {
+    # field_name -> (id_key, strict_item_conflict)
+    # strict_item_conflict=True flags a conflict whenever BOTH upstream and fork modified
+    # the same rule ID (even on different sub-fields) so condition/action drift never silently mixes.
+    "rules": ("id", True),
+    "views": ("id", False),
+    "blocks": ("id", False),
+    "local_controls": ("id", False),
+    "workflows": ("id", False),
+    "params": ("name", False),
+    "outputs": ("id", False),
+    "scenarios": ("id", False),
+}
 
 
 @dataclass(frozen=True)
@@ -47,6 +63,7 @@ class UpgradePreview:
     conflicts: tuple[str, ...] = field(default_factory=tuple)
     structural_diff: dict[str, Any] = field(default_factory=dict)
     numeric_diffs: tuple[MetricNumericDiff, ...] = field(default_factory=tuple)
+    rebased_overrides: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -55,6 +72,7 @@ class UpgradePreview:
             "structural_diff": self.structural_diff,
             "numeric_diffs": [d.to_dict() for d in self.numeric_diffs],
             "metrics_moved_count": len(self.numeric_diffs),
+            "rebased_overrides": self.rebased_overrides,
         }
 
 
@@ -72,6 +90,124 @@ def _to_dec(value: Any) -> Decimal | None:
     return None
 
 
+def _can_index_id_list(items: Any, id_key: str) -> bool:
+    if items is None:
+        return True
+    if not isinstance(items, list):
+        return False
+    seen: set[str] = set()
+    for item in items:
+        if not isinstance(item, Mapping):
+            return False
+        ident = str(item.get(id_key) or "").strip()
+        if not ident or ident in seen:
+            return False
+        seen.add(ident)
+    return True
+
+
+def three_way_merge_id_list(
+    base_list: Sequence[Mapping[str, Any]] | None,
+    fork_list: Sequence[Mapping[str, Any]] | None,
+    target_list: Sequence[Mapping[str, Any]] | None,
+    *,
+    id_key: str = "id",
+    prefix: str = "",
+    strict_item_conflict: bool = False,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Deterministic ID-keyed 3-way merge for lists of objects (`rules`, `views`, `blocks`, `workflows`, etc.).
+
+    - Independent upstream additions/modifications on ID `A` merge cleanly with fork overrides on ID `B`.
+    - When upstream modifies an ID that the fork also modified or deleted/disabled, preserves the fork's
+      customization and surfaces an explicit conflict at `<prefix>.<id>` (or `<prefix>.<id>.<field>`).
+    """
+    b_map = {str(x[id_key]).strip(): dict(x) for x in (base_list or ())}
+    f_order = [str(x[id_key]).strip() for x in (fork_list or ())]
+    f_map = {str(x[id_key]).strip(): dict(x) for x in (fork_list or ())}
+    t_order = [str(x[id_key]).strip() for x in (target_list or ())]
+    t_map = {str(x[id_key]).strip(): dict(x) for x in (target_list or ())}
+
+    # Deterministic output order: upstream target order first, then fork-only additions in fork order.
+    ordered_ids: list[str] = []
+    for ident in [*t_order, *f_order]:
+        if ident not in ordered_ids:
+            ordered_ids.append(ident)
+    for ident in b_map:
+        if ident not in ordered_ids:
+            ordered_ids.append(ident)
+
+    merged_items: list[dict[str, Any]] = []
+    conflicts: list[str] = []
+
+    for ident in ordered_ids:
+        item_path = f"{prefix}.{ident}" if prefix else ident
+        in_b = ident in b_map
+        in_f = ident in f_map
+        in_t = ident in t_map
+        b_val = b_map.get(ident)
+        f_val = f_map.get(ident)
+        t_val = t_map.get(ident)
+
+        if in_f and in_t and f_val == t_val:
+            merged_items.append(deepcopy(t_val))  # type: ignore[arg-type]
+        elif not in_f and not in_t:
+            # Both removed
+            continue
+        elif in_f and not in_b and not in_t:
+            # Added exclusively in fork -> keep cleanly
+            merged_items.append(deepcopy(f_val))  # type: ignore[arg-type]
+        elif in_t and not in_b and not in_f:
+            # Added exclusively in target upstream -> adopt cleanly
+            merged_items.append(deepcopy(t_val))  # type: ignore[arg-type]
+        elif in_b and in_f and in_t:
+            if f_val == b_val:
+                # Fork untouched -> adopt upstream change
+                merged_items.append(deepcopy(t_val))  # type: ignore[arg-type]
+            elif t_val == b_val:
+                # Upstream untouched -> keep fork override
+                merged_items.append(deepcopy(f_val))  # type: ignore[arg-type]
+            elif strict_item_conflict:
+                # Both upstream and fork modified the same rule ID -> surface clean conflict & preserve fork
+                merged_items.append(deepcopy(f_val))  # type: ignore[arg-type]
+                conflicts.append(item_path)
+            else:
+                # Recursively 3-way merge fields (and ID-keyed sublists such as view.blocks)
+                sub_merged, sub_conflicts = three_way_merge_mapping(
+                    b_val or {},
+                    f_val or {},
+                    t_val or {},
+                    prefix=item_path,
+                )
+                merged_items.append(sub_merged)
+                conflicts.extend(sub_conflicts)
+        elif in_b and not in_f and in_t:
+            # Fork deleted/removed this ID
+            if t_val == b_val:
+                # Upstream untouched -> preserve fork deletion cleanly
+                continue
+            # Upstream modified an ID the fork deleted -> surface conflict (keep fork deletion)
+            conflicts.append(item_path)
+        elif in_b and in_f and not in_t:
+            # Upstream deleted this ID
+            if f_val == b_val:
+                # Fork untouched -> adopt upstream deletion cleanly
+                continue
+            # Fork modified an ID upstream deleted -> preserve fork item & flag conflict
+            merged_items.append(deepcopy(f_val))  # type: ignore[arg-type]
+            conflicts.append(item_path)
+        elif not in_b and in_f and in_t:
+            # Both fork and target independently added the same ID with different bodies
+            if strict_item_conflict:
+                merged_items.append(deepcopy(f_val))  # type: ignore[arg-type]
+                conflicts.append(item_path)
+            else:
+                sub_merged, sub_conflicts = three_way_merge_mapping({}, f_val or {}, t_val or {}, prefix=item_path)
+                merged_items.append(sub_merged)
+                conflicts.extend(sub_conflicts)
+
+    return merged_items, conflicts
+
+
 def three_way_merge_mapping(
     base: Mapping[str, Any],
     fork: Mapping[str, Any],
@@ -79,7 +215,7 @@ def three_way_merge_mapping(
     *,
     prefix: str = "",
 ) -> tuple[dict[str, Any], list[str]]:
-    """Deterministic 3-way structural overlay merge preserving customer L1/L2 overrides."""
+    """Deterministic ID-keyed 3-way structural overlay merge preserving customer L1/L2 overrides."""
     merged: dict[str, Any] = {}
     conflicts: list[str] = []
     all_keys = sorted(set(base.keys()) | set(fork.keys()) | set(target.keys()))
@@ -104,6 +240,24 @@ def three_way_merge_mapping(
             # Upstream untouched -> cleanly preserve fork customization (or deletion).
             if in_fork:
                 merged[key] = deepcopy(f_val)
+        elif (
+            key in _ID_KEYED_LIST_FIELDS
+            and _can_index_id_list(b_val, _ID_KEYED_LIST_FIELDS[key][0])
+            and _can_index_id_list(f_val, _ID_KEYED_LIST_FIELDS[key][0])
+            and _can_index_id_list(t_val, _ID_KEYED_LIST_FIELDS[key][0])
+        ):
+            id_key, strict_conflict = _ID_KEYED_LIST_FIELDS[key]
+            list_merged, list_conflicts = three_way_merge_id_list(
+                b_val,
+                f_val,
+                t_val,
+                id_key=id_key,
+                prefix=path,
+                strict_item_conflict=strict_conflict,
+            )
+            if list_merged or in_fork or in_target:
+                merged[key] = list_merged
+            conflicts.extend(list_conflicts)
         elif isinstance(b_val, Mapping) and isinstance(f_val, Mapping) and isinstance(t_val, Mapping):
             sub_merged, sub_conflicts = three_way_merge_mapping(b_val, f_val, t_val, prefix=path)
             merged[key] = sub_merged
@@ -111,6 +265,21 @@ def three_way_merge_mapping(
         elif not in_base and isinstance(f_val, Mapping) and isinstance(t_val, Mapping):
             sub_merged, sub_conflicts = three_way_merge_mapping({}, f_val, t_val, prefix=path)
             merged[key] = sub_merged
+            conflicts.extend(sub_conflicts)
+        elif (
+            in_base
+            and (isinstance(b_val, Mapping) or b_val is None)
+            and (isinstance(f_val, Mapping) or f_val is None)
+            and (isinstance(t_val, Mapping) or t_val is None)
+        ):
+            sub_merged, sub_conflicts = three_way_merge_mapping(
+                b_val or {},
+                f_val or {},
+                t_val or {},
+                prefix=path,
+            )
+            if sub_merged:
+                merged[key] = sub_merged
             conflicts.extend(sub_conflicts)
         else:
             # Both fork and upstream changed the same scalar/list leaf differently -> preserve fork & flag conflict.
@@ -180,17 +349,29 @@ def diff_numeric_outputs(
 def preview_upgrade(
     *,
     base_upstream: Mapping[str, Any],
-    current_fork: Mapping[str, Any],
+    current_fork: Mapping[str, Any] | None = None,
     target_upstream: Mapping[str, Any],
+    fork_overrides: Mapping[str, Any] | None = None,
     evaluate_fn: Callable[[Mapping[str, Any]], Sequence[Mapping[str, Any]]] | None = None,
 ) -> UpgradePreview:
-    """Generate a structural + single-snapshot numeric-diff upgrade preview before applying."""
-    candidate, conflicts = three_way_merge_mapping(base_upstream, current_fork, target_upstream)
-    structural = diff_specs(current_fork, candidate)
+    """Generate an ID-keyed override-aware structural + single-snapshot numeric-diff upgrade preview.
+
+    Callers may pass `current_fork` (full compiled fork spec) and/or sparse `fork_overrides`.
+    When `current_fork` is omitted and `fork_overrides` is supplied, the fork spec is reconstructed
+    from `base_upstream` + `fork_overrides` prior to 3-way merging against `target_upstream`.
+    """
+    if current_fork is None:
+        resolved_fork = apply_spec_overrides(base_upstream, fork_overrides)
+    else:
+        resolved_fork = dict(current_fork)
+
+    candidate, conflicts = three_way_merge_mapping(base_upstream, resolved_fork, target_upstream)
+    structural = diff_specs(resolved_fork, candidate)
+    rebased_overrides = compute_spec_overrides(target_upstream, candidate)
 
     numeric_diffs: tuple[MetricNumericDiff, ...] = ()
     if evaluate_fn is not None:
-        before_out = evaluate_fn(current_fork)
+        before_out = evaluate_fn(resolved_fork)
         after_out = evaluate_fn(candidate)
         numeric_diffs = diff_numeric_outputs(before_out, after_out)
 
@@ -200,4 +381,5 @@ def preview_upgrade(
         conflicts=tuple(conflicts),
         structural_diff=structural,
         numeric_diffs=numeric_diffs,
+        rebased_overrides=rebased_overrides,
     )

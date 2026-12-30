@@ -10,12 +10,10 @@ from functools import lru_cache
 from typing import Any
 from urllib.parse import urlsplit
 
-import yaml
 from starlette.responses import JSONResponse, PlainTextResponse, Response
 
 from forkops_core import ABI_VERSION, __version__
-from forkops_core.packages.registry import list_base_engines
-from forkops_core.paths import builtin_packages_dir
+from forkops_core.packages.registry import OFFICIAL_PACKAGE_NAMES, list_base_engines
 
 PUBLIC_HEADERS = {
     "Access-Control-Allow-Origin": "*",
@@ -51,58 +49,37 @@ UNIVERSAL_MODEL_TOOLS: tuple[str, ...] = (
 
 @lru_cache(maxsize=1)
 def official_packages_payload() -> list[dict[str, Any]]:
-    """Build canonical public metadata for both official ForkOps packages."""
+    """Build canonical public metadata uniformly from registered official ForkOps engines."""
     entries: list[dict[str, Any]] = []
-    rp_manifest_path = builtin_packages_dir() / "sales_analytics" / "forkops.yaml"
-    rp_manifest: dict[str, Any] = {}
-    if rp_manifest_path.is_file():
-        rp_manifest = dict(yaml.safe_load(rp_manifest_path.read_text(encoding="utf-8")) or {})
-    entries.append(
-        {
-            "name": "sales_analytics",
-            "version": str(rp_manifest.get("version") or "v1"),
-            "citation": f"sales_analytics@{rp_manifest.get('version') or 'v1'}",
-            "title": str(rp_manifest.get("title") or "Sales Analytics"),
-            "summary": str(
-                rp_manifest.get("summary")
-                or "Executive revenue pacing, pipeline movement, Q+1 forward coverage, and win-rate diagnostics."
-            ),
-            "when_to_use": str(
-                rp_manifest.get("when_to_use")
-                or "Use for executive revenue reviews, quota pacing, What Moved bridges, and win/loss drivers."
-            ),
-            "category": "reporting",
-            "execution_mode": str(rp_manifest.get("execution_mode") or "sync"),
+    for engine in list_base_engines():
+        if engine.name not in OFFICIAL_PACKAGE_NAMES:
+            continue
+        entry: dict[str, Any] = {
+            "name": engine.name,
+            "version": engine.version,
+            "citation": engine.citation,
+            "title": engine.title,
+            "summary": engine.summary,
+            "when_to_use": engine.when_to_use,
+            "category": engine.category,
+            "execution_mode": engine.execution_mode,
             "forkable": True,
             "tool": "run_package",
+            "config_schema": engine.config_schema,
+            "outputs_schema": engine.outputs_schema,
+            "steps": engine.step_metadata(),
+            "slot_contracts": engine.slot_metadata(),
         }
-    )
-
-    for engine in list_base_engines():
-        entries.append(
-            {
-                "name": engine.name,
-                "version": engine.version,
-                "citation": engine.citation,
-                "title": engine.title,
-                "summary": engine.summary,
-                "when_to_use": engine.when_to_use,
-                "category": "analytical_engine",
-                "execution_mode": engine.execution_mode,
-                "forkable": True,
-                "tool": "run_package",
-                "config_schema": engine.config_schema,
-                "outputs_schema": engine.outputs_schema,
-                "default_scenarios": [
-                    {
-                        "id": s["id"],
-                        "title": s["title"],
-                        "description": s.get("description", ""),
-                    }
-                    for s in engine.default_scenarios
-                ],
-            }
-        )
+        if engine.default_scenarios:
+            entry["default_scenarios"] = [
+                {
+                    "id": s["id"],
+                    "title": s["title"],
+                    "description": s.get("description", ""),
+                }
+                for s in engine.default_scenarios
+            ]
+        entries.append(entry)
     return entries
 
 

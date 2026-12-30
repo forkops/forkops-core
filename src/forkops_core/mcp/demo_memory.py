@@ -935,6 +935,30 @@ def load_fairharbor_memory_tables() -> dict[str, Any]:
                 "calibration_evidence": {"source": "fairharbor_demo"},
             }
         ],
+        "workspace_rulebook_versions": [
+            {
+                "team_id": team_id,
+                "version": 1,
+                "profile": {
+                    "fiscal_year_start_month": 2,
+                    "revenue_field": "amount",
+                    "close_date_field": None,
+                    "currency_code": "USD",
+                    "default_pipeline_id": _DEFAULT_PIPELINE_ID,
+                    "excluded_deal_types": [],
+                    "excluded_stage_ids": [],
+                    "excluded_owner_emails": [],
+                    "dimension_mappings": {"industry": "company_industry", "segment": "deal_type"},
+                    "segments": {},
+                    "calibration_status": "owner_confirmed",
+                    "calibration_evidence": {"source": "fairharbor_demo"},
+                },
+                "shared_rules": [],
+                "note": "FairHarbor synthetic demo rulebook",
+                "created_by": "demo@fairharbor.example",
+                "created_at": observed_at,
+            }
+        ],
         "workspace_field_catalog": [],
         "sync_state": [
             {"team_id": team_id, "key": "hubspot.portal_id", "value": portal_id},
@@ -1022,6 +1046,25 @@ class DemoMemoryReader:
     def semantic_profile(self) -> dict[str, Any] | None:
         profs = self._tables.get("workspace_semantic_profile") or []
         return dict(profs[0]) if profs else None
+
+    def rulebook_versions(self, *, limit: int = 20) -> list[dict[str, Any]]:
+        rows = sorted(
+            (dict(r) for r in self._tables.get("workspace_rulebook_versions", [])),
+            key=lambda r: int(r.get("version") or 0),
+            reverse=True,
+        )
+        return rows[: max(1, min(100, int(limit)))]
+
+    def latest_rulebook_version(self, *, version: int | None = None) -> dict[str, Any] | None:
+        rows = self.rulebook_versions(limit=100)
+        if not rows:
+            return None
+        if version is not None:
+            for r in rows:
+                if int(r.get("version") or 0) == int(version):
+                    return dict(r)
+            return None
+        return dict(rows[0])
 
     def sync_state_map(self) -> dict[str, str]:
         return {str(r["key"]): str(r["value"]) for r in self._tables.get("sync_state", [])}
