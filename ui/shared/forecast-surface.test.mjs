@@ -2941,7 +2941,7 @@ test('Stale replayed sessions auto-sync DB-only on mount, consecutive saves bump
   c4.destroy();
 });
 
-test('Compact Week X masthead opens interactive Quarter trajectory with multi-series SVG scrub, same-time QoQ comparison, expandable leader calls, and Day-1 baseline', () => {
+test('Compact Week X masthead opens interactive Quarter trajectory with multi-series SVG scrub, same-time QoQ comparison, expandable leader calls, and Day-1 baseline', async () => {
   const { window, doc, host } = makeDom();
   const payload = makeForecastCallPayload('org');
   payload.datasets.call_brief.rows[0].fiscal_period = 'FY27 Q4';
@@ -3088,4 +3088,46 @@ test('Compact Week X masthead opens interactive Quarter trajectory with multi-se
   assert.equal(ds.host.querySelector('[data-go="tj_q"]'), null, 'vs Q3 hides honestly on Coverage when no Q3 coverage snapshots exist yet');
   assert.equal(ds.host.querySelector('.tj-wk b').textContent, '2.3×');
   cs.destroy();
+
+  // 7. Quarter switcher gives immediate 0ms loading feedback (load-bar, optimistic active tab + spinner, dimmed body) and caches recent quarters for 0ms re-switch
+  const dl = makeDom();
+  const pq4 = structuredClone(ps);
+  const pq3 = structuredClone(ps);
+  pq3.period = 'FY27 Q3';
+  pq3.datasets.call_brief.rows[0].fiscal_period = 'FY27 Q3';
+  pq3.diagnostics.fiscal_period = 'FY27 Q3';
+  pq3.diagnostics.available_periods = [
+    { period: 'FY28 Q1', is_selected: false },
+    { period: 'FY27 Q4', is_current: true, is_selected: false },
+    { period: 'FY27 Q3', is_selected: true },
+  ];
+  let resolveQ3;
+  const reqs = [];
+  const cl = renderForecastSurface(dl.doc, dl.host, pq4, {
+    refreshPackage: opts => new Promise(res => { reqs.push(opts); resolveQ3 = () => res(pq3); }),
+  });
+  dl.host.querySelector('[data-go="period_pick"]').click();
+  // Clicking already-active FY27 Q4 is a no-op
+  dl.host.querySelector('[data-go="pick_p:FY27 Q4"]').click();
+  assert.equal(reqs.length, 0, 'Clicking active quarter tab must not fire redundant server call');
+  // Clicking FY27 Q3 immediately renders top load-bar, optimistic active tab + spinner, Loading subtitle, and dimmed body BEFORE promise resolves
+  dl.host.querySelector('[data-go="pick_p:FY27 Q3"]').click();
+  assert.equal(reqs.length, 1);
+  assert.ok(dl.host.querySelector('.load-bar'), 'Top load-bar appears immediately on quarter switch');
+  const q3Btn = dl.host.querySelector('[data-go="pick_p:FY27 Q3"]');
+  assert(q3Btn.classList.contains('is-on') && q3Btn.classList.contains('is-loading'), 'Clicked quarter tab highlights optimistically');
+  assert.ok(q3Btn.querySelector('.spin'), 'Clicked quarter tab renders inline spinner while fetching');
+  assert.equal(dl.host.querySelector('.title p').textContent, 'Loading FY27 Q3…');
+  assert(dl.host.querySelector('.tj-body').classList.contains('is-busy'), 'Card and table dim while switching quarters');
+  // Resolve server response -> clears loading state and displays FY27 Q3
+  resolveQ3();
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(dl.host.querySelector('.load-bar'), null);
+  assert(!dl.host.querySelector('.tj-body').classList.contains('is-busy'));
+  assert(dl.host.querySelector('.title p').textContent.includes('FY27 Q3'));
+  // Switching back to FY27 Q4 serves instantaneously from client cache with zero extra server call
+  dl.host.querySelector('[data-go="pick_p:FY27 Q4"]').click();
+  assert.equal(reqs.length, 1, 'Returning to recently viewed quarter serves from cache in 0ms');
+  assert(dl.host.querySelector('.title p').textContent.includes('FY27 Q4'));
+  cl.destroy();
 });

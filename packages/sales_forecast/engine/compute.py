@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from contextlib import nullcontext
 from datetime import UTC, datetime, time
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
@@ -83,17 +84,19 @@ def compute_sales_forecast(
     sql_hook_results: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Unified Sales Forecast engine joining Human Roll-Up, Empirical Bayes Model, Movement & Inspection."""
-    ws_tz = workspace_timezone(reader)
-    with use_workspace_timezone(ws_tz):
-        return _compute_sales_forecast_inner(
-            reader,
-            ws_tz=ws_tz,
-            config=config,
-            params=params,
-            row_scope=row_scope,
-            as_of=as_of,
-            sql_hook_results=sql_hook_results,
-        )
+    cache_cm = reader.cached_reads() if hasattr(reader, "cached_reads") else nullcontext()
+    with cache_cm:
+        ws_tz = workspace_timezone(reader)
+        with use_workspace_timezone(ws_tz):
+            return _compute_sales_forecast_inner(
+                reader,
+                ws_tz=ws_tz,
+                config=config,
+                params=params,
+                row_scope=row_scope,
+                as_of=as_of,
+                sql_hook_results=sql_hook_results,
+            )
 
 
 def _compute_sales_forecast_inner(
@@ -266,6 +269,7 @@ def _compute_sales_forecast_inner(
         as_of=as_of_iso,
         sql_hook_results=sub_hook_results,
         precomputed_ml=ml_res,
+        precomputed_store=(raw_prog, raw_nodes, raw_cycles, raw_subs),
     )
     hf_outs = {str(o["id"]): list(o.get("rows") or ()) for o in (hf_res.get("outputs") or ())}
     hf_summary = (hf_outs.get("rollup_summary") or [{}])[0]
