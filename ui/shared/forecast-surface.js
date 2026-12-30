@@ -541,7 +541,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         ? btn('period_pick', 'period-btn', al('View quarter trajectory'), S('long', m.wkL), S('short', m.wkS), ic(K_DWN))
         : FL(S(`${K_MT} long`, m.wkL), S(`${K_MT} short`, m.wkS))) : null;
       return D('mast between', D('flex flag', stamp(), ttl, per),
-        FL(m.due && btn(K_SC, 'time-link', al('View schedule'), D('flex deadline', ic('clock'), m.due)), canTeam() && btn(K_ST, 'time-link team-toolbar-button', al(m.demo ? 'View team roster' : 'Edit team & schedule'), 'Team'), openG && btn('goals', 'time-link goals-toolbar-button', al('Open goals'), 'Goals'), ib('options', 'More options', 'more')));
+        FL(m.due && btn(K_SC, 'time-link', al('View schedule'), D('flex deadline', ic('clock'), m.due)), canTeam() && btn(K_ST, 'time-link team-toolbar-button', al(m.demo ? 'View team roster' : 'Edit team'), 'Team'), openG && btn('goals', 'time-link goals-toolbar-button', al('Open goals'), 'Goals'), ib('options', 'More options', 'more')));
     }
     return D('mast between', act(K_BK, stack.length ? stack[stack.length - 1][7] : LBL_SF, K_BK, K_BK),
       FL(m.wkL && S(K_MT, m.wkL), scr === K_MD && ib('options', 'More options', 'more'), ib(K_HM, 'Close', 'close')));
@@ -1323,9 +1323,9 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       const autoCta = !notice && m.hm === 'auto_derived'
         ? (canOrgW()
           ? D('setup-cta-card',
-            D0(B('Set up team & schedule'), P('Auto-derived from HubSpot reps. Configure layers for reminders and locks.')),
-            okB(K_ST, 'Set up team & schedule', 'tree'))
-          : (!m.demo && nt('Team & schedule not configured yet.')))
+            D0(B('Set up your team'), P('Auto-derived from HubSpot reps. Configure layers to match your org.')),
+            okB(K_ST, 'Set up team', 'tree'))
+          : (!m.demo && nt('Forecast team not configured yet.')))
         : null;
       const bT = notice || !canOrgW() || m.hm === 'auto_derived' ? ''
         : (nr.length === 1 ? `1 new HubSpot rep (${nr[0].name}) · Add` : (nr.length ? `${nr.length} new HubSpot reps · Review` : ''));
@@ -1679,7 +1679,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         m.ns.filter(n => n.lv === l.layer_depth || lo(n.rl) === lo(l.layer_label)).slice(0, 5)))
         : (m.an ? [card(m.an.dd || m.due || 'Weekly', m.an.l, m.an.sl, [m.an])] : []);
       return D0(hd(m.wk ? `Week ${m.wk} schedule` : LBL_WS, m.qd, canOrgW() && act(K_SS, 'Edit', K_ED)),
-        D('sched-cards', ...rs), nt('Reminders open each person’s Claude thread on schedule.'),
+        D('sched-cards', ...rs), nt('Reminders open each person’s forecast in Claude on schedule.'),
         m.tier !== 'rep' && canNudge() && m.os.length && A(nxt(K_ND, LBL_PN)));
     },
     flows() {
@@ -1851,35 +1851,13 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         D('actions', sAct('ask_traj', LBL_ASK, 'up', K_LF), canOrgW() && !m.lk ? nxt(K_LK, lkLbl()) : nxt(K_ACC, 'Full accuracy')));
     },
     options() {
-      const og = isOrg(), ow = canOrgW();
       const mkO = xs => ok(xs).map(x => opt(...x));
-      const grp = (l, xs) => { const ms = mkO(xs); return ms.length ? [D('opt-head', l), ...ms] : []; };
-      const is = [
-        ...grp('Views', [
-          [inM ? 'weekly' : K_MD, inM ? 'Team call' : LBL_ML, 'swap'],
-          canPickP() && ['period_pick', 'Quarter trajectory', 'calendar', m.wkL || m.pr],
-          ['scenario', LBL_SW, K_SL, inM ? (sc === 3 ? L_OO : L_FR) : scns()[sc]],
-          m.ml.ok && [K_RG, 'Landing range', K_CH],
-          m.won.length && [K_WD, 'Won deals', K_CH, '' + max(m.won.length, num(m.ml.wc))],
-          (m.ds.length || m.mlDs.length) && [K_OD, inM ? 'Scored open deals' : 'Deal docket', K_SL, '' + activeDeals().length],
-          (m.ml.sg.length || m.cust.on || arr(m.cust.ars?.rules).length || arr(m.cust.ars?.slots).length || m.cust.rb?.overrides_rulebook || isStr(m.cust.bt?.status)) && [K_SG, 'Model diagnostics', K_CH],
-          [K_CLG, 'Call ledger', K_NT, m.led.length ? '' + m.led.length : ''],
-          og && m.mv.length && [K_BR, LBL_PM, K_CH],
-          [K_ACC, LBL_AC, K_CH, m.acc.mp != null ? `${m.acc.mp}% MAPE` : (m.acc.n ? `${m.acc.n} wks` : '')],
-        ]),
-        ...grp('Cadence & setup', [
-          [K_SC, LBL_WS, 'calendar'],
-          ['notes', LBL_FN, K_NT, m.ins.length ? `${m.ins.length}` : ''],
-          canSubmit() && ['thread', 'Link Claude thread', 'link', m.th ? 'Linked' : 'Set once'],
-          canTeam() && [K_ST, m.demo ? 'Team roster' : 'Team & schedule', 'tree', m.hm === 'auto_derived' ? 'Setup' : `${new Set(m.ns.map(n => n.lv)).size} layers`],
-          openG && ['goals', 'Goals & quotas', K_SL, m.ml.q ? $(m.ml.q) : 'Set'],
-          (ow || m.lk) && [m.lk ? K_RC : K_LK, m.lk ? 'Locked recap' : lkLbl(), K_LK],
-          O.keys(saved).length && [K_SV2, 'Saved changes', K_DN],
-        ]),
-        ...grp('Workspace', [selPkg && ['flows', 'Switch suite view', 'swap'], ['ask', LBL_ASK, 'up']]),
-      ];
-      const ts = mkO([refP && ['refresh', 'Refresh data', K_RS], m.canW && openM && ['manage', 'Package settings', K_SL],
-        m.canW && openE && ['customize', 'Customize view', K_ED]]);
+      const is = mkO([
+        [K_SC, LBL_WS, 'calendar'],
+        canTeam() && [K_ST, m.demo ? 'Team roster' : 'Team', 'tree', m.hm === 'auto_derived' ? 'Setup' : `${new Set(m.ns.map(n => n.lv)).size} layers`],
+        openG && ['goals', 'Goals & quotas', K_SL, m.ml.q ? $(m.ml.q) : 'Set'],
+      ]);
+      const ts = mkO([refP && ['refresh', 'Refresh data', K_RS]]);
       return D('options', ...is, ts.length && D('options-sub', ...ts));
     },
     scenario() {
@@ -2009,6 +1987,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       }
       if (!sd) initSd();
       const [els, tot, cntT, capR] = sdRows(sd), un = unmap(sd), uV = exp.sunmapall || un.length <= 6 ? un : un.slice(0, 6);
+      const cBox = confirmBox('configure');
       return D0(hd('Your forecast team', 'Edit layers, segments, or archive reps.', openG && sAct('goals', 'Goals', K_SL)),
         rTab('Team shape', PRESETS, PRESETS[sd.pre], 'spreset'),
         D(`tool-row ${K_TRB}`, sAct('saddmgr', 'Add leader', 'plus'), sAct('ask_org', 'Paste org chart in Claude', 'up')),
@@ -2019,7 +1998,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         tot > 10 && D('search-bar', inp('sflt', sQ, 'Filter team…', 60, 'Filter team'), S(`${K_MT} setup-count`, cntT)),
         D('setup-cols', ...'|Level|Name|Segment|Reports to|'.split('|').map(x => S0(x))),
         D('rows setup-rows', ...els), D('setup-more', moreB(capR, 'sallnodes', tot)),
-        errP(), A(cancelB(), okB(K_SS, 'Next: Schedule')));
+        cBox, errP(), !cBox && A(cancelB(), okB('save_setup', busy ? K_SV : 'Save team')));
     },
     setup_schedule() {
       if (!sd) initSd();
@@ -2038,7 +2017,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         D('sched-row', S(K_MU, 'Cadence & TZ'), sel('scad', ['weekly', 'biweekly', 'monthly'].map(x => [x, cap(x)]), sd.cad, 'Cadence'), sel('stz', tzOpts, sd.tz, 'Timezone')),
         D('sched-row sched-lbl', S(K_MU, 'Labels'), sel('sclb', cOpts, cKey, 'Forecast category labels')),
         D(K_RNW, ...rs), cBox, errP(),
-        !cBox && A(sAct(K_ST, 'Back', K_BK, K_LF), okB('save_setup', busy ? K_SV : 'Save team & schedule')));
+        !cBox && A(cancelB(), okB('save_setup', busy ? K_SV : 'Save schedule')));
     },
     notes() {
       const all = m.ins, ts = ['all', ...new Set(all.map(tagOf))];
@@ -2077,7 +2056,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     rCtx();
   };
 
-  const reset = (tm = null) => { const hS = tm === true || (tm !== false && !m.an) ? K_MD : K_HM; stack = []; inM = hS === K_MD; sc = 0; scr = hS; mKey = m.ak; rScp = null; rFlt = 0; rExp = {}; dirty = false; pendC = null; custOpen = false; tracePop = null; clr(); };
+  const reset = (tm = null) => { const hS = tm === true || (tm !== false && !m.an) ? K_MD : K_HM; stack = []; inM = hS === K_MD; sc = 0; scr = hS; mKey = m.ak; rScp = null; rFlt = 0; rExp = {}; dirty = false; pendC = null; sd = null; custOpen = false; tracePop = null; clr(); };
   const pop = () => { const p = stack.pop(); pendC = null; tracePop = null; if (!p) return reset(); [scr, mKey, inM, sc, rScp, rFlt, lTrig] = p; clr(); };
 
   const sync = async (force = false, scenario, nextParams = null, keyTag = '', reloadEd = false) => {
@@ -2238,6 +2217,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
 
   const subSetup = async () => {
     if (busy || !sd) return;
+    const isTeam = scr === K_ST;
     const b = sdLayers(sd), ls = [...b.keys()].sort((x, y) => x - y).map(d => {
       const c = sdCur(d);
       return { layer_depth: d, layer_label: b.get(d)[0].rl, due_weekday: c.wd, due_time_local: c.tm };
@@ -2246,8 +2226,8 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       title: sd.ti, cadence: sd.cad, final_due_weekday: d0.due_weekday, final_due_time_local: d0.due_time_local, timezone: sd.tz, category_labels: sd.clb, layer_schedules: ls,
       nodes: sd.ns.map(n => { const nm = str(n.nm || n.l || n.k), sg = str(n.sg), rl = str(n.rl || 'AE'); return { node_key: n.k, parent_key: n.p || null, node_type: n.ru ? 'rollup' : 'rep', display_name: sg && lo(sg) !== lo(rl) ? `${nm} · ${sg}` : nm, layer_label: rl, ...(n.em ? { owner_email: n.em } : {}), is_active: true }; }),
     };
-    const done = () => { sd = null; notice = 'Team & schedule saved.'; reset(); paint(true); void sync(true); };
-    await writeConfirm('configure', pl, 'Setup failed.', 'Confirm & save', K_CK, 'Save team & schedule.', done);
+    const done = () => { sd = null; notice = isTeam ? 'Team saved.' : 'Schedule saved.'; reset(); paint(true); void sync(true); };
+    await writeConfirm('configure', pl, 'Setup failed.', 'Confirm & save', K_CK, isTeam ? 'Save team.' : 'Save schedule.', done);
   };
 
   const subThread = async () => {
@@ -2298,7 +2278,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       else if (k === 'rsort') rSort = i;
       else if (k === 'lflt') { lFlt = i; exp.ledall = 0; }
       else if (k === 'nflt') { nFlt = ['all', ...new Set(m.ins.map(tagOf))][i] || 'all'; exp.nall = 0; }
-      else if (k === 'spreset') initSd(i);
+      else if (k === 'spreset') { initSd(i); pendC = null; }
       else if (k === 'channel') { ch = i; copied = false; nMsg = ''; pendC = null; }
       else { const r = recs()[i]; if (r) nKey = r.k; copied = false; nMsg = ''; pendC = null; }
       return paint(key);
@@ -2360,9 +2340,9 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         case 'tw': sy.tw = sy.tw === g ? null : g; return paint(key);
         case 'rtog': rExp[g] = !rExp[g]; return paint(key);
         case 'subroll': push(key); rScp = g || null; scr = K_RL; return paint(f);
-        case 'saddmgr': if (sd) { let i = sd.ns.length + 1; while (sd.ns.some(n => n.k === `leader_${i}`)) i++; sd.ns.push(mkN(`leader_${i}`, sd.ns.find(n => !n.p)?.k || null, true, 'New Manager', 'Manager')); paint(); } return;
-        case 'saddrep': case 'saddall': if (sd) { const un0 = unmap(sd), [dp] = dDepths(sd.ns), p = sd.ns.filter(n => n.ru).sort((x, y) => dp.get(y.k) - dp.get(x.k))[0]?.k || null; (a === 'saddall' ? un0 : (un0[+g] ? [un0[+g]] : [])).forEach(r => sd.ns.push(mkN(r.email, p, false, sdn(r), 'AE', r.email))); paint(); } return;
-        case 'srm': if (sd) { const tg = sd.ns.find(n => n.k === g); if (tg) sd.ns = sd.ns.filter(n => n.k !== g).map(n => (n.p === g ? { ...n, p: tg.p } : n)); paint(); } return;
+        case 'saddmgr': if (sd) { let i = sd.ns.length + 1; while (sd.ns.some(n => n.k === `leader_${i}`)) i++; sd.ns.push(mkN(`leader_${i}`, sd.ns.find(n => !n.p)?.k || null, true, 'New Manager', 'Manager')); pendC = null; paint(); } return;
+        case 'saddrep': case 'saddall': if (sd) { const un0 = unmap(sd), [dp] = dDepths(sd.ns), p = sd.ns.filter(n => n.ru).sort((x, y) => dp.get(y.k) - dp.get(x.k))[0]?.k || null; (a === 'saddall' ? un0 : (un0[+g] ? [un0[+g]] : [])).forEach(r => sd.ns.push(mkN(r.email, p, false, sdn(r), 'AE', r.email))); pendC = null; paint(); } return;
+        case 'srm': if (sd) { const tg = sd.ns.find(n => n.k === g); if (tg) sd.ns = sd.ns.filter(n => n.k !== g).map(n => (n.p === g ? { ...n, p: tg.p } : n)); pendC = null; paint(); } return;
         case 'ask_deal': { const d = m.ds.find(x => x.id === g) || m.mlDs.find(x => x.id === g) || activeDeals()[0]; return d && toAsk(`Inspect “${d.t}” (${$(d.a)}, ${d.sg}, ${d.od}, close ${d.cl}, ${d.p}).${d.rsn ? ` Signal: ${d.rsn}` : ''} What moves this to close?`); }
         case 'ask_won': { const d = m.won.find(x => x.id === g) || m.won[0]; return d && toAsk(`Review won deal “${d.t}” (${$(d.a)}, ${d.cl}, ${d.p}). What win patterns stand out?`); }
         case 'ask_traj': return toAsk(`Analyze our ${m.pr} week-by-week trajectory (bookings, coverage, forecast, model P50) and compare against same time last quarter.`);
@@ -2400,6 +2380,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       if (refP && !m.demo && (actions.autoSync || Number.isFinite(sy.g)) && Date.now() - sy.at > 30_000) void sync(false);
     }
     else if (a === 'thread') { thInp = m.th || ''; err = ''; }
+    else if (a === K_ST || a === K_SS) sd = null;
     notice = ''; scr = a; paint(f);
   }
 
@@ -2451,7 +2432,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       const [p, k] = nm.split(':'), mf = { sr: 'rl', sn: 'nm', ss: 'sg', sp: 'p' }[p];
       if (p === 'scad' || p === 'stz') return void ((sd[p === 'scad' ? 'cad' : 'tz'] = val), (pendC = null));
       if (p === 'sclb') return void ((sd.clb = val.split('|')), (pendC = null));
-      if (mf) { const nd = sd.ns.find(x => x.k === k), nv = p === 'sp' ? (val || null) : val; if (nd && nd[mf] !== nv) { nd[mf] = nv; if (p === 'sn' || p === 'ss') nd.l = nd.sg ? `${nd.nm} · ${nd.sg}` : nd.nm; if (p === 'sp') paint(); } return; }
+      if (mf) { const nd = sd.ns.find(x => x.k === k), nv = p === 'sp' ? (val || null) : val; if (nd && nd[mf] !== nv) { nd[mf] = nv; pendC = null; if (p === 'sn' || p === 'ss') nd.l = nd.sg ? `${nd.nm} · ${nd.sg}` : nd.nm; if (p === 'sp') paint(); } return; }
       if (p === 'swd' || p === 'stm') { const c = sdCur(+k); c[p === 'swd' ? 'wd' : 'tm'] = p === 'swd' ? +val : val; pendC = null; return void sd.sm.set(+k, c); }
     }
     if (nm === 'why') { const d = curD(); if (d) vds[d.id] = { ...(vds[d.id] || { v: '' }), why: val, dirty: true }; dirty = true; return clrErr(); }
