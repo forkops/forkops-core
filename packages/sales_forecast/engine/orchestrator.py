@@ -1266,3 +1266,93 @@ def build_trajectory_steps(
             last_day = emit_day
 
     return won_steps, call_steps
+
+
+def build_prior_trajectory(
+    *,
+    deals: Sequence[Mapping[str, Any]],
+    cycles: Sequence[Mapping[str, Any]],
+    submissions: Sequence[Mapping[str, Any]],
+    root_node_keys: set[str],
+    fiscal_period: str,
+    fy_start_month: int,
+    is_org_scope: bool,
+    tz: Any,
+    tz_name: str | None = None,
+    primary_call_category: str = "most_likely",
+) -> dict[str, Any] | None:
+    """Compute prior-quarter day-indexed bookings staircase (Day-1 HubSpot history) plus any locked call/coverage checkpoints."""
+    try:
+        cur_start, _ = period_bounds(fiscal_period, fy_start_month=fy_start_month)
+        prev_fp = fiscal_quarter_label(cur_start - timedelta(days=1), fy_start_month=fy_start_month)
+        pq_start, pq_end = period_bounds(prev_fp, fy_start_month=fy_start_month)
+    except Exception:
+        return None
+
+    won_by_date: dict[date, Decimal] = defaultdict(lambda: ZERO)
+    for d in deals:
+        if stage_class(d.get("dealstage")) != "closed_won":
+            continue
+        cd = to_date(d.get("closedate"), tz_name=tz_name)
+        if cd is None or not (pq_start <= cd <= pq_end):
+            continue
+        amt = _dec(d.get("amount"))
+        if amt > ZERO:
+            won_by_date[cd] += amt
+
+    won_steps: list[dict[str, Any]] = []
+    running = ZERO
+    for cd in sorted(won_by_date.keys()):
+        running += won_by_date[cd]
+        won_steps.append({"day": (cd - pq_start).days + 1, "cum": _r2(running)})
+
+    subs_by_cycle: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    for s in submissions:
+        if s.get("is_current", True) and str(s.get("node_key") or "") in root_node_keys:
+            subs_by_cycle[str(s.get("cycle_id") or "")].append(s)
+
+    prev_cycles = sorted(
+        [
+            c for c in cycles
+            if str(c.get("fiscal_period") or "") == prev_fp and str(c.get("status") or "").lower() == "locked"
+        ],
+        key=lambda c: (int(c.get("cycle_week_index") or 0), str(c.get("cycle_key") or "")),
+    )
+    span_days = max(1, (pq_end - pq_start).days)
+    weeks: list[dict[str, Any]] = []
+    for cyc in prev_cycles:
+        wk_idx = int(cyc.get("cycle_week_index") or 1)
+        ts = parse_timestamp(cyc.get("locked_at")) or parse_timestamp(cyc.get("final_due_at"))
+        c_day: int
+        if ts is not None:
+            try:
+                ld = max(pq_start, min(ts.astimezone(tz).date(), pq_end))
+                c_day = (ld - pq_start).days + 1
+            except Exception:
+                c_day = min(max(1, (wk_idx - 1) * 7 + 7), span_days + 1)
+        else:
+            c_day = min(max(1, (wk_idx - 1) * 7 + 7), span_days + 1)
+
+        meta = cyc.get("metadata") if isinstance(cyc.get("metadata"), Mapping) else {}
+        snap = meta.get("snapshot") if isinstance(meta.get("snapshot"), Mapping) else {}
+        r_subs = subs_by_cycle.get(str(cyc.get("cycle_id") or ""), [])
+        call_d = _dec_opt(snap.get("human_call")) if is_org_scope else None
+        if call_d is None and r_subs:
+            call_d = sum((_submission_primary_call(s, primary_call_category) or ZERO for s in r_subs), ZERO)
+        cov_d = _dec_opt(snap.get("coverage_ratio")) if is_org_scope else None
+        cov_f = float(cov_d.quantize(TWO_DP, rounding=ROUND_HALF_UP)) if cov_d is not None else None
+        won_d = _dec_opt(snap.get("closed_won_qtd")) if is_org_scope else None
+        if won_d is None and is_org_scope and cyc.get("closed_won_at_lock") is not None:
+            won_d = _dec_opt(cyc.get("closed_won_at_lock"))
+        if call_d is not None or cov_f is not None or won_d is not None:
+            weeks.append({
+                "day": c_day,
+                "week_index": wk_idx,
+                "won": _r2(won_d),
+                "human_call": _r2(call_d),
+                "coverage_ratio": cov_f,
+            })
+
+    if not won_steps and not weeks:
+        return None
+    return {"fiscal_period": prev_fp, "won_steps": won_steps, "weeks": weeks}

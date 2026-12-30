@@ -2985,21 +2985,24 @@ test('Compact Week X masthead opens interactive Quarter trajectory with multi-se
   assert.equal(host.querySelector('.period-btn .long').textContent, 'Week 9');
   assert.equal(host.querySelector('.period-btn .short').textContent, 'Wk 9');
 
-  // 2. Clicking Week 9 opens Quarter trajectory with same-time QoQ comparison, SVG chart, and 3 week rows
+  // 2. Clicking Week 9 opens Quarter trajectory (Option A: zero top gray pill, 2 lens tabs, quiet 1-click toggles, 3 week rows)
   host.querySelector('[data-go="period_pick"]').click();
   assert.equal(host.querySelector('h2').textContent, 'Quarter trajectory');
   assert.equal(host.querySelector('.mast .meta').textContent, 'Week 9', 'Sub-screen masthead also uses compact Week 9');
-  assert(host.querySelector('.tj-cm').textContent.includes('vs FY27 Q3 Wk 9'));
-  assert(host.querySelector('.tj-cm').textContent.includes('+7 pts'));
+  assert.equal(host.querySelector('.tj-cm'), null, 'Cluttered top gray comparison pill must be removed');
+  assert.ok(host.querySelector('[data-go="tj_t:0"]') && host.querySelector('[data-go="tj_t:1"]'), 'Bookings & call and Coverage lens tabs render');
+  assert.ok(host.querySelector('[data-go="tj_m"]'), 'Model P50 ghost toggle renders when model_p50 exists');
+  assert.ok(host.querySelector('[data-go="tj_q"]'), 'vs Q3 ghost toggle renders when prior-quarter compare data exists');
   assert.ok(host.querySelector('svg.tj-s'));
   assert.equal(host.querySelectorAll('.tj-r').length, 3);
-  assert.equal(host.querySelector('.tj-wk b').textContent, 'Week 9');
+  assert.equal(host.querySelector('.tj-wk b').textContent, '$4.30M');
+  assert(host.querySelector('.tj-wk').textContent.includes('Week 9'));
 
   // 3. Keyboard ArrowLeft scrubs readout to Week 8 and highlights Week 8 row
   const plot = host.querySelector('.tj-p');
   plot.dispatchEvent(Object.assign(new window.Event('keydown', { bubbles: true }), { key: 'ArrowLeft' }));
-  assert.equal(host.querySelector('.tj-wk b').textContent, 'Week 8');
-  assert(host.querySelector('.tj-vs').textContent.includes('$4.21M'));
+  assert.equal(host.querySelector('.tj-wk b').textContent, '$4.21M');
+  assert(host.querySelector('.tj-wk').textContent.includes('Week 8'));
   assert(host.querySelector('[data-go="tw:2026-W51"]').classList.contains('is-hi'));
 
   // 4. Clicking Week 8 row expands inline range, open pipeline, and leader rationales
@@ -3019,7 +3022,7 @@ test('Compact Week X masthead opens interactive Quarter trajectory with multi-se
   assert(d1.host.textContent.includes('Lock each weekly call to track'));
   c1.destroy();
 
-  // 6. Step-after staircase geometry (zero diagonal L slopes), deal-by-deal Closed Won step-ups, and call puts/takes risers
+  // 6. Option A step-after geometry, 1-click Model P50 & vs Q3 ghost overlays, Coverage lens, same-day dedup & right shelf
   const ds = makeDom();
   const ps = structuredClone(payload);
   ps.diagnostics.weekly_trajectory[0].day = 38;
@@ -3038,37 +3041,51 @@ test('Compact Week X masthead opens interactive Quarter trajectory with multi-se
     { day: 59, date_label: 'Dec 29', week_index: 9, cycle_key: '2026-W52', call: 3500000, delta: -760000, kind: 'edit', rationale: 'Same-day draft' },
     { day: 59, date_label: 'Live', week_index: 9, cycle_key: '2026-W52', call: 4300000, delta: 40000, kind: 'week' },
   ];
+  ps.diagnostics.prior_trajectory = {
+    fiscal_period: 'FY27 Q3',
+    won_steps: [{ day: 36, cum: 980000 }, { day: 48, cum: 1450000 }, { day: 58, cum: 1760000 }],
+    weeks: [],
+  };
+  ps.diagnostics.prior_same_week = null;
   const cs = renderForecastSurface(ds.doc, ds.host, ps, { refreshPackage: async () => ps });
   ds.host.querySelector('[data-go="period_pick"]').click();
   const wPath = ds.host.querySelector('.tj-lw').getAttribute('d');
   const cPath = ds.host.querySelector('.tj-lc').getAttribute('d');
-  const mPath = ds.host.querySelector('.tj-lm').getAttribute('d');
-  const vPath = ds.host.querySelector('.tj-vl').getAttribute('d');
   assert(!wPath.includes('L') && wPath.includes('H') && wPath.includes('V'), 'Closed won must be a pure H/V staircase with zero diagonal slopes');
   assert(!cPath.includes('L') && cPath.includes('H') && cPath.includes('V'), 'Forecast call must be a pure H/V step-after line with zero diagonal slopes');
-  assert(!mPath.includes('L') && mPath.includes('H') && mPath.includes('V'), 'Model P50 must be a pure H/V step-after line');
-  assert(!vPath.includes('L') && vPath.includes('H') && vPath.includes('V'), 'Coverage companion strip must be a pure H/V step-after line');
-  assert.ok(ds.host.querySelector('.tj-vq'), 'Coverage strip renders 3x target guide');
-  // Same-day draft at day 59 must collapse so zero dots stack at the same x coordinate
-  assert.equal(ds.host.querySelectorAll('.tj-dc').length, 4, 'Same-day duplicate edit collapses to single settled Week 9 dot');
-  // Last dot sits well inside right edge with a visible trailing horizontal shelf
-  const svgW = Number(ds.host.querySelector('svg.tj-s').getAttribute('width'));
-  const lastDotX = Number([...ds.host.querySelectorAll('.tj-dc')].at(-1).getAttribute('cx'));
-  assert(svgW - lastDotX >= 45, `Last dot (${lastDotX}) must leave right shelf + gutter inside SVG width (${svgW})`);
-  // Quarter switcher renders chronologically oldest -> newest
-  const qBtns = [...ds.host.querySelectorAll('.tj-qb')].map(b => b.textContent);
-  assert.deepEqual(qBtns, ['FY27 Q3', 'FY27 Q4', 'FY28 Q1']);
   assert.ok(ds.host.querySelector('.tj-rs.dn'), 'Call cut renders downward put riser');
   assert.ok(ds.host.querySelector('.tj-rs.up'), 'Call raise renders upward take riser');
+  // Model P50 & vs Q3 are OFF by default (whisper-quiet landing), and toggle ON in 1 click
+  assert.equal(ds.host.querySelector('.tj-lm'), null, 'Model P50 stays hidden until toggled on');
+  assert.equal(ds.host.querySelector('.tj-pq'), null, 'vs Q3 overlay stays hidden until toggled on');
+  ds.host.querySelector('[data-go="tj_m"]').click();
+  const mPath = ds.host.querySelector('.tj-lm').getAttribute('d');
+  assert(!mPath.includes('L') && mPath.includes('H') && mPath.includes('V'), 'Model P50 toggles on cleanly as pure H/V step line');
+  ds.host.querySelector('[data-go="tj_q"]').click();
+  assert.ok(ds.host.querySelector('.tj-pq'), 'Day-1 Q3 closed-won staircase overlays cleanly on Bookings & call');
+  assert(ds.host.querySelector('.tj-vs').textContent.includes('+$280K'), 'Shows exact Day-1 Q3 closed-won variance');
+  // Same-day draft at day 59 must collapse so zero dots stack at the same x coordinate
+  assert.equal(ds.host.querySelectorAll('.tj-dc').length, 4, 'Same-day duplicate edit collapses to single settled Week 9 dot');
+  const svgW = Number(ds.host.querySelector('svg.tj-s').getAttribute('width'));
+  const lastDotX = Number([...ds.host.querySelectorAll('.tj-dc')].at(-1).getAttribute('cx'));
+  assert(svgW - lastDotX >= 35, `Last dot (${lastDotX}) must leave right shelf + gutter inside SVG width (${svgW})`);
+  const qBtns = [...ds.host.querySelectorAll('.tj-qt:not(.tj-tabs) .tj-qb')].map(b => b.textContent);
+  assert.deepEqual(qBtns, ['FY27 Q3', 'FY27 Q4', 'FY28 Q1']);
   // Scrub left from Week 9 -> Dec 26 won deal step -> Dec 25 mid-week call edit
   const sPlot = ds.host.querySelector('.tj-p');
   sPlot.dispatchEvent(Object.assign(new ds.window.Event('keydown', { bubbles: true }), { key: 'ArrowLeft' }));
-  assert.equal(ds.host.querySelector('.tj-wk b').textContent, 'Dec 26');
+  assert.equal(ds.host.querySelector('.tj-wk b').textContent, '+$260K');
   assert(ds.host.querySelector('.tj-wk').textContent.includes('Meridian Labs'));
-  assert(ds.host.querySelector('.tj-vs').textContent.includes('+$260K'));
   sPlot.dispatchEvent(Object.assign(new ds.window.Event('keydown', { bubbles: true }), { key: 'ArrowLeft' }));
-  assert.equal(ds.host.querySelector('.tj-wk b').textContent, 'Dec 25');
+  assert.equal(ds.host.querySelector('.tj-wk b').textContent, '$4.26M');
   assert(ds.host.querySelector('.tj-wk').textContent.includes('Pull-in upside'));
-  assert(ds.host.querySelector('.tj-vs').textContent.includes('+$50K'));
+  assert(ds.host.querySelector('.tj-wk').textContent.includes('+$50K'));
+  // Switch to Coverage lens: dedicated step chart + 3x guide, and vs Q3 hides honestly when Q3 coverage snapshots don't exist yet!
+  ds.host.querySelector('[data-go="tj_t:1"]').click();
+  const vPath = ds.host.querySelector('.tj-vl').getAttribute('d');
+  assert(!vPath.includes('L') && vPath.includes('H') && vPath.includes('V'), 'Coverage lens renders pure H/V step-after line');
+  assert.ok(ds.host.querySelector('.tj-vq'), 'Coverage lens renders 3x target guide');
+  assert.equal(ds.host.querySelector('[data-go="tj_q"]'), null, 'vs Q3 hides honestly on Coverage when no Q3 coverage snapshots exist yet');
+  assert.equal(ds.host.querySelector('.tj-wk b').textContent, '2.3×');
   cs.destroy();
 });

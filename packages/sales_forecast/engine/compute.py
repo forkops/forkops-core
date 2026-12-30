@@ -39,6 +39,7 @@ from .orchestrator import (
     build_agenda_queue,
     build_call_decisions_ledger,
     build_deal_inspection_docket,
+    build_prior_trajectory,
     build_trailing_accuracy_panel,
     build_trajectory_steps,
     build_weekly_trajectory,
@@ -640,6 +641,18 @@ def _compute_sales_forecast_inner(
         tz_name=str(call_brief["timezone"] or ""),
         primary_call_category=str(call_brief["primary_call_category"] or primary_cat),
     )
+    prior_trajectory = build_prior_trajectory(
+        deals=deals,
+        cycles=raw_cycles,
+        submissions=enriched_subs,
+        root_node_keys=root_node_keys,
+        fiscal_period=fiscal_period,
+        fy_start_month=fy_start_month,
+        is_org_scope=not bool(row_scope),
+        tz=tz_obj,
+        tz_name=str(call_brief["timezone"] or ""),
+        primary_call_category=str(call_brief["primary_call_category"] or primary_cat),
+    )
 
     h_call = _dec(call_brief["human_call"])
     empty_workspace = bool(hf_diag.get("empty_workspace")) and len(docket) == 0
@@ -782,6 +795,7 @@ def _compute_sales_forecast_inner(
             "weekly_trajectory": weekly_trajectory,
             "won_steps": won_steps,
             "call_steps": call_steps,
+            "prior_trajectory": prior_trajectory,
             "prior_same_week": prior_same_week,
             "actor_claude_thread_url": hf_diag.get("actor_claude_thread_url"),
             "actor_checkin_url": hf_diag.get("actor_checkin_url"),

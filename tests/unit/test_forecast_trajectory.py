@@ -16,6 +16,7 @@ from forkops_core.time import resolve_zone
 
 _orchestrator = import_official_engine("sales_forecast", "orchestrator")
 _compute = import_official_engine("sales_forecast", "compute")
+build_prior_trajectory = _orchestrator.build_prior_trajectory
 build_trajectory_steps = _orchestrator.build_trajectory_steps
 build_weekly_trajectory = _orchestrator.build_weekly_trajectory
 compute_sales_forecast = _compute.compute_sales_forecast
@@ -348,3 +349,24 @@ def test_build_trajectory_steps_captures_deal_step_ups_and_midweek_call_puts_tak
         ("edit", 4550000.0, -80000.0),
         ("week", 4430000.0, -120000.0),
     ]
+
+    # Day-1 prior-quarter trajectory works from HubSpot closed-won deals even with zero Q3 locked cycles
+    q3_deals = [
+        {"hubspot_id": "q3-1", "dealname": "Q3 Early", "dealstage": "closedwon", "amount": Decimal("210000"), "closedate": "2026-08-18"},
+        {"hubspot_id": "q3-2", "dealname": "Q3 Mid", "dealstage": "closedwon", "amount": Decimal("340000"), "closedate": "2026-09-22"},
+    ]
+    pt = build_prior_trajectory(
+        deals=q3_deals,
+        cycles=[],
+        submissions=[],
+        root_node_keys={"cro"},
+        fiscal_period="FY27 Q4",
+        fy_start_month=2,
+        is_org_scope=True,
+        tz=tz,
+        tz_name="America/Chicago",
+    )
+    assert pt is not None
+    assert pt["fiscal_period"] == "FY27 Q3"
+    assert pt["won_steps"] == [{"day": 18, "cum": 210000.0}, {"day": 53, "cum": 550000.0}]
+    assert pt["weeks"] == []
