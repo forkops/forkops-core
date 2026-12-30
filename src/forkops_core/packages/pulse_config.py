@@ -189,7 +189,7 @@ LEGACY_TOP_LEVEL_KEYS: frozenset[str] = frozenset({
     "stage_weights_query",
 })
 
-ALL_RECOGNIZED_TOP_KEYS: frozenset[str] = CANONICAL_SECTIONS | LEGACY_TOP_LEVEL_KEYS
+ALL_RECOGNIZED_TOP_KEYS: frozenset[str] = CANONICAL_SECTIONS | LEGACY_TOP_LEVEL_KEYS | frozenset({"slots"})
 
 REVENUE_PULSE_DEFAULT_CONFIG: dict[str, Any] = {
     "pacing": {
