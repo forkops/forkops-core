@@ -122,6 +122,7 @@ def test_all_abi_views_have_security_barrier_and_reader_cannot_touch_public(pg_c
     # forkops_package_reader must be denied direct SELECT on public.* and forkops_internal.* tables.
     for schema_name, table in (
         ("public", "workspaces"),
+        ("public", "workspace_rulebook_versions"),
         ("public", "deals"),
         ("public", "deal_versions"),
         ("public", "goal_version_rows"),

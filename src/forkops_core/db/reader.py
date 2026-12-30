@@ -21,6 +21,7 @@ class QueryError(ValueError):
 ALLOWED_READ_TABLES: frozenset[str] = frozenset({
     "workspaces",
     "workspace_semantic_profile",
+    "workspace_rulebook_versions",
     "workspace_field_catalog",
     "snapshots",
     "snapshot_deals",
