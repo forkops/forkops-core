@@ -1180,8 +1180,16 @@ def compute_call_signals(
     as_of: str | None = None,
     sql_hook_results: Mapping[str, Any] | None = None,
     precomputed_hf: Mapping[str, Any] | None = None,
+    rules: Sequence[Any] | None = None,
+    slots: Mapping[str, Any] | None = None,
+    slot_results: Mapping[str, Any] | None = None,
+    rulebook: Mapping[str, Any] | None = None,
+    customizations: Any = None,
+    effective_category_by_id: Mapping[str, str] | None = None,
+    probs_by_id: Mapping[str, Decimal] | None = None,
+    step_collector: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Compute dollar-ranked inspection signals, per-deal flags, and rep matrix for forecast_call@v1."""
+    """Compute dollar-ranked inspection signals, per-deal flags, and rep matrix for sales_forecast@v1."""
     from datetime import datetime
 
     from forkops_core.packages.engine_helpers import (
@@ -1193,9 +1201,15 @@ def compute_call_signals(
     )
     from forkops_core.time import resolve_zone, use_workspace_timezone
 
-    from ...sales_analytics.engine import formatters as fmt
     from .human import compute_human_forecast
     from .models import extract_deal_history_signals
+    from .steps import (
+        apply_amount_step,
+        apply_risk_flags_step,
+        apply_scope_step,
+        currency_symbol,
+        extract_forecast_customizations,
+    )
 
     ws_tz = workspace_timezone(reader)
     with use_workspace_timezone(ws_tz):
@@ -1215,8 +1229,20 @@ def compute_call_signals(
             resolve_zone=resolve_zone,
             compute_human_forecast=compute_human_forecast,
             extract_deal_history_signals=extract_deal_history_signals,
-            fmt=fmt,
+            currency_symbol_fn=currency_symbol,
             datetime_cls=datetime,
+            rules=rules,
+            slots=slots,
+            slot_results=slot_results,
+            rulebook=rulebook,
+            customizations=customizations,
+            effective_category_by_id=effective_category_by_id,
+            probs_by_id=probs_by_id,
+            step_collector=step_collector,
+            extract_customizations_fn=extract_forecast_customizations,
+            apply_scope_step_fn=apply_scope_step,
+            apply_amount_step_fn=apply_amount_step,
+            apply_risk_flags_step_fn=apply_risk_flags_step,
         )
 
 
@@ -1237,14 +1263,26 @@ def _compute_call_signals_inner(
     resolve_zone,
     compute_human_forecast,
     extract_deal_history_signals,
-    fmt,
+    currency_symbol_fn,
     datetime_cls,
+    rules: Sequence[Any] | None = None,
+    slots: Mapping[str, Any] | None = None,
+    slot_results: Mapping[str, Any] | None = None,
+    rulebook: Mapping[str, Any] | None = None,
+    customizations: Any = None,
+    effective_category_by_id: Mapping[str, str] | None = None,
+    probs_by_id: Mapping[str, Decimal] | None = None,
+    step_collector: dict[str, Any] | None = None,
+    extract_customizations_fn=None,
+    apply_scope_step_fn=None,
+    apply_amount_step_fn=None,
+    apply_risk_flags_step_fn=None,
 ) -> dict[str, Any]:
     cfg = {**_SIGNAL_DEFAULT_CONFIG, **(dict(config) if isinstance(config, Mapping) else {})}
     profile = load_engine_semantic_profile(reader)
     fy_start_month = int(profile.get("fiscal_year_start_month") or DEFAULT_FY_START_MONTH)
     currency_code = profile.get("currency_code")
-    sym = fmt.currency_symbol(currency_code)
+    sym = currency_symbol_fn(currency_code)
 
     state = {r["key"]: r["value"] for r in reader.rows("sync_state")}
     default_pipeline_id = profile.get("default_pipeline_id") or state.get("hubspot.pipeline_id")
@@ -1282,18 +1320,88 @@ def _compute_call_signals_inner(
         else ["segment", "dealtype", "company_industry", "company_state_code"]
     )
 
+    actor_obj = getattr(reader, "actor", None)
+    actor_role_sig = str(
+        getattr(reader, "actor_role", None) or getattr(actor_obj, "actor_role", None) or "owner"
+    ).strip().lower()
+    cust = customizations or (
+        extract_customizations_fn(
+            reader,
+            config=cfg,
+            profile=profile,
+            as_of_date=as_of_date,
+            rules=rules,
+            slots=slots,
+            slot_results=slot_results,
+            sql_hook_results=sql_hook_results,
+            rulebook=rulebook,
+            is_owner=(actor_role_sig == "owner"),
+        )
+        if extract_customizations_fn is not None
+        else None
+    )
+
     raw_allowed_ids = (sql_hook_results or {}).get("allowed_deal_ids") if isinstance(sql_hook_results, Mapping) else None
     allowed_deal_ids = frozenset(str(x) for x in raw_allowed_ids) if raw_allowed_ids is not None else None
 
+    companies_by_id: dict[str, Mapping[str, Any]] = {}
+    try:
+        for c in reader.rows("companies"):
+            if c.get("hubspot_id"):
+                companies_by_id[str(c["hubspot_id"])] = c
+    except Exception:
+        pass
+
+    raw_deals_all = list(reader.rows("deals"))
     deals = project_engine_deals(
-        list(reader.rows("deals")),
+        raw_deals_all,
         reader=reader,
         profile=profile,
         selected_pipeline=selected_pipeline,
         config=cfg,
         row_scope=row_scope,
-        allowed_deal_ids=allowed_deal_ids,
+        allowed_deal_ids=None if cust is not None else allowed_deal_ids,
     )
+    if cust is not None and apply_scope_step_fn is not None and apply_amount_step_fn is not None:
+        raw_for_scope = (
+            project_engine_deals(
+                raw_deals_all,
+                reader=reader,
+                profile=profile,
+                selected_pipeline=None,
+                config={},
+                row_scope=row_scope,
+                allowed_deal_ids=None,
+            )
+            if (cust.slot_for_step("scope") or cust.rules_for_step("scope"))
+            else deals
+        )
+        scope_res_sig = apply_scope_step_fn(
+            raw_tenant_deals=raw_for_scope,
+            baseline_deals=deals,
+            customizations=cust,
+            companies_by_id=companies_by_id,
+            row_scope=row_scope,
+            selected_pipeline=selected_pipeline,
+            as_of_date=as_of_date,
+        )
+        amt_res_sig = apply_amount_step_fn(
+            scope_res_sig.scoped_deals,
+            customizations=cust,
+            companies_by_id=companies_by_id,
+            as_of_date=as_of_date,
+            q_end=q_end,
+            current_quarter_only=bool(cfg.get("current_quarter_only", True)),
+        )
+        deals = amt_res_sig.deals
+
+    if effective_category_by_id:
+        deals = [
+            {**d, "forecast_category": effective_category_by_id[str(d.get("hubspot_id") or "")]}
+            if str(d.get("hubspot_id") or "") in effective_category_by_id
+            else d
+            for d in deals
+        ]
     deals_by_id = {str(d.get("hubspot_id") or ""): d for d in deals if d.get("hubspot_id") not in (None, "")}
 
     owner_labels: dict[str, str] = {}
@@ -1308,14 +1416,6 @@ def _compute_call_signals_inner(
         em = str(d.get("owner_email") or "").strip().lower()
         if em and em not in owner_labels:
             owner_labels[em] = str(d.get("owner_name") or em)
-
-    companies_by_id: dict[str, Mapping[str, Any]] = {}
-    try:
-        for c in reader.rows("companies"):
-            if c.get("hubspot_id"):
-                companies_by_id[str(c["hubspot_id"])] = c
-    except Exception:
-        pass
 
     stage_map, late_stage_names = _load_stage_map_and_late_stages(reader, state, selected_pipeline)
     try:
@@ -1544,6 +1644,32 @@ def _compute_call_signals_inner(
         all_plays.extend(cp)
         all_deals.extend(cd)
 
+    # Step 7 (`risk_flags` — alerts only, NEVER alters forecast dollars)
+    custom_risk_flags_by_deal: dict[str, list[dict[str, Any]]] = {}
+    risk_flag_impacts: list[Any] = []
+    if cust is not None and apply_risk_flags_step_fn is not None:
+        rf_res = apply_risk_flags_step_fn(
+            open_in_q_deals,
+            customizations=cust,
+            companies_by_id=companies_by_id,
+            history_signals=signals,
+            as_of_date=as_of_date,
+            owner_labels=owner_labels,
+            row_scope=row_scope,
+            probs_by_id=probs_by_id,
+            categories_by_id=effective_category_by_id,
+        )
+        all_plays.extend(rf_res.custom_plays)
+        all_deals.extend(rf_res.custom_play_deals)
+        custom_risk_flags_by_deal = rf_res.flags_by_deal
+        risk_flag_impacts = rf_res.impacts
+
+    if step_collector is not None:
+        step_collector.update({
+            "custom_risk_flags_by_deal": custom_risk_flags_by_deal,
+            "risk_flag_impacts": risk_flag_impacts,
+        })
+
     ranked = rank_plays(all_plays)
     play_rank_idx = {str(p["play_id"]): i for i, p in enumerate(ranked)}
     sorted_deals = sorted(
@@ -1563,4 +1689,6 @@ def _compute_call_signals_inner(
         "ranked_plays": ranked,
         "play_deals": sorted_deals,
         "rep_play_matrix": rep_matrix,
+        "custom_risk_flags_by_deal": custom_risk_flags_by_deal,
+        "risk_flag_impacts": risk_flag_impacts,
     }

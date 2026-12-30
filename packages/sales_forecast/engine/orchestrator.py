@@ -14,6 +14,7 @@ from forkops_core.time import DEFAULT_FY_START_MONTH, period_bounds
 from ._history import _deal_state_as_of
 from .cadence import parse_timestamp
 from .rollup import _dec_opt, _submission_primary_call
+from .steps import order_deal_trace
 
 ZERO = Decimal("0")
 TWO_DP = Decimal("0.01")
@@ -512,6 +513,9 @@ def build_deal_inspection_docket(
     min_docket_deal_amount: Decimal,
     max_docket_deals: int,
     portal_id: str | None = None,
+    deal_traces: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
+    effective_categories: Mapping[str, str] | None = None,
+    custom_risk_flags_by_deal: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
 ) -> list[dict[str, Any]]:
     pid = str(portal_id or "").strip()
     ml_by_id = {str(r.get("hubspot_id") or ""): r for r in ml_deal_predictions}
@@ -569,6 +573,17 @@ def build_deal_inspection_docket(
             or "Verify buyer mutual action plan and confirm forecast category."
         )
 
+        eff_cat = (
+            effective_categories[hid]
+            if effective_categories is not None and hid in effective_categories
+            else str(d.get("forecast_category") or "pipeline")
+        )
+        raw_trace = (deal_traces or {}).get(hid)
+        if raw_trace is None:
+            raw_trace = ml.get("calculation_trace")
+        calc_trace = order_deal_trace(raw_trace)
+        custom_flags = list((custom_risk_flags_by_deal or {}).get(hid) or ())
+
         row = {
             "docket_rank": 0,
             "hubspot_id": hid,
@@ -578,7 +593,7 @@ def build_deal_inspection_docket(
             "dealstage": str(d.get("dealstage") or "Open"),
             "amount": _r2(amt) or 0.0,
             "close_date": cd.isoformat() if cd else None,
-            "hubspot_category": str(d.get("forecast_category") or "pipeline"),
+            "hubspot_category": eff_cat,
             "human_category": str(verdict.get("category") or "") or None,
             "human_verdict_note": str(verdict.get("note") or "") or None,
             "win_probability_pct": ml.get("win_probability_pct"),
@@ -603,6 +618,8 @@ def build_deal_inspection_docket(
                 if pid and hid.isdigit()
                 else None
             ),
+            "calculation_trace": calc_trace,
+            **({"custom_risk_flags": custom_flags} if custom_flags else {}),
         }
         candidates.append((urgency, amt, hid, row))
 

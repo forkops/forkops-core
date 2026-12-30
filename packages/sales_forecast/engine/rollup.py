@@ -180,6 +180,7 @@ def compute_node_bottom_up_totals(
     fy_start_month: int,
     hubspot_category_map: Mapping[str, Any],
     hierarchy_goals: Mapping[str, Decimal] | None = None,
+    effective_category_by_id: Mapping[str, str] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Compute exact Decimal QTD closed-won, HubSpot bottom-up buckets, and non-double-counting node quotas."""
     _, q_end = period_bounds(fiscal_period, fy_start_month=fy_start_month)
@@ -236,7 +237,10 @@ def compute_node_bottom_up_totals(
                 hid = str(d.get("hubspot_id") or "")
                 if hid:
                     deal_ids.append(hid)
-                cat = _map_hubspot_category(d.get("forecast_category"), hubspot_category_map)
+                if effective_category_by_id is not None and hid in effective_category_by_id:
+                    cat = effective_category_by_id[hid]
+                else:
+                    cat = _map_hubspot_category(d.get("forecast_category"), hubspot_category_map)
                 if cat == "commit":
                     open_commit += amt
                     open_most_likely += amt

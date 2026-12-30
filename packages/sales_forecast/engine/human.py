@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from contextlib import nullcontext
 from datetime import datetime, time, timedelta
 from decimal import Decimal
@@ -16,8 +16,10 @@ from forkops_core.packages.engine_helpers import (
     is_history_syncing,
     is_real_pg_connection,
     load_active_goals_for_period,
+    load_deal_history_stream,
     load_effective_goals_bundle,
     load_engine_semantic_profile,
+    load_stage_label_map,
     project_engine_deals,
     stage_class,
     to_date,
@@ -27,7 +29,6 @@ from forkops_core.packages.engine_helpers import (
 from forkops_core.packages.semantic_profile import DEFAULT_REVENUE_FIELD
 from forkops_core.time import DEFAULT_FY_START_MONTH, period_bounds, use_workspace_timezone
 
-from ...sales_analytics.engine import formatters as fmt
 from .accuracy import compute_forecast_accuracy
 from .cadence import (
     build_schedule_layers,
@@ -44,6 +45,7 @@ from .hierarchy import (
     resolve_claude_checkin_url,
 )
 from .ml import compute_ml_forecast
+from .models import extract_deal_history_signals
 from .rollup import (
     compute_hierarchy_rollup,
     compute_node_bottom_up_totals,
@@ -51,6 +53,16 @@ from .rollup import (
     extract_model_p50_by_owner,
     normalize_primary_category,
     resolve_category_labels,
+)
+from .steps import (
+    ForecastCustomizations,
+    apply_amount_step,
+    apply_forecast_category_step,
+    apply_rollup_step,
+    apply_scope_step,
+    currency_symbol,
+    extract_forecast_customizations,
+    order_deal_trace,
 )
 from .views import HUMAN_FORECAST_DEFAULT_CONFIG
 
@@ -294,6 +306,12 @@ def compute_human_forecast(
     sql_hook_results: Mapping[str, Any] | None = None,
     precomputed_ml: Mapping[str, Any] | None = None,
     precomputed_store: tuple[Any, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]] | None = None,
+    rules: Sequence[Any] | None = None,
+    slots: Mapping[str, Any] | None = None,
+    slot_results: Mapping[str, Any] | None = None,
+    rulebook: Mapping[str, Any] | None = None,
+    customizations: ForecastCustomizations | None = None,
+    step_collector: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compute Clari-like arbitrary N-layer human forecast roll-up, WoW bridge, Human-vs-Model, and accuracy."""
     cache_cm = reader.cached_reads() if hasattr(reader, "cached_reads") else nullcontext()
@@ -310,6 +328,12 @@ def compute_human_forecast(
                 sql_hook_results=sql_hook_results,
                 precomputed_ml=precomputed_ml,
                 precomputed_store=precomputed_store,
+                rules=rules,
+                slots=slots,
+                slot_results=slot_results,
+                rulebook=rulebook,
+                customizations=customizations,
+                step_collector=step_collector,
             )
 
 
@@ -324,13 +348,19 @@ def _compute_human_forecast_inner(
     sql_hook_results: Mapping[str, Any] | None = None,
     precomputed_ml: Mapping[str, Any] | None = None,
     precomputed_store: tuple[Any, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]] | None = None,
+    rules: Sequence[Any] | None = None,
+    slots: Mapping[str, Any] | None = None,
+    slot_results: Mapping[str, Any] | None = None,
+    rulebook: Mapping[str, Any] | None = None,
+    customizations: ForecastCustomizations | None = None,
+    step_collector: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     cfg = {**HUMAN_FORECAST_DEFAULT_CONFIG, **(dict(config) if isinstance(config, Mapping) else {})}
     profile = load_engine_semantic_profile(reader)
     fy_start_month = int(profile.get("fiscal_year_start_month") or DEFAULT_FY_START_MONTH)
     rev_field = str(profile.get("revenue_field") or DEFAULT_REVENUE_FIELD)
     currency_code = profile.get("currency_code")
-    sym = fmt.currency_symbol(currency_code)
+    sym = currency_symbol(currency_code)
 
     state = {r["key"]: r["value"] for r in reader.rows("sync_state")}
     portal_id = str(state.get("hubspot.portal_id") or "").strip()
@@ -409,8 +439,6 @@ def _compute_human_forecast_inner(
         or program.get("pipeline_id")
         or default_pipeline_id
     )
-    raw_allowed_ids = (sql_hook_results or {}).get("allowed_deal_ids") if isinstance(sql_hook_results, Mapping) else None
-    allowed_deal_ids = frozenset(str(x) for x in raw_allowed_ids) if raw_allowed_ids is not None else None
 
     # F-12: Non-owner callers (except synthetic FairHarbor demo showcase) with an empty
     # row_scope MUST NEVER enter org tier — mirror SQL `v_forecast_submissions` strictly by
@@ -447,15 +475,97 @@ def _compute_human_forecast_inner(
         ]
         effective_deal_scope = expand_row_scope_for_hierarchy(prepared_stored_nodes, effective_hierarchy_scope)
 
-    deals = project_engine_deals(
-        list(reader.rows("deals")),
+    cust = customizations or extract_forecast_customizations(
+        reader,
+        config=cfg,
+        profile=profile,
+        as_of_date=as_of_date,
+        rules=rules,
+        slots=slots,
+        slot_results=slot_results,
+        sql_hook_results=sql_hook_results,
+        rulebook=rulebook,
+        is_owner=is_owner,
+    )
+
+    companies_by_id: dict[str, Mapping[str, Any]] = {}
+    if cust.has_customizations:
+        try:
+            for c in reader.rows("companies"):
+                if c.get("hubspot_id"):
+                    companies_by_id[str(c["hubspot_id"])] = c
+        except Exception:
+            pass
+
+    raw_deals_all = list(reader.rows("deals"))
+    baseline_deals = project_engine_deals(
+        raw_deals_all,
         reader=reader,
         profile=profile,
         selected_pipeline=selected_pipeline,
         config=cfg,
         row_scope=effective_deal_scope,
-        allowed_deal_ids=allowed_deal_ids,
+        allowed_deal_ids=None,
     )
+    has_scope_or_amt_or_cat = bool(
+        cust.slot_for_step("scope")
+        or cust.rules_for_step("scope")
+        or cust.slot_for_step("amount")
+        or cust.rules_for_step("amount")
+        or cust.slot_for_step("forecast_category")
+        or cust.rules_for_step("forecast_category")
+    )
+    hf_history_signals = None
+    if has_scope_or_amt_or_cat:
+        try:
+            h_rows = load_deal_history_stream(reader, properties=("dealstage", "closedate", "amount"))
+            s_map = load_stage_label_map(reader, baseline_deals)
+            hf_history_signals = extract_deal_history_signals(
+                baseline_deals,
+                h_rows,
+                stage_map=s_map,
+                as_of_date=as_of_date,
+                fy_start_month=fy_start_month,
+            )
+        except Exception:
+            hf_history_signals = None
+
+    raw_for_scope = (
+        project_engine_deals(
+            raw_deals_all,
+            reader=reader,
+            profile=profile,
+            selected_pipeline=None,
+            config={},
+            row_scope=effective_deal_scope,
+            allowed_deal_ids=None,
+        )
+        if (cust.slot_for_step("scope") or cust.rules_for_step("scope"))
+        else baseline_deals
+    )
+    scope_res = apply_scope_step(
+        raw_tenant_deals=raw_for_scope,
+        baseline_deals=baseline_deals,
+        customizations=cust,
+        companies_by_id=companies_by_id,
+        row_scope=effective_deal_scope,
+        selected_pipeline=selected_pipeline,
+        history_signals=hf_history_signals,
+        as_of_date=as_of_date,
+    )
+    hf_trace_by_deal: dict[str, list[dict[str, Any]]] = {}
+    q_start_pre, q_end_pre = period_bounds(fiscal_period, fy_start_month=fy_start_month)
+    amt_res = apply_amount_step(
+        scope_res.scoped_deals,
+        customizations=cust,
+        companies_by_id=companies_by_id,
+        history_signals=hf_history_signals,
+        as_of_date=as_of_date,
+        q_end=q_end_pre,
+        current_quarter_only=bool(cfg.get("current_quarter_only", True)),
+        trace_by_deal=hf_trace_by_deal,
+    )
+    deals = amt_res.deals
     reps = list(reader.rows("reps"))
 
     if prepared_stored_nodes is not None:
@@ -637,6 +747,23 @@ def _compute_human_forecast_inner(
     explicit_team_goal = goals_bundle["team_goal"]
     hierarchy_goals = goals_bundle["hierarchy_goals"]
     hs_cat_map = program.get("hubspot_category_map") if isinstance(program.get("hubspot_category_map"), Mapping) else {}
+    # Step 3 (`forecast_category` — Human Track only; NEVER leaks into ML calibration!)
+    current_q_only_cat = bool(cfg.get("current_quarter_only", True))
+    open_for_cat = [
+        d for d in deals
+        if stage_class(d.get("dealstage")) == "open"
+        and (not current_q_only_cat or (cd := to_date(d.get("closedate"))) is None or cd <= q_end)
+    ]
+    cat_trace_by_deal: dict[str, list[dict[str, Any]]] = {}
+    cat_step_res = apply_forecast_category_step(
+        open_for_cat,
+        customizations=cust,
+        hubspot_category_map=hs_cat_map,
+        companies_by_id=companies_by_id,
+        history_signals=hf_history_signals,
+        as_of_date=as_of_date,
+        trace_by_deal=cat_trace_by_deal,
+    )
     bottom_up = compute_node_bottom_up_totals(
         deals=deals,
         quotas_by_email=quotas_by_email,
@@ -645,6 +772,7 @@ def _compute_human_forecast_inner(
         fy_start_month=fy_start_month,
         hubspot_category_map=hs_cat_map,
         hierarchy_goals=hierarchy_goals,
+        effective_category_by_id=cat_step_res.effective_category_by_id,
     )
 
     if precomputed_ml is not None:
@@ -682,6 +810,7 @@ def _compute_human_forecast_inner(
             row_scope=effective_deal_scope,
             as_of=as_of_date.isoformat(),
             sql_hook_results=sql_hook_results,
+            customizations=cust,
         )
     ml_status = str(ml_res.get("status") or "ok")
     ml_available = ml_status == "ok"
@@ -716,6 +845,32 @@ def _compute_human_forecast_inner(
         ml_available=ml_available,
         ml_exact_landing=ml_exact_landing,
     )
+
+    # Step 4 (`rollup` — Human Forecast Track: SQL slot + YAML `haircut_pct`/`bias_adjust`)
+    rollup_step_res = apply_rollup_step(
+        hierarchy_rows=rollup_res["hierarchy_rows"],
+        human_vs_model_rows=rollup_res["human_vs_model_rows"],
+        totals=rollup_res["totals"],
+        nodes=scoped_nodes,
+        primary_call_category=str(program.get("primary_call_category") or "most_likely"),
+        variance_gap_threshold_pct=variance_thresh,
+        customizations=cust,
+    )
+    rollup_res = {
+        **rollup_res,
+        "hierarchy_rows": rollup_step_res.hierarchy_rows,
+        "human_vs_model_rows": rollup_step_res.human_vs_model_rows,
+        "totals": rollup_step_res.totals,
+    }
+    if step_collector is not None:
+        step_collector.update({
+            "effective_category_by_id": cat_step_res.effective_category_by_id,
+            "category_traces": cat_trace_by_deal,
+            "category_impacts": cat_step_res.impacts,
+            "rollup_impacts": rollup_step_res.impacts,
+            "base_human_call": rollup_step_res.base_human_call,
+            "custom_human_call": rollup_step_res.custom_human_call,
+        })
 
     # Longitudinal forecast accuracy across completed locked quarters
     accuracy_res = compute_forecast_accuracy(
@@ -893,6 +1048,14 @@ def _compute_human_forecast_inner(
         cdate = to_date(d.get("closedate"))
         ml_row = ml_preds_by_id.get(hid, {})
         verdict = verdicts_by_deal.get(hid, {})
+        eff_cat = cat_step_res.effective_category_by_id.get(hid, str(d.get("forecast_category") or "pipeline"))
+        merged_trace_raw: list[Mapping[str, Any]] = []
+        if isinstance(ml_row.get("calculation_trace"), list) and ml_row["calculation_trace"]:
+            merged_trace_raw.extend(ml_row["calculation_trace"])
+        elif hid in hf_trace_by_deal:
+            merged_trace_raw.extend(hf_trace_by_deal[hid])
+        if hid in cat_trace_by_deal:
+            merged_trace_raw.extend(cat_trace_by_deal[hid])
         open_deals_rows.append({
             "hubspot_id": hid,
             "dealname": str(d.get("dealname") or hid),
@@ -902,7 +1065,7 @@ def _compute_human_forecast_inner(
             "close_date": cdate.isoformat() if cdate else None,
             "owner_email": em,
             "owner_name": oname,
-            "hubspot_category": str(d.get("forecast_category") or "pipeline"),
+            "hubspot_category": eff_cat,
             "human_category": str(verdict.get("category") or "") or None,
             "human_verdict_note": str(verdict.get("note") or "") or None,
             "win_probability_pct": ml_row.get("win_probability_pct"),
@@ -912,6 +1075,7 @@ def _compute_human_forecast_inner(
             "days_in_stage": ml_row.get("days_in_stage"),
             "primary_risk_reason": ml_row.get("primary_risk_reason"),
             "hubspot_url": _hubspot_deal_url(portal_id, hid),
+            "calculation_trace": order_deal_trace(merged_trace_raw),
         })
 
     tot = rollup_res["totals"]
@@ -1056,7 +1220,7 @@ def _compute_human_forecast_inner(
                     "owner_email", "owner_name", "hubspot_category", "human_category",
                     "human_verdict_note", "win_probability_pct", "expected_value",
                     "risk_flag", "slip_count", "days_in_stage", "primary_risk_reason",
-                    "hubspot_url",
+                    "hubspot_url", "calculation_trace",
                 ],
                 "rows": open_deals_rows,
                 "row_count": len(open_deals_rows),
