@@ -4,6 +4,15 @@ All notable changes to **ForkOps Core** (`forkops-core`) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.1] - 2026-12-30
+
+### Changed
+
+- **Minimal v1 Sales Forecast `⋯` Menu & Decoupled Team / Weekly Schedule (`ui/shared/forecast-surface.js`, `packages/sales_forecast/engine/notifications.py`, `ui/dist/*`)**
+  - Stripped the Sales Forecast `⋯` (`More`) menu down to 4 core items: **Weekly schedule**, **Team** (owners only; `Team roster` in demo), **Goals & quotas**, and **Refresh data** (live mode), removing the 10-item `Views` dump, `Workspace` group, `Field notes`, `Link Claude thread`, `Lock week X`, `Saved changes`, `Package settings`, `Customize view`, and section eyebrow headers while keeping all direct Home card drill-downs intact.
+  - Decoupled **Team** (`setup_team`) from **Weekly schedule** (`setup_schedule`) so Team saves directly (**Save team**, preserving existing schedule), Weekly schedule → **Edit** saves directly (**Save schedule**, preserving existing team) and **Cancel** returns to Weekly schedule, with fresh draft isolation between screens.
+  - Updated the unlinked reminder email tip in `packages/sales_forecast/engine/notifications.py` to remove the retired `More -> Link Claude thread` reference (`dist/forkops-app.js` at `486,608 B`, saving `1,084 B`).
+
 ## [1.9.0] - 2026-12-30
 
 ### Added & Changed (ForkOps 17 · M1–M3)
