@@ -4,6 +4,15 @@ All notable changes to **ForkOps Core** (`forkops-core`) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.2] - 2026-12-29
+
+### Fixed
+
+- **Quarter Trajectory Right-Edge Shelf & Same-Day Call Consolidation (`packages/sales_forecast/engine/orchestrator.py`, `ui/shared/forecast-surface.js`, `ui/dist/*`)**
+  - Consolidated intraday call revisions in `build_trajectory_steps()` to at most one end-of-day settled call per distinct calendar day strictly between weekly checkpoints, plus an `< 8px` frontend deduplication guard so multiple same-day forecast saves never pile up into overlapping circles.
+  - Added a dedicated right-hand active shelf (`xNow -> xEnd`) and right gutter (`pR = 26px`) so the latest week's put/take riser, Forecast plateau, purple Model P50 diamond + dashed shelf, Closed Won plateau, and Coverage plateau render cleanly inside the card with zero right-edge clipping.
+  - Moved the Coverage `3×` guide label directly to the right tip of the dashed `3×` line in the right gutter to prevent collisions with high coverage values, and ordered quarter switcher tabs chronologically left-to-right.
+
 ## [1.8.1] - 2026-12-29
 
 ### Changed & Improved
