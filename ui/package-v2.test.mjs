@@ -7547,10 +7547,12 @@ test('Core PR 4: Sales Forecast wires Goals button + Options menu with hierarchy
       },
     });
 
-    // Masthead Goals button opens drawer with active period, pipeline_id, metric, and engine package_name
-    const fcGoalsBtn = root.querySelector('.fo-fc .goals-toolbar-button');
-    assert.ok(fcGoalsBtn, `${engine} must render Goals button in masthead`);
-    fcGoalsBtn.click();
+    // Home masthead stays uncluttered (Goals lives in More menu) and opening Goals from More passes active period, pipeline_id, metric, and engine package_name
+    assert.equal(root.querySelector('.fo-fc .goals-toolbar-button'), null, `${engine} must not clutter Home masthead with a separate Goals button`);
+    root.querySelector('.fo-fc [data-go="options"]').click();
+    const optGoals0 = root.querySelector('.fo-fc [data-go="goals"]');
+    assert.ok(optGoals0, `${engine} Options menu must include Goals & quotas`);
+    optGoals0.click();
     await new Promise(r => setTimeout(r, 15));
     const req = calls.find(c => c.name === 'get_goals_drawer');
     assert.ok(req);
@@ -7566,10 +7568,9 @@ test('Core PR 4: Sales Forecast wires Goals button + Options menu with hierarchy
     document.dispatchEvent(Object.assign(new document.defaultView.Event('keydown', { bubbles: true, cancelable: true }), { key: 'Escape' }));
     assert.equal(root.classList.contains('is-open'), false);
 
-    // Options menu also exposes Goals & quotas and Save triggers Forecast Surface refresh
-    root.querySelector('.fo-fc [data-go="options"]').click();
+    // Re-opening Goals & quotas from Options menu and saving triggers Forecast Surface refresh
     const optGoals = root.querySelector('.fo-fc [data-go="goals"]');
-    assert.ok(optGoals, `${engine} Options menu must include Goals & quotas`);
+    assert.ok(optGoals, `${engine} Options menu must remain open after Escape closes drawer`);
     optGoals.click();
     await new Promise(r => setTimeout(r, 15));
     const inp = root.querySelector('.fo-gd .num.big');

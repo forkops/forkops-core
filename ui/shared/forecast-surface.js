@@ -541,7 +541,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         ? btn('period_pick', 'period-btn', al('View quarter trajectory'), S('long', m.wkL), S('short', m.wkS), ic(K_DWN))
         : FL(S(`${K_MT} long`, m.wkL), S(`${K_MT} short`, m.wkS))) : null;
       return D('mast between', D('flex flag', stamp(), ttl, per),
-        FL(m.due && btn(K_SC, 'time-link', al('View schedule'), D('flex deadline', ic('clock'), m.due)), canTeam() && btn(K_ST, 'time-link team-toolbar-button', al(m.demo ? 'View team roster' : 'Edit team'), 'Team'), openG && btn('goals', 'time-link goals-toolbar-button', al('Open goals'), 'Goals'), ib('options', 'More options', 'more')));
+        FL(m.due && btn(K_SC, 'time-link', al('View schedule'), D('flex deadline', ic('clock'), m.due)), ib('options', 'More options', 'more')));
     }
     return D('mast between', act(K_BK, stack.length ? stack[stack.length - 1][7] : LBL_SF, K_BK, K_BK),
       FL(m.wkL && S(K_MT, m.wkL), scr === K_MD && ib('options', 'More options', 'more'), ib(K_HM, 'Close', 'close')));
@@ -1041,6 +1041,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       const loSub = eSub(wr), hiSub = eSub(bs);
       const relP = v => (abs(v - cl) < 0.5 ? [`Matches ${lo(midL)}`, ''] : [$cs(v - cl), `vs ${lo(midL)}`]);
       const qRow = (lb, v, fb, fc = K_MT) => [lb, $c(v), hasQ ? qPair(v) : fb, '', hasQ ? qTone(v) : fc, hasQ];
+      const spW = max(0, bs - wr);
       prof = {
         [C]: qRow(callLbl, cl, gapP, hasM && gap >= 0 ? K_GD : K_MT),
         [LO]: qRow(loL, wr, relP(wr)),
@@ -1049,7 +1050,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         [K_MD]: [L_M50, hasM ? $c(n.p50) : DH, hasM ? (hasQ ? qPair(n.p50) : gapP) : ['', ''], hasM ? K_MD : K_MT, hasM && hasQ ? qTone(n.p50) : K_MT, hasM && hasQ],
         [K_WN]: ['Closed Won', $c(n.w), hasQ ? qPair(n.w, n.w < n.q ? 'to quota' : 'above quota') : ['Closed won QTD', ''], K_GD, K_GD, hasQ],
         [ND]: left >= 0 ? ['Still to close', $c(left), [$c(cl), 'forecast'], '', K_MT, false] : ['Won above forecast', $c(-left), [$c(cl), 'forecast'], K_GD, K_MT, false],
-        [K_RG]: ['Forecast range', `${$c(wr)}–${$c(bs)}`, [$c(max(0, bs - wr)), 'spread'], '', '', false],
+        [K_RG]: ['Forecast range', `${$c(wr)}–${$c(bs)}`, hasQ ? [`${asPct(wr)}–${asPct(bs)}`, `of quota · ${$c(spW)} spread`] : [$c(spW), cl > 0 ? `spread · ${rate(spW, cl)} of forecast` : 'spread'], '', '', false],
         [TM]: hasTeam ? ['Team sum', dTeam, abs(adj) >= 0.5 ? [$cs(adj), 'judgment'] : ['Matching team', ''], '', K_MT, false] : ['Model P10–P90', hasR ? `${$c(n.p10)}–${$c(n.p90)}` : DH, n.med != null ? ['Median', $c(n.med)] : ['', ''], K_MD, K_MT, false],
         [JG]: hasTeam ? ['Manager judgment', abs(adj) >= 0.5 ? $cs(adj) : 'Matching', [$c(pVal), `vs ${dTeam} sum`], tn, K_MT, false] : ['Forecast vs model', exGap, hasM ? [$c(cl), `vs ${$c(n.p50)}`] : ['', ''], tn, K_MT, false],
       };
@@ -1065,7 +1066,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       sp(plotEl, '--earned', hiD ? pc(n.w) : '0%'); clT(plotEl, 'empty', n.w <= 0); tailEl.hidden = left <= 0;
       for (const [k, v] of [[LO, wr], [HI, bs], [C, cl], ...(hasM ? [['ml', n.p50]] : []), ...(hasQ ? [['q', n.q]] : [])]) sp(plotEl, `--${k}`, pc(v));
       setL(benchEl, `Won ${$c(n.w)}, ${loL} ${$c(wr)}, ${midL} ${$c(cl)}, ${hiL} ${$c(bs)}${hasM ? `, P50 ${$c(n.p50)}` : ''}${hasQ ? `, Quota ${$c(n.q)}` : ''}.`);
-      setL(intEl, `Forecast range ${$c(wr)} to ${$c(bs)}, ${$c(max(0, bs - wr))} spread`);
+      setL(intEl, `Forecast range ${$c(wr)} to ${$c(bs)}, ${hasQ ? `${asPct(wr)} to ${asPct(bs)} of quota, ` : ''}${$c(spW)} spread`);
       setL(loMk, `${loL} ${$c(wr)}${loSub ? `, ${loSub}` : ''}`);
       setL(hiMk, `${hiL} ${$c(bs)}${hiSub ? `, ${hiSub}` : ''}`);
       setL(callMk, `${midL} ${$c(cl)}${defSub ? `, ${defSub}` : ''}`);
