@@ -34,6 +34,15 @@ from forkops_core.packages.compiler import (
     spec_to_dir,
 )
 from forkops_core.packages.errors import PackageError
+from forkops_core.packages.overrides import (
+    apply_spec_overrides,
+    compute_spec_overrides,
+    dump_overrides_yaml,
+    dump_rules_yaml,
+    has_meaningful_overrides,
+    load_overrides_yaml,
+    load_rules_yaml,
+)
 from forkops_core.packages.registry import OFFICIAL_PACKAGE_NAMES
 from forkops_core.packages.store import PackageStore
 from forkops_core.packages.verifier import compile_and_verify
@@ -116,6 +125,106 @@ def _scrubbed_package_test_env(base_env: dict[str, str] | None = None) -> dict[s
     return cleaned
 
 
+def _load_upstream_base_for_dir(target: Path, spec: dict[str, Any]) -> dict[str, Any] | None:
+    """Resolve upstream base spec for sparse override computation (cached `.forkops/upstream_base.yaml` or official)."""
+    cached = target / ".forkops" / "upstream_base.yaml"
+    if cached.is_file():
+        loaded = yaml.safe_load(cached.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            return loaded
+    ext = str(spec.get("extends") or spec.get("parent") or "").strip()
+    if ext:
+        slug = ext.split("@", 1)[0].strip()
+        if slug in OFFICIAL_PACKAGE_NAMES:
+            try:
+                from forkops_core.mcp.executor import load_official_spec
+
+                return load_official_spec(slug)
+            except Exception:
+                return None
+    return None
+
+
+def _write_sidecar_rules_and_overrides(
+    target: Path,
+    *,
+    spec: dict[str, Any],
+    overrides: dict[str, Any] | None = None,
+    upstream_spec: dict[str, Any] | None = None,
+) -> None:
+    """Write lossless `rules.yaml`, sparse `overrides.yaml`, and `.forkops/upstream_base.yaml`."""
+    rules_list = spec.get("rules")
+    rules_path = target / "rules.yaml"
+    if isinstance(rules_list, list) and rules_list:
+        rules_path.write_text(dump_rules_yaml(rules_list), encoding="utf-8")
+    elif rules_path.is_file():
+        rules_path.unlink()
+
+    resolved_base = upstream_spec
+    if resolved_base is None:
+        resolved_base = _load_upstream_base_for_dir(target, spec)
+    if resolved_base is not None:
+        meta_dir = target / ".forkops"
+        meta_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        (meta_dir / "upstream_base.yaml").write_text(
+            yaml.safe_dump(dict(resolved_base), sort_keys=False, allow_unicode=True),
+            encoding="utf-8",
+        )
+
+    eff_overrides = overrides
+    if eff_overrides is None and resolved_base is not None:
+        eff_overrides = compute_spec_overrides(resolved_base, spec)
+    ov_path = target / "overrides.yaml"
+    if isinstance(eff_overrides, dict) and (has_meaningful_overrides(eff_overrides) or eff_overrides.get("parent")):
+        ov_path.write_text(dump_overrides_yaml(eff_overrides), encoding="utf-8")
+    elif ov_path.is_file():
+        ov_path.unlink()
+
+
+def _hydrate_dir_spec_and_overrides(
+    target: Path,
+    compiled_spec: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """Reconcile on-disk `rules.yaml` and `overrides.yaml` with compiled spec before push/upgrade."""
+    spec = deepcopy(compiled_spec)
+    disk_rules = load_rules_yaml(target / "rules.yaml")
+    if disk_rules is not None and "rules" not in spec:
+        if disk_rules:
+            spec["rules"] = disk_rules
+
+    upstream_base = _load_upstream_base_for_dir(target, spec)
+    disk_overrides = load_overrides_yaml(target / "overrides.yaml")
+
+    if upstream_base is not None:
+        # Support sparse-override-only Git directories (where `overrides.yaml` carries the edits
+        # and config.yaml / rules.yaml / views/ were not duplicated on disk).
+        has_local_files = any(
+            (target / rel).exists() for rel in ("config.yaml", "rules.yaml", "queries", "views", "workflows")
+        )
+        if disk_overrides is not None and not has_local_files:
+            reconstructed = apply_spec_overrides(upstream_base, disk_overrides)
+            for k in ("title", "summary", "when_to_use", "extends", "parent"):
+                if k in spec and k not in (disk_overrides.get("meta_overrides") or {}):
+                    reconstructed[k] = spec[k]
+            spec = reconstructed
+            computed_overrides = compute_spec_overrides(upstream_base, spec)
+        else:
+            computed_overrides = compute_spec_overrides(upstream_base, spec)
+            # Preserve any explicit `rules_disabled` declared in overrides.yaml against Rulebook/upstream IDs
+            if isinstance(disk_overrides, dict) and disk_overrides.get("rules_disabled"):
+                merged_disabled = list(
+                    dict.fromkeys([
+                        *(computed_overrides.get("rules_disabled") or ()),
+                        *(str(r) for r in disk_overrides["rules_disabled"] if str(r).strip()),
+                    ])
+                )
+                if merged_disabled:
+                    computed_overrides["rules_disabled"] = merged_disabled
+        return spec, computed_overrides
+
+    return spec, disk_overrides
+
+
 def _write_clean_fork(
     *,
     upstream_slug: str,
@@ -177,12 +286,12 @@ def _write_clean_fork(
         agent_md=agent_md,
         requires=requires,
     )
-    # F-35: Persist the exact upstream spec snapshot at fork time for accurate 3-way `forkops upgrade` merges.
-    meta_dir = target / ".forkops"
-    meta_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    (meta_dir / "upstream_base.yaml").write_text(
-        yaml.safe_dump(dict(upstream_spec), sort_keys=False, allow_unicode=True),
-        encoding="utf-8",
+    # F-35 + M3: Persist exact upstream base snapshot + sparse `overrides.yaml` & `rules.yaml`.
+    _write_sidecar_rules_and_overrides(
+        target,
+        spec=fork_spec,
+        overrides=compute_spec_overrides(upstream_spec, fork_spec),
+        upstream_spec=upstream_spec,
     )
     print(
         f"Scaffolded {tier} fork '{clean_fork}@v1' (extends {fork_spec['extends']}) into {target}",
@@ -301,6 +410,11 @@ def run_pull(
                 context_yaml=payload.get("context_yaml"),
                 lock_manifest=payload.get("lock_manifest"),
             )
+            _write_sidecar_rules_and_overrides(
+                target,
+                spec=dict(payload["definition"]),
+                overrides=dict(payload["overrides"]) if isinstance(payload.get("overrides"), dict) else None,
+            )
         except (PackageError, ValueError) as exc:
             print(f"Error writing pulled package '{slug}': {exc}", file=sys.stderr)
             return 1
@@ -343,6 +457,11 @@ def run_pull(
             out_dir=target,
             context_yaml=row.get("context_yaml"),
             lock_manifest=dict(row.get("lock_manifest") or {}),
+        )
+        _write_sidecar_rules_and_overrides(
+            target,
+            spec=dict(row["definition"]),
+            overrides=dict(row["overrides"]) if isinstance(row.get("overrides"), dict) else None,
         )
     print(f"Pulled workspace package '{slug}@{row['version']}' into {target}", file=out)
     return 0
@@ -532,6 +651,12 @@ def run_push(
             print(f"BLOCKED [Tier L3]: {exc}", file=sys.stderr)
             return 2
 
+    try:
+        effective_spec, sparse_overrides = _hydrate_dir_spec_and_overrides(target, compiled.spec)
+    except (ValueError, yaml.YAMLError, OSError) as exc:
+        print(f"FAIL [Overrides/Rules]: {exc}", file=sys.stderr)
+        return 1
+
     # Run full 4-Gate Verify (and lock check) before pushing anywhere.
     verify_rc = run_test(
         pkg_dir=target,
@@ -566,9 +691,10 @@ def run_push(
         resp = httpx.post(
             url,
             json={
-                "definition": compiled.spec,
+                "definition": effective_spec,
                 "context_yaml": compiled.context_yaml,
                 "lock_manifest": lock_manifest,
+                "overrides": sparse_overrides,
                 "note": note,
                 "draft": draft,
             },
@@ -581,6 +707,8 @@ def run_push(
             return 1
         data = resp.json()
         (target / "forkops.lock").write_text(yaml.safe_dump(lock_manifest, sort_keys=False), encoding="utf-8")
+        if sparse_overrides is not None and has_meaningful_overrides(sparse_overrides):
+            (target / "overrides.yaml").write_text(dump_overrides_yaml(sparse_overrides), encoding="utf-8")
         print(f"Pushed '{compiled.name}' to remote: {json.dumps(data)}", file=out)
         return 0
 
@@ -599,8 +727,8 @@ def run_push(
             res = store.save_draft(
                 name=compiled.name,
                 updated_by=actor_email,
-                definition=compiled.spec,
-                definition_yaml=_spec_yaml(compiled.spec),
+                definition=effective_spec,
+                definition_yaml=_spec_yaml(effective_spec),
                 context_yaml=compiled.context_yaml,
                 base_version=compiled.version,
                 lock_manifest=lock_manifest,
@@ -610,11 +738,12 @@ def run_push(
         else:
             res = store.save_version(
                 name=compiled.name,
-                definition=compiled.spec,
-                definition_yaml=_spec_yaml(compiled.spec),
+                definition=effective_spec,
+                definition_yaml=_spec_yaml(effective_spec),
                 context_yaml=compiled.context_yaml,
                 health_contract=report.health_contract,
                 lock_manifest=lock_manifest,
+                overrides=sparse_overrides,
                 note=note or "Pushed via forkops CLI",
                 created_by=actor_email,
             )
@@ -622,4 +751,6 @@ def run_push(
             print(f"Published '{res['citation']}' to PostgreSQL cleanly.", file=out)
 
     (target / "forkops.lock").write_text(yaml.safe_dump(lock_manifest, sort_keys=False), encoding="utf-8")
+    if sparse_overrides is not None and has_meaningful_overrides(sparse_overrides):
+        (target / "overrides.yaml").write_text(dump_overrides_yaml(sparse_overrides), encoding="utf-8")
     return 0

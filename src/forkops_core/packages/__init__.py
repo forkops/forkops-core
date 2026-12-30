@@ -19,6 +19,12 @@ from .compiler import (
     spec_to_dir,
 )
 from .errors import CompileError, PackageError, PackageStoreError, VerificationError, VersionConflict
+from .overrides import (
+    apply_spec_overrides,
+    build_run_lineage,
+    compute_applied_rules_digest,
+    compute_spec_overrides,
+)
 from .registry import (
     BASE_ENGINE_NAMES,
     OFFICIAL_PACKAGE_NAMES,
@@ -63,10 +69,14 @@ __all__ = [
     "VersionConflict",
     "apply_layout_changes",
     "apply_patch_ops",
+    "apply_spec_overrides",
     "assert_cloud_push_allowed",
     "build_health_contract",
+    "build_run_lineage",
     "classify_package_tier",
     "compile_and_verify",
+    "compute_applied_rules_digest",
+    "compute_spec_overrides",
     "compute_spec_sha256",
     "diff_numeric_outputs",
     "diff_specs",

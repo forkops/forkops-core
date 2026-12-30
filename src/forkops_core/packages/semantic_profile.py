@@ -25,18 +25,35 @@ from forkops_core.time import (
 )
 
 DEFAULT_REVENUE_FIELD = "amount"
+DEFAULT_CLOSE_DATE_FIELD = "closedate"
 VALID_STATUSES: frozenset[str] = frozenset({"auto_inferred", "confirmed", "needs_review"})
 DIMENSION_KEYS: tuple[str, ...] = ("segment", "geo", "sales_motion", "use_case", "lead_source")
 STANDARD_REVENUE_FIELDS: frozenset[str] = frozenset({"amount", "amount_in_home_currency"})
+STANDARD_CLOSE_DATE_FIELDS: frozenset[str] = frozenset({"closedate"})
 CUSTOM_REVENUE_FIELD_RE = re.compile(r"^custom_fields\.[a-zA-Z0-9_]{1,128}$")
 CURRENCY_CODE_RE = re.compile(r"^[A-Z]{3}$")
 PROP_NAME_RE = re.compile(r"^[a-zA-Z0-9_]{1,128}$")
 DIMENSION_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+SEGMENT_KEY_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
+RULE_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
+ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 MAX_EXCLUSIONS = 100
+MAX_SEGMENTS = 50
+MAX_SHARED_RULES = 50
 MAX_CALIBRATION_QUESTIONS = 4
+
+# Company-wide Rulebook shared_rules are strictly scoped to cross-package `scope` and `amount` steps.
+SHARED_RULEBOOK_STEPS: frozenset[str] = frozenset({"scope", "amount"})
+_RULE_CONDITION_OPS: frozenset[str] = frozenset({
+    "eq", "neq", "in", "not_in", "gt", "gte", "lt", "lte", "is_null", "not_null", "contains",
+})
+_SHARED_STEP_ACTIONS: dict[str, frozenset[str]] = {
+    "scope": frozenset({"include", "exclude"}),
+    "amount": frozenset({"multiply", "set", "cap", "floor"}),
+}
 
 # Revenue metric custom-field heuristics (case-insensitive against property name & label).
 _REVENUE_NAME_RE = re.compile(
@@ -140,6 +157,305 @@ def validate_revenue_field(value: Any) -> str:
     raise ValueError(
         "revenue_field must be 'amount', 'amount_in_home_currency', or 'custom_fields.<property>'"
     )
+
+
+def validate_close_date_field(value: Any) -> str | None:
+    """Validate optional close-date recognition field ('closedate' or 'custom_fields.<property>')."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("close_date_field must be a string")
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if cleaned in STANDARD_CLOSE_DATE_FIELDS or CUSTOM_REVENUE_FIELD_RE.fullmatch(cleaned):
+        return cleaned
+    raise ValueError(
+        "close_date_field must be 'closedate' or 'custom_fields.<property>'"
+    )
+
+
+def validate_segment_definitions(raw: Any) -> dict[str, dict[str, Any]]:
+    """Validate Workspace Rulebook segment definitions (`segments`)."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, Mapping):
+        raise ValueError("segments must be an object mapping segment keys to definitions")
+    if len(raw) > MAX_SEGMENTS:
+        raise ValueError(f"segments supports at most {MAX_SEGMENTS} definitions")
+    out: dict[str, dict[str, Any]] = {}
+    for raw_key, spec in raw.items():
+        if not isinstance(raw_key, str):
+            raise ValueError(f"Invalid segment key: {raw_key!r}")
+        key = raw_key.strip().lower()
+        if not SEGMENT_KEY_RE.fullmatch(key):
+            raise ValueError(f"Invalid segment key: {raw_key!r} (expected lowercase slug)")
+        if isinstance(spec, str):
+            lbl = _clean_text(spec, 120)
+            if not lbl:
+                raise ValueError(f"segments.{key} label must be non-empty")
+            out[key] = {"label": lbl}
+            continue
+        if not isinstance(spec, Mapping):
+            raise ValueError(f"segments.{key} must be an object or label string")
+        entry: dict[str, Any] = {}
+        label = _clean_text(spec.get("label"), 120) or key.replace("_", " ").title()
+        entry["label"] = label
+        if spec.get("description") is not None:
+            desc = _clean_text(spec.get("description"), 240)
+            if desc:
+                entry["description"] = desc
+        if spec.get("source") is not None:
+            src = _clean_text(spec.get("source"), 160)
+            if src:
+                entry["source"] = src
+        if spec.get("values") is not None:
+            entry["values"] = _validate_string_list(spec.get("values"), f"segments.{key}.values")
+        for num_key in ("min_employees", "max_employees", "min_amount", "max_amount"):
+            if spec.get(num_key) is not None:
+                dec = _to_decimal(spec.get(num_key))
+                if dec is None or dec < 0:
+                    raise ValueError(f"segments.{key}.{num_key} must be a non-negative number")
+                entry[num_key] = float(dec) if ("amount" in num_key) else int(dec)
+        if spec.get("when") is not None:
+            _validate_condition_tree_fallback(spec["when"], depth=0, path=f"segments.{key}.when")
+            entry["when"] = dict(spec["when"])
+        out[key] = entry
+    return out
+
+
+def _validate_condition_tree_fallback(cond: Any, *, depth: int, path: str) -> dict[str, Any]:
+    """Strict anti-bloat YAML condition validator (operator allowlist + max nesting depth 2)."""
+    if not isinstance(cond, Mapping):
+        raise ValueError(f"{path} must be an object")
+    if "all" in cond or "any" in cond:
+        if depth >= 2:
+            raise ValueError(
+                f"{path} exceeds maximum logical combinator nesting depth of 2; "
+                "use a governed SQL query bound via `slots:` for complex boolean trees."
+            )
+        if "all" in cond and "any" in cond:
+            raise ValueError(f"{path} cannot combine 'all' and 'any' in the same node")
+        comb = "all" if "all" in cond else "any"
+        extra = set(cond.keys()) - {comb}
+        if extra:
+            raise ValueError(f"{path} has unexpected keys alongside '{comb}': {sorted(extra)}")
+        children = cond[comb]
+        if not isinstance(children, list) or not children:
+            raise ValueError(f"{path}.{comb} must be a non-empty list of conditions")
+        return {
+            comb: [
+                _validate_condition_tree_fallback(child, depth=depth + 1, path=f"{path}.{comb}[{idx}]")
+                for idx, child in enumerate(children)
+            ]
+        }
+    forbidden_dsl = {"sql", "query", "subquery", "loop", "for", "while", "var", "let", "expr", "script", "eval", "agg"}
+    bad_keys = sorted(set(cond.keys()) & forbidden_dsl)
+    if bad_keys:
+        raise ValueError(
+            f"{path} contains unsupported scripting/aggregation key(s) {bad_keys}; "
+            "move complex logic into a governed SQL query bound via `slots:`."
+        )
+    field_name = cond.get("field")
+    op = cond.get("op")
+    if not isinstance(field_name, str) or not field_name.strip():
+        raise ValueError(f"{path}.field must be a non-empty string")
+    if not isinstance(op, str) or op not in _RULE_CONDITION_OPS:
+        raise ValueError(
+            f"{path}.op {op!r} is not allowed; supported operators: {sorted(_RULE_CONDITION_OPS)}. "
+            "For custom expressions, bind a governed SQL query via `slots:`."
+        )
+    allowed_leaf = {"field", "op", "value"}
+    extra_leaf = sorted(set(cond.keys()) - allowed_leaf)
+    if extra_leaf:
+        raise ValueError(f"{path} contains unexpected key(s): {extra_leaf}")
+    cleaned_leaf: dict[str, Any] = {"field": field_name.strip(), "op": op}
+    if op not in {"is_null", "not_null"}:
+        if "value" not in cond:
+            raise ValueError(f"{path}.value is required for operator '{op}'")
+        if op in {"in", "not_in"} and not isinstance(cond["value"], list):
+            raise ValueError(f"{path}.value must be a list for operator '{op}'")
+        cleaned_leaf["value"] = cond["value"]
+    return cleaned_leaf
+
+
+def _validate_single_shared_rule_fallback(raw: Any, idx: int) -> dict[str, Any]:
+    path = f"shared_rules[{idx}]"
+    if not isinstance(raw, Mapping):
+        raise ValueError(f"{path} must be an object")
+    rid = raw.get("id")
+    if not isinstance(rid, str) or not RULE_ID_RE.fullmatch(rid.strip()):
+        raise ValueError(f"{path}.id must be a lowercase slug matching {RULE_ID_RE.pattern}")
+    rid = rid.strip()
+    label = _clean_text(raw.get("label"), 120)
+    if not label:
+        raise ValueError(f"{path}.label is required")
+    step = str(raw.get("step") or "").strip().lower()
+    if step not in SHARED_RULEBOOK_STEPS:
+        raise ValueError(
+            f"{path}.step must be one of {sorted(SHARED_RULEBOOK_STEPS)} for Workspace Rulebook shared_rules "
+            f"(got {step!r})"
+        )
+    enabled = raw.get("enabled", True)
+    if not isinstance(enabled, bool):
+        raise ValueError(f"{path}.enabled must be a boolean")
+    when = _validate_condition_tree_fallback(raw.get("when"), depth=0, path=f"{path}.when")
+
+    adjust = raw.get("adjust")
+    if not isinstance(adjust, Mapping) or not adjust:
+        raise ValueError(f"{path}.adjust must be a non-empty action object")
+    allowed_actions = _SHARED_STEP_ACTIONS[step]
+    action_op = adjust.get("op")
+    if isinstance(action_op, str):
+        action_name = action_op.strip().lower()
+        if action_name not in allowed_actions:
+            raise ValueError(f"{path}.adjust.op {action_name!r} is not allowed for step '{step}'; allowed: {sorted(allowed_actions)}")
+        norm_adjust: dict[str, Any] = {"op": action_name}
+        if step == "amount":
+            val = _to_decimal(adjust.get("value"))
+            if val is None:
+                raise ValueError(f"{path}.adjust.value must be a finite number for amount.{action_name}")
+            if action_name in {"multiply", "set", "cap", "floor"} and val < 0:
+                raise ValueError(f"{path}.adjust.value must be >= 0 for amount.{action_name}")
+            norm_adjust["value"] = float(val) if not isinstance(adjust.get("value"), int) else int(adjust["value"])
+    else:
+        # Also accept `{action: <op>, value: ...}` (rules.py input alias) or shorthand `{exclude: true}` / `{multiply: 0.5}`
+        if isinstance(adjust.get("action"), str):
+            action_name = adjust["action"].strip().lower()
+            if action_name not in allowed_actions:
+                raise ValueError(
+                    f"{path}.adjust.action {action_name!r} is not allowed for step '{step}'; allowed: {sorted(allowed_actions)}"
+                )
+            raw_val = adjust.get("value", True if step == "scope" else None)
+            if step == "scope":
+                norm_adjust = {action_name: bool(raw_val)}
+            else:
+                val = _to_decimal(raw_val)
+                if val is None or val < 0:
+                    raise ValueError(f"{path}.adjust.value must be a non-negative finite number for amount.{action_name}")
+                norm_adjust = {action_name: raw_val}
+        else:
+            keys = set(adjust.keys())
+            if len(keys) != 1:
+                raise ValueError(f"{path}.adjust must specify a single action in {sorted(allowed_actions)}")
+            action_name = next(iter(keys)).strip().lower()
+            if action_name not in allowed_actions:
+                raise ValueError(f"{path}.adjust action {action_name!r} is not allowed for step '{step}'; allowed: {sorted(allowed_actions)}")
+            raw_val = adjust[next(iter(keys))]
+            if step == "scope":
+                if not isinstance(raw_val, bool):
+                    raise ValueError(f"{path}.adjust.{action_name} must be a boolean")
+                norm_adjust = {action_name: raw_val}
+            else:
+                val = _to_decimal(raw_val)
+                if val is None or val < 0:
+                    raise ValueError(f"{path}.adjust.{action_name} must be a non-negative finite number")
+                norm_adjust = {action_name: raw_val}
+
+    reason = _clean_text(raw.get("reason"), 300)
+    if not reason:
+        raise ValueError(f"{path}.reason is required")
+    owner = str(raw.get("owner") or "").strip().lower()
+    if not EMAIL_RE.fullmatch(owner):
+        raise ValueError(f"{path}.owner must be a valid email address")
+
+    out: dict[str, Any] = {
+        "id": rid,
+        "label": label,
+        "step": step,
+        "enabled": enabled,
+        "when": when,
+        "adjust": norm_adjust,
+        "reason": reason,
+        "owner": owner,
+    }
+    review_by = raw.get("review_by")
+    if review_by is not None and str(review_by).strip():
+        rb = str(review_by).strip()
+        if not ISO_DATE_RE.fullmatch(rb):
+            raise ValueError(f"{path}.review_by must be an ISO date (YYYY-MM-DD)")
+        try:
+            date.fromisoformat(rb)
+        except ValueError as exc:
+            raise ValueError(f"{path}.review_by is not a valid calendar date: {exc}") from None
+        out["review_by"] = rb
+    return out
+
+
+def _try_rules_module():
+    """Lazily import `@runtime-m1`'s `forkops_core.packages.rules` when available."""
+    try:
+        from forkops_core.packages import rules as rules_mod
+
+        return rules_mod
+    except ImportError:
+        return None
+
+
+def validate_shared_rules(raw: Any) -> list[dict[str, Any]]:
+    """Validate Workspace Rulebook `shared_rules` (company-wide `scope` / `amount` rules only).
+
+    Delegates to `forkops_core.packages.rules` when available so Rulebook and package rules
+    share one identical anti-bloat validator (operator allowlist, max depth 2, required metadata).
+    """
+    if raw is None:
+        return []
+    if not isinstance(raw, (list, tuple)):
+        raise ValueError("shared_rules must be a list of declarative rule objects")
+    if len(raw) > MAX_SHARED_RULES:
+        raise ValueError(f"shared_rules supports at most {MAX_SHARED_RULES} rules")
+
+    # Always enforce Workspace Rulebook step boundary (`scope` / `amount` only) up front.
+    for idx, item in enumerate(raw):
+        if not isinstance(item, Mapping):
+            raise ValueError(f"shared_rules[{idx}] must be an object")
+        step = str(item.get("step") or "").strip().lower()
+        if step not in SHARED_RULEBOOK_STEPS:
+            raise ValueError(
+                f"shared_rules[{idx}].step must be 'scope' or 'amount' for Workspace Rulebook shared rules "
+                f"(got {step!r}; package-specific steps belong in the package's rules.yaml)"
+            )
+
+    rules_mod = _try_rules_module()
+    if rules_mod is not None:
+        validate_fn = getattr(rules_mod, "validate_rules", None)
+        default_contracts = getattr(rules_mod, "DEFAULT_STEP_CONTRACTS", None)
+        if callable(validate_fn):
+            rb_contracts = (
+                {k: v for k, v in default_contracts.items() if k in SHARED_RULEBOOK_STEPS}
+                if isinstance(default_contracts, Mapping)
+                else None
+            )
+            # Support `{op, value}` alias seamlessly alongside canonical `{<action>: <val>}` / `{action, value}`
+            normalized_inputs: list[dict[str, Any]] = []
+            for item in raw:
+                copy_item = dict(item)
+                adj = copy_item.get("adjust")
+                if isinstance(adj, Mapping) and isinstance(adj.get("op"), str) and "action" not in adj:
+                    op_name = adj["op"].strip().lower()
+                    if str(copy_item.get("step") or "").strip().lower() == "scope":
+                        copy_item["adjust"] = {op_name: bool(adj.get("value", True))}
+                    else:
+                        copy_item["adjust"] = {op_name: adj.get("value")}
+                normalized_inputs.append(copy_item)
+            try:
+                validated_mod = validate_fn(normalized_inputs, step_contracts=rb_contracts)
+            except Exception as exc:
+                raise ValueError(str(exc)) from None
+            return [
+                r.to_dict() if hasattr(r, "to_dict") else dict(r)
+                for r in validated_mod
+            ]
+
+    validated: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for idx, item in enumerate(raw):
+        norm = _validate_single_shared_rule_fallback(item, idx)
+        if norm["id"] in seen_ids:
+            raise ValueError(f"Duplicate shared_rules id: {norm['id']!r}")
+        seen_ids.add(norm["id"])
+        validated.append(norm)
+    return validated
 
 
 def validate_currency_code(value: Any) -> str | None:
@@ -345,6 +661,624 @@ def extract_deal_revenue_amount(
     if isinstance(cf, Mapping):
         return _to_decimal(cf.get(prop))
     return None
+
+
+def extract_deal_close_date(
+    deal: Mapping[str, Any],
+    close_date_field: str | None = None,
+) -> Any:
+    """Extract canonical close-date recognition value from a mirrored deal row."""
+    field = validate_close_date_field(close_date_field)
+    if not field or field == DEFAULT_CLOSE_DATE_FIELD:
+        return deal.get("closedate")
+    prop = field[len("custom_fields."):]
+    cf = deal.get("custom_fields")
+    if isinstance(cf, Mapping) and prop in cf:
+        val = cf.get(prop)
+        if val not in (None, ""):
+            return val
+    rf = deal.get("revenue_fields")
+    if isinstance(rf, Mapping) and prop in rf:
+        val = rf.get(prop)
+        if val not in (None, ""):
+            return val
+    return None
+
+
+def validate_rulebook_payload(
+    profile_raw: Mapping[str, Any] | None,
+    shared_rules_raw: Sequence[Mapping[str, Any]] | None = None,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Validate and normalize a Workspace Rulebook `(profile, shared_rules)` payload."""
+    src = dict(profile_raw) if isinstance(profile_raw, Mapping) else {}
+    # Normalize `0001_core_v1.sql` calibration_status aliases into VALID_STATUSES
+    if "status" not in src or src["status"] is None:
+        cal = str(src.get("calibration_status") or "").strip().lower()
+        cal_map = {
+            "owner_confirmed": "confirmed",
+            "confirmed": "confirmed",
+            "auto_profiled": "auto_inferred",
+            "auto_inferred": "auto_inferred",
+            "uncalibrated": "auto_inferred",
+            "needs_review": "needs_review",
+        }
+        src["status"] = cal_map.get(cal, "auto_inferred")
+    base_profile = validate_semantic_profile(src)
+    close_date_field = validate_close_date_field(src.get("close_date_field"))
+    raw_segments = src.get("segments") if src.get("segments") is not None else src.get("segment_definitions")
+    segments = validate_segment_definitions(raw_segments)
+    profile_out: dict[str, Any] = {
+        **base_profile,
+        "close_date_field": close_date_field,
+        "segments": segments,
+    }
+    if isinstance(src.get("calibration_status"), str) and src["calibration_status"].strip():
+        profile_out["calibration_status"] = src["calibration_status"].strip()
+    if isinstance(src.get("calibration_evidence"), Mapping):
+        profile_out["calibration_evidence"] = dict(src["calibration_evidence"])
+    shared_rules = validate_shared_rules(shared_rules_raw)
+    return profile_out, shared_rules
+
+
+def resolve_rulebook(
+    row: Mapping[str, Any] | None,
+    *,
+    fallback_profile: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Resolve a `workspace_rulebook_versions` row (or legacy `workspace_semantic_profile` fallback).
+
+    Returns a unified backwards-compatible dict carrying BOTH flat semantic-profile fields
+    (so every existing engine/helper caller continues working unchanged) AND versioned
+    Rulebook fields (`rulebook_version`, `profile`, `shared_rules`, `close_date_field`,
+    `segments`, `note`, `created_by`, `created_at`).
+    """
+    if isinstance(row, Mapping) and ("profile" in row or "shared_rules" in row):
+        raw_profile = row.get("profile") if isinstance(row.get("profile"), Mapping) else {}
+        merged_profile = {**(dict(fallback_profile) if isinstance(fallback_profile, Mapping) else {}), **dict(raw_profile)}
+        profile_out, shared_rules = validate_rulebook_payload(merged_profile, row.get("shared_rules"))
+        ver = int(row.get("version") or row.get("rulebook_version") or 1)
+        created_at = row.get("created_at")
+        created_iso = created_at.isoformat() if hasattr(created_at, "isoformat") else created_at
+        return {
+            **profile_out,
+            "version": ver,
+            "rulebook_version": ver,
+            "profile": dict(profile_out),
+            "shared_rules": shared_rules,
+            "note": _clean_text(row.get("note"), 500),
+            "created_by": _clean_text(row.get("created_by"), 256),
+            "created_at": created_iso,
+            "profiler_audit": dict(merged_profile["profiler_audit"])
+            if isinstance(merged_profile.get("profiler_audit"), Mapping)
+            else {},
+            "evidence": dict(merged_profile.get("evidence") or merged_profile.get("calibration_evidence") or {}),
+            "confirmed_at": merged_profile.get("confirmed_at"),
+            "updated_at": created_iso or merged_profile.get("updated_at"),
+            "is_default_fallback": False,
+        }
+
+    # Backwards-compatible fallback from `workspace_semantic_profile` row (or empty defaults).
+    legacy_src = row if isinstance(row, Mapping) else fallback_profile
+    if isinstance(legacy_src, Mapping):
+        profile_out, _ = validate_rulebook_payload(legacy_src, ())
+        ver = int(legacy_src.get("rulebook_version") or legacy_src.get("version") or 1)
+        updated_at = legacy_src.get("updated_at")
+        updated_iso = updated_at.isoformat() if hasattr(updated_at, "isoformat") else updated_at
+        return {
+            **profile_out,
+            "version": ver,
+            "rulebook_version": int(legacy_src["rulebook_version"])
+            if legacy_src.get("rulebook_version") is not None
+            else None,
+            "profile": dict(profile_out),
+            "shared_rules": [],
+            "note": None,
+            "created_by": None,
+            "created_at": updated_iso,
+            "profiler_audit": dict(legacy_src["profiler_audit"])
+            if isinstance(legacy_src.get("profiler_audit"), Mapping)
+            else {},
+            "evidence": dict(legacy_src.get("evidence") or legacy_src.get("calibration_evidence") or {}),
+            "confirmed_at": legacy_src.get("confirmed_at"),
+            "updated_at": updated_iso,
+            "is_default_fallback": False,
+        }
+
+    base = resolve_semantic_profile(None)
+    profile_out = {
+        **{
+            k: base[k]
+            for k in (
+                "fiscal_year_start_month",
+                "revenue_field",
+                "currency_code",
+                "default_pipeline_id",
+                "excluded_deal_types",
+                "excluded_stage_ids",
+                "excluded_owner_emails",
+                "dimension_mappings",
+                "status",
+            )
+        },
+        "close_date_field": None,
+        "segments": {},
+    }
+    return {
+        **base,
+        "close_date_field": None,
+        "segments": {},
+        "rulebook_version": None,
+        "profile": dict(profile_out),
+        "shared_rules": [],
+        "note": None,
+        "created_by": None,
+        "created_at": None,
+    }
+
+
+def _resolve_deal_field_value(deal: Mapping[str, Any], field_path: str) -> Any:
+    """Resolve dotted deal fields (`dealstage`, `custom_fields.foo`, `revenue_fields.bar`, `company_industry`)."""
+    if field_path in deal:
+        return deal.get(field_path)
+    if "." in field_path:
+        parts = field_path.split(".")
+        cur: Any = deal
+        for part in parts:
+            if isinstance(cur, Mapping) and part in cur:
+                cur = cur.get(part)
+            else:
+                cur = None
+                break
+        if cur is not None:
+            return cur
+        # Fallback for custom_fields.<prop> stored inside revenue_fields or vice-versa
+        if parts[0] == "custom_fields" and len(parts) == 2:
+            rf = deal.get("revenue_fields")
+            if isinstance(rf, Mapping):
+                return rf.get(parts[1])
+        if parts[0] == "companies" and len(parts) == 2:
+            return deal.get(f"company_{parts[1]}")
+    rf = deal.get("revenue_fields")
+    if isinstance(rf, Mapping) and field_path in rf:
+        return rf.get(field_path)
+    cf = deal.get("custom_fields")
+    if isinstance(cf, Mapping) and field_path in cf:
+        return cf.get(field_path)
+    return None
+
+
+def _eval_condition_fallback(deal: Mapping[str, Any], cond: Mapping[str, Any]) -> bool:
+    if "all" in cond:
+        return all(_eval_condition_fallback(deal, child) for child in cond["all"])
+    if "any" in cond:
+        return any(_eval_condition_fallback(deal, child) for child in cond["any"])
+
+    val = _resolve_deal_field_value(deal, str(cond["field"]))
+    op = str(cond["op"])
+    if op == "is_null":
+        return val is None or (isinstance(val, str) and not val.strip())
+    if op == "not_null":
+        return val is not None and not (isinstance(val, str) and not val.strip())
+    if val is None:
+        return False
+
+    target = cond.get("value")
+    if op in {"gt", "gte", "lt", "lte"}:
+        d_val = _to_decimal(val)
+        d_tgt = _to_decimal(target)
+        if d_val is None or d_tgt is None:
+            return False
+        if op == "gt":
+            return d_val > d_tgt
+        if op == "gte":
+            return d_val >= d_tgt
+        if op == "lt":
+            return d_val < d_tgt
+        return d_val <= d_tgt
+
+    if op == "contains":
+        return str(target).lower() in str(val).lower()
+
+    def _norm(x: Any) -> Any:
+        if isinstance(x, str):
+            return x.strip().lower()
+        d = _to_decimal(x)
+        return d if d is not None else x
+
+    if op == "eq":
+        return _norm(val) == _norm(target)
+    if op == "neq":
+        return _norm(val) != _norm(target)
+    if op == "in":
+        items = [_norm(x) for x in (target or ())]
+        return _norm(val) in items
+    if op == "not_in":
+        items = [_norm(x) for x in (target or ())]
+        return _norm(val) not in items
+    return False
+
+
+def _extract_rule_action(rule: Mapping[str, Any]) -> tuple[str, Any]:
+    adjust = rule.get("adjust")
+    if not isinstance(adjust, Mapping):
+        return "", None
+    if isinstance(adjust.get("op"), str):
+        return adjust["op"].strip().lower(), adjust.get("value")
+    if isinstance(adjust.get("action"), str):
+        return adjust["action"].strip().lower(), adjust.get("value")
+    for k, v in adjust.items():
+        return str(k).strip().lower(), v
+    return "", None
+
+
+def evaluate_shared_rules_on_deals(
+    deals: Sequence[Mapping[str, Any]],
+    shared_rules: Sequence[Mapping[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Deterministically apply company-wide `scope` and `amount` rules in pure `Decimal`.
+
+    Returns `(adjusted_deals, rule_impacts)` where `adjusted_deals` updates both `amount` and
+    `revenue_fields['amount']` so `sales_analytics` and `sales_forecast` see identical values.
+    """
+    active_rules = [
+        dict(r)
+        for r in (shared_rules or ())
+        if isinstance(r, Mapping)
+        and bool(r.get("enabled", True))
+        and str(r.get("step") or "").strip().lower() in SHARED_RULEBOOK_STEPS
+    ]
+    if not active_rules:
+        return [dict(d) for d in deals], []
+
+    rules_mod = _try_rules_module()
+    eval_cond_fn = getattr(rules_mod, "evaluate_condition", None) if rules_mod is not None else None
+
+    def _matches(deal: Mapping[str, Any], rule: Mapping[str, Any]) -> bool:
+        when = rule.get("when")
+        if not isinstance(when, Mapping):
+            return False
+        if callable(eval_cond_fn):
+            try:
+                return bool(eval_cond_fn(when, deal))
+            except TypeError:
+                return bool(eval_cond_fn(deal, when))
+        return _eval_condition_fallback(deal, when)
+
+    # Track inclusion state and Decimal amount per deal in list order
+    items: list[dict[str, Any]] = []
+    for raw in deals:
+        d = dict(raw)
+        if isinstance(d.get("revenue_fields"), Mapping):
+            d["revenue_fields"] = dict(d["revenue_fields"])
+        items.append({"deal": d, "included": True})
+
+    impacts: list[dict[str, Any]] = []
+    for order_idx, rule in enumerate(active_rules, start=1):
+        rid = str(rule.get("id") or f"rule_{order_idx}")
+        step = str(rule.get("step") or "").strip().lower()
+        action_name, action_val = _extract_rule_action(rule)
+        deals_affected = 0
+        delta_amount = Decimal(0)
+
+        if step == "scope":
+            for entry in items:
+                d = entry["deal"]
+                if not _matches(d, rule):
+                    continue
+                amt = _to_decimal(d.get("amount")) or Decimal(0)
+                if action_name == "exclude" and (action_val is None or bool(action_val)):
+                    if entry["included"]:
+                        entry["included"] = False
+                        deals_affected += 1
+                        delta_amount -= amt
+                elif action_name == "include" and (action_val is None or bool(action_val)):
+                    if not entry["included"]:
+                        entry["included"] = True
+                        deals_affected += 1
+                        delta_amount += amt
+        elif step == "amount":
+            val_dec = _to_decimal(action_val)
+            if val_dec is None:
+                continue
+            for entry in items:
+                if not entry["included"]:
+                    continue
+                d = entry["deal"]
+                if not _matches(d, rule):
+                    continue
+                before_dec = _to_decimal(d.get("amount"))
+                if before_dec is None:
+                    before_dec = extract_deal_revenue_amount(d, DEFAULT_REVENUE_FIELD)
+                if before_dec is None:
+                    continue
+                after_dec = before_dec
+                if action_name == "multiply":
+                    after_dec = (before_dec * val_dec).quantize(Decimal("0.01"))
+                elif action_name == "set":
+                    after_dec = val_dec.quantize(Decimal("0.01"))
+                elif action_name == "cap":
+                    after_dec = min(before_dec, val_dec).quantize(Decimal("0.01"))
+                elif action_name == "floor":
+                    after_dec = max(before_dec, val_dec).quantize(Decimal("0.01"))
+                if after_dec != before_dec:
+                    deals_affected += 1
+                    delta_amount += after_dec - before_dec
+                    d["amount"] = after_dec
+                    d["calibrated_amount"] = after_dec
+                    rf = dict(d.get("revenue_fields") or {}) if isinstance(d.get("revenue_fields"), Mapping) else {}
+                    rf["amount"] = str(after_dec)
+                    d["revenue_fields"] = rf
+                    trace = list(d.get("_rulebook_trace") or [])
+                    trace.append({
+                        "step": "amount",
+                        "source": "rule",
+                        "origin": "rulebook",
+                        "rule_id": rid,
+                        "label": str(rule.get("label") or rid),
+                        "before": float(before_dec),
+                        "after": float(after_dec),
+                    })
+                    d["_rulebook_trace"] = trace
+
+        impacts.append({
+            "order": order_idx,
+            "id": rid,
+            "label": str(rule.get("label") or rid),
+            "step": step,
+            "source": "rulebook",
+            "deals_affected": deals_affected,
+            "delta_amount": float(delta_amount),
+        })
+
+    out_deals = [entry["deal"] for entry in items if entry["included"]]
+    return out_deals, impacts
+
+
+def resolve_rulebook_inheritance(
+    rulebook: Mapping[str, Any] | None,
+    *,
+    package_config: Mapping[str, Any] | None = None,
+    package_rules: Sequence[Mapping[str, Any]] | None = None,
+    package_overrides: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Compute effective profile + rules when a package inherits from the Workspace Rulebook.
+
+    Both `sales_analytics` and `sales_forecast` inherit global exclusions, revenue/close-date
+    fields, segment/dimension mappings, and shared `scope`/`amount` rules by default.
+    Any explicit package override sets `overrides_rulebook = True` and records the exact
+    `overridden_keys` and `overridden_rule_ids` in the canonical provenance payload shared
+    across engines, `package_runs`, and UI Diagnostics (`diagnostics.overrides_rulebook`).
+    """
+    rb = resolve_rulebook(rulebook)
+    cfg = dict(package_config) if isinstance(package_config, Mapping) else {}
+    scope_cfg = dict(cfg["scope"]) if isinstance(cfg.get("scope"), Mapping) else {}
+    overrides = dict(package_overrides) if isinstance(package_overrides, Mapping) else {}
+    explicit_rb_overrides = (
+        dict(cfg["rulebook_overrides"])
+        if isinstance(cfg.get("rulebook_overrides"), Mapping)
+        else (
+            dict(overrides["rulebook_overrides"])
+            if isinstance(overrides.get("rulebook_overrides"), Mapping)
+            else {}
+        )
+    )
+
+    overridden_keys: list[str] = []
+    overridden_rule_ids: list[str] = []
+    inherited_shared_rule_ids: list[str] = []
+
+    def _mark_key(k: str) -> None:
+        if k not in overridden_keys:
+            overridden_keys.append(k)
+
+    # 1. Revenue field inheritance / override
+    rb_rev = str(rb.get("revenue_field") or DEFAULT_REVENUE_FIELD)
+    pkg_rev = scope_cfg.get("revenue_field") or cfg.get("revenue_field") or explicit_rb_overrides.get("revenue_field")
+    if pkg_rev is not None and str(pkg_rev).strip():
+        eff_rev = validate_revenue_field(pkg_rev)
+        if eff_rev != rb_rev:
+            _mark_key("revenue_field")
+    else:
+        eff_rev = rb_rev
+
+    # 2. Close-date recognition field inheritance / override
+    rb_close = rb.get("close_date_field")
+    pkg_close = (
+        scope_cfg.get("close_date_field")
+        or cfg.get("close_date_field")
+        or explicit_rb_overrides.get("close_date_field")
+    )
+    if pkg_close is not None and str(pkg_close).strip():
+        eff_close = validate_close_date_field(pkg_close)
+        if eff_close != rb_close:
+            _mark_key("close_date_field")
+    else:
+        eff_close = rb_close
+
+    # 3. Default pipeline inheritance / override
+    rb_pipe = rb.get("default_pipeline_id")
+    pkg_pipe = cfg.get("pipeline") or explicit_rb_overrides.get("default_pipeline_id")
+    if pkg_pipe is not None and str(pkg_pipe).strip():
+        eff_pipe = str(pkg_pipe).strip()
+        if rb_pipe and eff_pipe != rb_pipe:
+            _mark_key("default_pipeline_id")
+    else:
+        eff_pipe = rb_pipe
+
+    # 4. Global exclusions inheritance / override
+    replace_excl = bool(
+        cfg.get("override_rulebook_exclusions")
+        or scope_cfg.get("override_rulebook_exclusions")
+        or explicit_rb_overrides.get("replace_exclusions")
+    )
+
+    rb_ex_types = [str(t).strip().lower() for t in (rb.get("excluded_deal_types") or ()) if str(t).strip()]
+    pkg_ex_types = [
+        str(t).strip().lower()
+        for t in (
+            explicit_rb_overrides.get("excluded_deal_types")
+            if "excluded_deal_types" in explicit_rb_overrides
+            else (scope_cfg.get("exclude_deal_types") or cfg.get("exclude_deal_types") or ())
+        )
+        if str(t).strip()
+    ]
+    pkg_inc_types = {
+        str(t).strip().lower()
+        for t in (scope_cfg.get("include_deal_types") or cfg.get("include_deal_types") or ())
+        if str(t).strip()
+    }
+    if replace_excl or "excluded_deal_types" in explicit_rb_overrides:
+        eff_ex_types = list(dict.fromkeys(pkg_ex_types))
+        if set(eff_ex_types) != set(rb_ex_types):
+            _mark_key("excluded_deal_types")
+    else:
+        # Inherit rulebook exclusions unless explicitly re-included via include_deal_types
+        eff_ex_types = [t for t in rb_ex_types if t not in pkg_inc_types]
+        if set(eff_ex_types) != set(rb_ex_types):
+            _mark_key("excluded_deal_types")
+        for t in pkg_ex_types:
+            if t not in eff_ex_types:
+                eff_ex_types.append(t)
+
+    rb_ex_stages = [str(s).strip() for s in (rb.get("excluded_stage_ids") or ()) if str(s).strip()]
+    pkg_ex_stages = [
+        str(s).strip()
+        for s in (
+            explicit_rb_overrides.get("excluded_stage_ids")
+            if "excluded_stage_ids" in explicit_rb_overrides
+            else (scope_cfg.get("exclude_stage_ids") or cfg.get("exclude_stage_ids") or ())
+        )
+        if str(s).strip()
+    ]
+    if replace_excl or "excluded_stage_ids" in explicit_rb_overrides:
+        eff_ex_stages = list(dict.fromkeys(pkg_ex_stages))
+        if set(eff_ex_stages) != set(rb_ex_stages):
+            _mark_key("excluded_stage_ids")
+    else:
+        eff_ex_stages = list(dict.fromkeys([*rb_ex_stages, *pkg_ex_stages]))
+
+    rb_ex_owners = [str(e).strip().lower() for e in (rb.get("excluded_owner_emails") or ()) if str(e).strip()]
+    pkg_ex_owners = [
+        str(e).strip().lower()
+        for e in (
+            explicit_rb_overrides.get("excluded_owner_emails")
+            if "excluded_owner_emails" in explicit_rb_overrides
+            else (scope_cfg.get("exclude_owner_emails") or cfg.get("exclude_owner_emails") or ())
+        )
+        if str(e).strip()
+    ]
+    if replace_excl or "excluded_owner_emails" in explicit_rb_overrides:
+        eff_ex_owners = list(dict.fromkeys(pkg_ex_owners))
+        if set(eff_ex_owners) != set(rb_ex_owners):
+            _mark_key("excluded_owner_emails")
+    else:
+        eff_ex_owners = list(dict.fromkeys([*rb_ex_owners, *pkg_ex_owners]))
+
+    # 5. Dimension mappings & segments inheritance / override
+    eff_dims = dict(rb.get("dimension_mappings") or {})
+    pkg_dims = cfg.get("dimension_mappings") or explicit_rb_overrides.get("dimension_mappings")
+    if isinstance(pkg_dims, Mapping):
+        for dk, dv in validate_dimension_mappings(pkg_dims).items():
+            if dk in eff_dims and eff_dims[dk] != dv:
+                _mark_key(f"dimension_mappings.{dk}")
+            eff_dims[dk] = dv
+
+    eff_segments = dict(rb.get("segments") or {})
+    pkg_segs = cfg.get("segments") or explicit_rb_overrides.get("segments")
+    if isinstance(pkg_segs, Mapping):
+        for sk, sv in validate_segment_definitions(pkg_segs).items():
+            if sk in eff_segments and eff_segments[sk] != sv:
+                _mark_key(f"segments.{sk}")
+            eff_segments[sk] = sv
+
+    # 6. Shared rules (`scope` / `amount`) inheritance & explicit override/disable by rule `id`
+    disabled_rb_ids: set[str] = {
+        str(rid).strip()
+        for rid in (
+            *(overrides.get("rules_disabled") or ()),
+            *(cfg.get("disabled_rulebook_rules") or ()),
+            *(explicit_rb_overrides.get("disabled_rules") or ()),
+        )
+        if str(rid).strip()
+    }
+    pkg_rules_list = [dict(r) for r in (package_rules or ()) if isinstance(r, Mapping) and r.get("id")]
+    pkg_rules_by_id = {str(r["id"]).strip(): r for r in pkg_rules_list}
+
+    effective_shared_rules: list[dict[str, Any]] = []
+    consumed_pkg_ids: set[str] = set()
+    for rb_rule in rb.get("shared_rules") or ():
+        if not isinstance(rb_rule, Mapping) or not rb_rule.get("id"):
+            continue
+        rid = str(rb_rule["id"]).strip()
+        if rid in disabled_rb_ids:
+            overridden_rule_ids.append(rid)
+            continue
+        if rid in pkg_rules_by_id:
+            consumed_pkg_ids.add(rid)
+            pkg_r = pkg_rules_by_id[rid]
+            overridden_rule_ids.append(rid)
+            if bool(pkg_r.get("enabled", True)):
+                effective_shared_rules.append({**pkg_r, "_origin": "package_override"})
+            continue
+        if bool(rb_rule.get("enabled", True)):
+            inherited_shared_rule_ids.append(rid)
+            effective_shared_rules.append({**dict(rb_rule), "_origin": "rulebook"})
+
+    remaining_pkg_rules = [r for r in pkg_rules_list if str(r["id"]).strip() not in consumed_pkg_ids]
+    effective_rules = [*effective_shared_rules, *remaining_pkg_rules]
+
+    overridden_keys = sorted(set(overridden_keys))
+    overridden_rule_ids = sorted(set(overridden_rule_ids))
+    inherited_shared_rule_ids = sorted(set(inherited_shared_rule_ids))
+    overrides_rulebook = bool(overridden_keys or overridden_rule_ids)
+
+    rb_ver = rb.get("rulebook_version")
+    ver_label = f"v{rb_ver}" if rb_ver is not None else "default"
+    if overrides_rulebook:
+        parts: list[str] = []
+        if overridden_keys:
+            parts.append(f"profile keys ({', '.join(overridden_keys)})")
+        if overridden_rule_ids:
+            parts.append(f"shared rules ({', '.join(overridden_rule_ids)})")
+        summary = f"Overrides Workspace Rulebook {ver_label}: {'; '.join(parts)}."
+    elif inherited_shared_rule_ids:
+        summary = (
+            f"Inherits Workspace Rulebook {ver_label} "
+            f"({len(inherited_shared_rule_ids)} shared rule(s))."
+        )
+    else:
+        summary = f"Inherits Workspace Rulebook {ver_label}."
+
+    effective_profile = {
+        **rb,
+        "revenue_field": eff_rev,
+        "close_date_field": eff_close,
+        "default_pipeline_id": eff_pipe,
+        "excluded_deal_types": eff_ex_types,
+        "excluded_stage_ids": eff_ex_stages,
+        "excluded_owner_emails": eff_ex_owners,
+        "dimension_mappings": eff_dims,
+        "segments": eff_segments,
+    }
+    provenance = {
+        "rulebook_version": rb_ver,
+        "overrides_rulebook": overrides_rulebook,
+        "inherited_shared_rule_ids": inherited_shared_rule_ids,
+        "overridden_keys": overridden_keys,
+        "overridden_rule_ids": overridden_rule_ids,
+        "summary": summary,
+    }
+    return {
+        "rulebook_version": rb_ver,
+        "effective_profile": effective_profile,
+        "effective_shared_rules": effective_shared_rules,
+        "effective_rules": effective_rules,
+        "overrides_rulebook": overrides_rulebook,
+        "inherited_shared_rule_ids": inherited_shared_rule_ids,
+        "overridden_keys": overridden_keys,
+        "overridden_rule_ids": overridden_rule_ids,
+        "provenance": provenance,
+    }
 
 
 def _deal_day(value: Any) -> date | None:
