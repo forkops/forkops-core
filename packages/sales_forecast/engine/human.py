@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Mapping
+from contextlib import nullcontext
 from datetime import datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
@@ -292,20 +293,24 @@ def compute_human_forecast(
     as_of: str | None = None,
     sql_hook_results: Mapping[str, Any] | None = None,
     precomputed_ml: Mapping[str, Any] | None = None,
+    precomputed_store: tuple[Any, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     """Compute Clari-like arbitrary N-layer human forecast roll-up, WoW bridge, Human-vs-Model, and accuracy."""
-    ws_tz = workspace_timezone(reader)
-    with use_workspace_timezone(ws_tz):
-        return _compute_human_forecast_inner(
-            reader,
-            ws_tz=ws_tz,
-            config=config,
-            params=params,
-            row_scope=row_scope,
-            as_of=as_of,
-            sql_hook_results=sql_hook_results,
-            precomputed_ml=precomputed_ml,
-        )
+    cache_cm = reader.cached_reads() if hasattr(reader, "cached_reads") else nullcontext()
+    with cache_cm:
+        ws_tz = workspace_timezone(reader)
+        with use_workspace_timezone(ws_tz):
+            return _compute_human_forecast_inner(
+                reader,
+                ws_tz=ws_tz,
+                config=config,
+                params=params,
+                row_scope=row_scope,
+                as_of=as_of,
+                sql_hook_results=sql_hook_results,
+                precomputed_ml=precomputed_ml,
+                precomputed_store=precomputed_store,
+            )
 
 
 def _compute_human_forecast_inner(
@@ -318,6 +323,7 @@ def _compute_human_forecast_inner(
     as_of: str | None = None,
     sql_hook_results: Mapping[str, Any] | None = None,
     precomputed_ml: Mapping[str, Any] | None = None,
+    precomputed_store: tuple[Any, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     cfg = {**HUMAN_FORECAST_DEFAULT_CONFIG, **(dict(config) if isinstance(config, Mapping) else {})}
     profile = load_engine_semantic_profile(reader)
@@ -341,9 +347,12 @@ def _compute_human_forecast_inner(
     program_slug = str(cfg.get("program_slug") or "default").strip() or "default"
     variance_thresh = max(1.0, min(50.0, float_opt(cfg.get("variance_gap_threshold_pct"), 10.0)))
 
-    stored_program, stored_nodes, stored_cycles, stored_subs = _load_forecast_store_data(
-        reader, program_slug=program_slug
-    )
+    if precomputed_store is not None:
+        stored_program, stored_nodes, stored_cycles, stored_subs = precomputed_store
+    else:
+        stored_program, stored_nodes, stored_cycles, stored_subs = _load_forecast_store_data(
+            reader, program_slug=program_slug
+        )
 
     if stored_program is not None:
         program = dict(stored_program)

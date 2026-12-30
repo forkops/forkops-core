@@ -370,3 +370,65 @@ def test_build_trajectory_steps_captures_deal_step_ups_and_midweek_call_puts_tak
     assert pt["fiscal_period"] == "FY27 Q3"
     assert pt["won_steps"] == [{"day": 18, "cum": 210000.0}, {"day": 53, "cum": 550000.0}]
     assert pt["weeks"] == []
+
+
+def test_compute_sales_forecast_uses_cached_reads_and_single_store_load(monkeypatch):
+    """Ensure sales_forecast enters reader.cached_reads() and loads forecast store once (zero N× query amplification)."""
+    from contextlib import contextmanager
+
+    actor = ActorContext(team_id=uuid4(), actor_role="owner", actor_email="demo@fairharbor.example", actor_user_id=uuid4(), is_demo=True)
+    reader = DemoMemoryReader(actor)
+
+    cache_depth = 0
+    entered_cached = 0
+    orig_rows = reader.rows
+    rows_cache: dict[tuple[str, str | None], list[dict]] = {}
+    uncached_hits: dict[str, int] = {}
+
+    @contextmanager
+    def _counting_cached_reads():
+        nonlocal cache_depth, entered_cached
+        cache_depth += 1
+        if cache_depth == 1:
+            entered_cached += 1
+            rows_cache.clear()
+        try:
+            yield reader
+        finally:
+            cache_depth -= 1
+            if cache_depth == 0:
+                rows_cache.clear()
+
+    def _counting_rows(table: str, snapshot_id=None):
+        key = (table, str(snapshot_id) if snapshot_id is not None else None)
+        if cache_depth > 0 and key in rows_cache:
+            return list(rows_cache[key])
+        uncached_hits[table] = uncached_hits.get(table, 0) + 1
+        res = orig_rows(table, snapshot_id=snapshot_id)
+        if cache_depth > 0:
+            rows_cache[key] = res
+        return list(res)
+
+    store_calls = 0
+    _human_mod = import_official_engine("sales_forecast", "human")
+    orig_load_store = _compute._load_forecast_store_data
+
+    def _counting_store(*a, **kw):
+        nonlocal store_calls
+        store_calls += 1
+        return orig_load_store(*a, **kw)
+
+    monkeypatch.setattr(reader, "cached_reads", _counting_cached_reads)
+    monkeypatch.setattr(reader, "rows", _counting_rows)
+    monkeypatch.setattr(_compute, "_load_forecast_store_data", _counting_store)
+    monkeypatch.setattr(_human_mod, "_load_forecast_store_data", _counting_store)
+
+    res = compute_sales_forecast(reader, config={}, params={"period": "FY27 Q3"})
+    assert res["fiscal_period"] == "FY27 Q3"
+    assert entered_cached == 1
+    assert store_calls == 1
+    assert uncached_hits.get("deals", 0) == 1
+    assert uncached_hits.get("reps", 0) == 1
+    assert uncached_hits.get("sync_state", 0) == 1
+    assert uncached_hits.get("goal_active", 0) == 1
+    assert uncached_hits.get("goal_version_rows", 0) == 1

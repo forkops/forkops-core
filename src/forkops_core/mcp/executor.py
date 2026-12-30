@@ -1056,6 +1056,39 @@ def execute_package(
     on_refresh: Callable[[UUID], Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Execute either official package (`sales_analytics`, `sales_forecast`) or any workspace fork deterministically."""
+    cache_cm = reader.cached_reads() if hasattr(reader, "cached_reads") else nullcontext()
+    with cache_cm:
+        return _execute_package_inner(
+            reader,
+            package=package,
+            version=version,
+            draft=draft,
+            view=view,
+            params=params,
+            selection=selection,
+            scenario=scenario,
+            include_ui=include_ui,
+            refresh=refresh,
+            writer=writer,
+            on_refresh=on_refresh,
+        )
+
+
+def _execute_package_inner(
+    reader: Reader,
+    *,
+    package: str,
+    version: str | None = None,
+    draft: bool = False,
+    view: str | None = None,
+    params: Mapping[str, Any] | None = None,
+    selection: Mapping[str, Any] | None = None,
+    scenario: str | None = None,
+    include_ui: bool = True,
+    refresh: bool = False,
+    writer: Reader | None = None,
+    on_refresh: Callable[[UUID], Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
     t0 = perf_counter()
     rec = resolve_package_record(reader, package, version=version, draft=draft)
     slug = rec["name"]

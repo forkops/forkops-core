@@ -113,9 +113,12 @@ body.is-forecast-surface :is(.pkg-header, .workflows-bar, .scenarios-bar, .pkg-t
   & .period-btn:hover { background: var(--stone); color: var(--ink); }
   & .period-btn .ic { width: 12px; height: 12px; }
   & .tj-qt { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 7px; background: var(--stone); flex: none; }
-  & .tj-qb { font: 500 11.5px/16px var(--mono); color: var(--muted); padding: 4px 8px; border-radius: 5px; white-space: nowrap; }
+  & .tj-qb { display: inline-flex; align-items: center; gap: 5px; font: 500 11.5px/16px var(--mono); color: var(--muted); padding: 4px 8px; border-radius: 5px; white-space: nowrap; }
   & .tj-qb:hover { color: var(--ink); }
-  & .tj-qb.is-on { background: var(--paper); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, .06); }
+  & .tj-qb.is-on, & .tj-qb.is-on:disabled { background: var(--paper); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, .06); }
+  & .tj-sp { width: 11px; height: 11px; border-width: 1.5px; }
+  & .tj-body { transition: opacity 150ms var(--ease); }
+  & .tj-body.is-busy { opacity: .42; pointer-events: none; }
   & .tj-tabs .tj-qb { font-family: var(--sans); font-size: 12px; padding: 4px 10px; }
   & .tj-tb { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
   & .tj-tgs { display: inline-flex; align-items: center; gap: 6px; }
