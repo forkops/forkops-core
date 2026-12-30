@@ -4,6 +4,15 @@ All notable changes to **ForkOps Core** (`forkops-core`) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.3] - 2026-12-30
+
+### Changed & Added
+
+- **Option A Two-Lens Quarter Trajectory & Day-1 Prior-Quarter Bookings Compare (`packages/sales_forecast/engine/*`, `ui/shared/forecast-surface.js`, `ui/design-system/forecast-surface.css`, `ui/dist/*`)**
+  - Simplified the **Quarter trajectory** card into two clean 1-click lenses inside the card: **Bookings & call** (default landing showing only Forecast step-after, deal-by-deal Closed Won step-ups, and dashed Quota) and **Coverage** (dedicated full-height steel-blue step-after chart with right-gutter `3×` target guide), removing the top comparison banner pill and decoupling Coverage visually from Closed Won.
+  - Added quiet, default-off overlay toggles (`Model P50`, `vs Q3`) inside the card header that surface comparison overlays in 1 click and hide honestly whenever no data exists for the active lens.
+  - Added deterministic `Decimal` `build_prior_trajectory()` emitting additive `diagnostics["prior_trajectory"]` with full prior-quarter Closed Won `won_steps` from HubSpot deal history (powering a live Day-1 `vs Q3` bookings staircase immediately upon onboarding) plus prior-quarter locked `weeks` snapshots for Coverage comparisons as snapshot history builds.
+
 ## [1.8.2] - 2026-12-29
 
 ### Fixed
