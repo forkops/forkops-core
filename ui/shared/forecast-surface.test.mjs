@@ -223,15 +223,16 @@ test('Org resting Weekly Call renders One Scale card, direct Edit call, movement
   assert.equal(host.querySelectorAll('.progress .av-stack .fo-av.is-overdue .fo-av-dot.is-bad').length, 2);
   assert(host.querySelector('[data-go="edit:east"]').textContent.includes('Review East'));
 
-  // Minimal v1 More menu contains strictly Weekly schedule, Team, Goals & quotas, and Refresh data
+  // Minimal v1 More menu contains Weekly schedule, Team, Goals & quotas, Model & rules, and Refresh data
   host.querySelector('[data-go="options"]').click();
   const optGo = [...host.querySelectorAll('.option')].map(b => b.getAttribute('data-go'));
-  assert.deepEqual(optGo, ['schedule', 'setup_team', 'goals', 'refresh']);
+  assert.deepEqual(optGo, ['schedule', 'setup_team', 'goals', 'model_rules', 'refresh']);
   const optTexts = [...host.querySelectorAll('.option')].map(b => b.textContent);
   assert(optTexts[0].includes('Weekly schedule'));
   assert(optTexts[1].includes('Team') && !optTexts[1].includes('schedule'));
   assert(optTexts[2].includes('Goals & quotas'));
-  assert(optTexts[3].includes('Refresh data'));
+  assert(optTexts[3].includes('Model & rules'));
+  assert(optTexts[4].includes('Refresh data'));
   assert.equal(host.querySelector('.opt-head'), null, 'Minimal v1 menu omits section eyebrow headers');
 
   // Schedule shows cutoff time ONLY on final depth-0 CRO layer
@@ -3272,7 +3273,7 @@ test('Minimal v1 More menu across roles & decoupled Team vs Weekly schedule stat
   });
 
   host.querySelector('[data-go="options"]').click();
-  assert.deepEqual([...host.querySelectorAll('.option')].map(b => b.getAttribute('data-go')), ['schedule', 'setup_team', 'goals', 'refresh']);
+  assert.deepEqual([...host.querySelectorAll('.option')].map(b => b.getAttribute('data-go')), ['schedule', 'setup_team', 'goals', 'model_rules', 'refresh']);
   assert.deepEqual([...host.querySelectorAll('.options-sub .option')].map(b => b.getAttribute('data-go')), ['refresh']);
 
   // 2. Cancelled Team edits must NOT bleed into Weekly schedule -> Edit -> Save schedule
@@ -3303,14 +3304,121 @@ test('Minimal v1 More menu across roles & decoupled Team vs Weekly schedule stat
     openGoals: () => {},
   });
   mgr.host.querySelector('[data-go="options"]').click();
-  assert.deepEqual([...mgr.host.querySelectorAll('.option')].map(b => b.getAttribute('data-go')), ['schedule', 'goals', 'refresh']);
+  assert.deepEqual([...mgr.host.querySelectorAll('.option')].map(b => b.getAttribute('data-go')), ['schedule', 'goals', 'model_rules', 'refresh']);
   mgrCtrl.destroy();
 
   const demo = makeDom();
   const demoPayload = { ...makeForecastCallPayload('org'), demo_public: true };
   const demoCtrl = renderForecastSurface(demo.doc, demo.host, demoPayload, { openGoals: () => {} });
   demo.host.querySelector('[data-go="options"]').click();
-  assert.deepEqual([...demo.host.querySelectorAll('.option')].map(b => b.getAttribute('data-go')), ['schedule', 'setup_team', 'goals']);
+  assert.deepEqual([...demo.host.querySelectorAll('.option')].map(b => b.getAttribute('data-go')), ['schedule', 'setup_team', 'goals', 'model_rules']);
   assert(demo.host.querySelector('[data-go="setup_team"]').textContent.includes('Team roster'));
   demoCtrl.destroy();
+});
+
+test('Model & rules screen under More menu: 5 basics, collapsed 20 advanced (incl. tilt/slip), 2-step save, stock discovery & Viewer redaction', async () => {
+  const { window, doc, host } = makeDom();
+  const calls = [];
+  const basePayload = {
+    ...makeForecastCallPayload('org'),
+    config: {
+      include_create_and_close: true,
+      current_quarter_only: true,
+      lookback_days: 365,
+      min_deal_amount: 15000,
+      exclude_deal_types: ['professional_services'],
+      win_rate_multiplier: 1.0,
+      slip_discount_pct: 0.0,
+      agenda_weights: { model_gap_weight: 1.0, wow_drop_weight: 1.5, risk_weight: 1.0 },
+    },
+  };
+  let appliedMeta = false;
+  const ctrl = renderForecastSurface(doc, host, basePayload, {
+    callServerTool: async req => {
+      calls.push(req);
+      if (req.name === 'apply_package_edit' && !req.arguments.confirmation_token) {
+        return { isError: false, content: [{ type: 'text', text: JSON.stringify({ status: 'confirmation_required', confirmation_token: 'tok-mr-1', summary: 'Publish updated model settings.' }) }] };
+      }
+      return {
+        isError: false,
+        content: [{ type: 'text', text: JSON.stringify({ ok: true, auto_forked: true, package: 'my_sales_forecast', version: 'v1' }) }],
+        _meta: { package_v2_payload: { stub: true } },
+      };
+    },
+    applyEditedMeta: async () => {
+      appliedMeta = true;
+      return { ...basePayload, package: { ...basePayload.package, name: 'my_sales_forecast', version: 'v1' }, config: { ...basePayload.config, lookback_days: 180, win_rate_multiplier: 1.1 } };
+    },
+    openGoals: () => {},
+  });
+
+  // 1. Options menu shows Model & rules with "Custom knobs" (min_deal_amount=15000, exclude_deal_types)
+  host.querySelector('[data-go="options"]').click();
+  const mrOpt = host.querySelector('[data-go="model_rules"]');
+  assert(mrOpt && mrOpt.textContent.includes('Model & rules') && mrOpt.textContent.includes('Custom knobs'));
+  mrOpt.click();
+
+  // 2. 5 Basic rows upfront; Advanced collapsed by default containing win_rate_multiplier + slip_discount_pct (20 total)
+  assert.equal(host.querySelectorAll('.mr-list .mr-row').length, 5);
+  const adv = host.querySelector('[data-mr-adv="1"]');
+  assert(adv && !adv.hasAttribute('open'), 'Advanced disclosure must be collapsed by default');
+  assert.equal(adv.querySelectorAll('.mr-cell').length, 20);
+  assert(adv.querySelector('input[name="mr:win_rate_multiplier"]'), 'win_rate_multiplier must live inside Advanced');
+  assert(adv.querySelector('input[name="mr:slip_discount_pct"]'), 'slip_discount_pct must live inside Advanced');
+  assert(!host.querySelector('.mr-list input[name="mr:win_rate_multiplier"]'), 'win_rate_multiplier must NOT live in Model basics');
+
+  // 3. Stock empty state shows discovery CTA -> Ask Claude handoff
+  assert(host.textContent.includes('No custom rules or SQL slots active'));
+  assert(host.querySelector('[data-go="ask_rule"]'));
+
+  // 4. Save disabled until dirty; toggling lookback + editing win_rate_multiplier enables Save and executes 2-step confirmation
+  assert(host.querySelector('#mr-save-btn').disabled);
+  host.querySelector('[data-go="mrtog:lookback_days:180"]').click();
+  const wrm = host.querySelector('input[name="mr:win_rate_multiplier"]');
+  wrm.value = '1.1';
+  wrm.dispatchEvent(new window.Event('input', { bubbles: true }));
+  assert(!host.querySelector('#mr-save-btn').disabled);
+  assert(host.querySelector('#mr-dirty').textContent.includes('2 unsaved changes'));
+
+  host.querySelector('#mr-save-btn').click();
+  await new Promise(r => setTimeout(r, 10));
+  assert(host.querySelector('.confirm-card'), 'First Save click must display confirmation box');
+  host.querySelector('[data-go="confirm_write"]').click();
+  await new Promise(r => setTimeout(r, 10));
+
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].name, 'apply_package_edit');
+  assert.deepEqual(calls[0].arguments.ops, [{ op: 'set_config', config: { lookback_days: 180, win_rate_multiplier: 1.1 } }]);
+  assert.equal(calls[1].arguments.confirmation_token, 'tok-mr-1');
+  assert(appliedMeta, 'applyEditedMeta should unpack returned payload');
+  assert(host.textContent.includes('Saved to my_sales_forecast@v1.'));
+  ctrl.destroy();
+
+  // 5. Viewer gets read-only Model & rules with zero save controls and zero raw SQL leakage
+  const vw = makeDom();
+  const vwPayload = {
+    ...makeForecastCallPayload('manager'),
+    config: { lookback_days: 180, min_deal_amount: 25000, exclude_deal_types: ['renewal'] },
+    diagnostics: {
+      ...makeForecastCallPayload('manager').diagnostics,
+      base_comparison: { has_customizations: true, active_rule_count: 1, active_slot_count: 1 },
+      active_rules_summary: {
+        has_customizations: true,
+        rules: [{ id: 'p1', label: 'Partner boost', step: 'win_probability', reason: 'Historical lift', owner: 'revops@x.com', deals_affected: 3, delta_expected_amount: 50000 }],
+        slots: [{ slot_name: 'win_probability', step: 'win_probability', summary: 'Rep win rate', deals_affected: 4, delta_expected_amount: 4000, query_ref: 'secret_sql', sql_preview: 'SELECT secret FROM private' }],
+      },
+      overrides_rulebook: { rulebook_version: 2, overrides_rulebook: true, overridden_keys: ['excluded_deal_types'], summary: 'Includes renewals' },
+    },
+  };
+  const vwCtrl = renderForecastSurface(vw.doc, vw.host, vwPayload, { openGoals: () => {} });
+  vw.host.querySelector('[data-go="options"]').click();
+  assert(vw.host.querySelector('[data-go="model_rules"]').textContent.includes('1 rule · 1 slot'));
+  vw.host.querySelector('[data-go="model_rules"]').click();
+  assert(vw.host.textContent.includes('Read-only view'));
+  assert(!vw.host.querySelector('#mr-save-btn'), 'Viewers must not see Save settings button');
+  assert(!vw.host.querySelector('[data-go="mr_reset"]'), 'Viewers must not see Reset knobs button');
+  assert(vw.host.textContent.includes('Partner boost'));
+  assert(!vw.host.textContent.includes('SELECT secret'), 'Viewers must never see raw SQL preview');
+  assert(!vw.host.querySelector('[data-slot-sql="1"]'));
+  vwCtrl.destroy();
 });

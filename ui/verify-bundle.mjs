@@ -94,9 +94,9 @@ for (const adminToken of ['manage_package_access', 'manage_forecast', 'set_packa
 const appBytes = Buffer.byteLength(appBundle);
 const vizBytes = Buffer.byteLength(vizBundle);
 const innerBytes = Buffer.byteLength(INNER_BOOTSTRAP);
-assert(appBytes <= 490_000, `forkops-app.js exceeds zero-dep payload budget (${appBytes} bytes > 490,000)`);
+assert(appBytes <= 502_000, `forkops-app.js exceeds zero-dep payload budget (${appBytes} bytes > 502,000)`);
 assert(vizBytes <= 108_000, `forkops-viz.js exceeds budget (${vizBytes} bytes > 108,000)`);
-assert(appBytes + vizBytes <= 590_000, `Unified ForkOps scripts exceed 590,000 byte budget (${appBytes + vizBytes} bytes)`);
+assert(appBytes + vizBytes <= 602_000, `Unified ForkOps scripts exceed 602,000 byte budget (${appBytes + vizBytes} bytes)`);
 assert(innerBytes <= 40_000, `Inner bootstrap exceeds 40,000 byte budget (viz double-bundling regression? ${innerBytes} bytes)`);
 
 const vizCss = readFileSync(new URL('./dist/forkops-viz.css', import.meta.url), 'utf8');

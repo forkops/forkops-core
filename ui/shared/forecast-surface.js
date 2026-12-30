@@ -36,8 +36,45 @@ const TIER_LBL = kv('full_stage_slip:Full stage + slip|stage_only:Stage calibrat
 const STEP_LBL = kv('amount:Amount|forecast_category:Forecast category|win_probability:Win probability');
 const SRC_LBL = kv('baseline:Base|sql_slot:SQL slot|rule:Rule');
 const TR_STEPS = [K_AM, K_FC, K_WP];
-const NARROW_SCR = /^(?:saved|lock|recap|nudge|thread|ask|discard|options|flows|scenario|period_pick|setup_team|setup_schedule|schedule|notes|new_deals|deal_detail)$/;
-const PAGES = kv('home:Sales Forecast|roll:Roll-up|model:Model forecast|flows:Switch view|period_pick:Quarter trajectory|detail:Details|deal_detail:Deal details|won_deals:Won deals|new_deals:New deals|range:Landing range|odds:Deal odds|compare:Comparison|bridge:Movement|saved:Saved changes|lock:Lock snapshot|recap:Locked recap|setup_team:Team setup|setup_schedule:Schedule setup|notes:Field notes|thread:Claude thread|accuracy:Accuracy|call_ledger:Call ledger|stages:Diagnostics');
+const NARROW_SCR = /^(?:saved|lock|recap|nudge|thread|ask|discard|options|flows|scenario|period_pick|setup_team|setup_schedule|schedule|notes|new_deals|deal_detail|model_rules)$/;
+const PAGES = kv('home:Sales Forecast|roll:Roll-up|model:Model forecast|flows:Switch view|period_pick:Quarter trajectory|detail:Details|deal_detail:Deal details|won_deals:Won deals|new_deals:New deals|range:Landing range|odds:Deal odds|compare:Comparison|bridge:Movement|saved:Saved changes|lock:Lock snapshot|recap:Locked recap|setup_team:Team setup|setup_schedule:Schedule setup|notes:Field notes|thread:Claude thread|accuracy:Accuracy|call_ledger:Call ledger|stages:Diagnostics|model_rules:Model & rules');
+const K_MRU = 'model_rules';
+const MR_DEF = {
+  include_create_and_close: true, current_quarter_only: true, lookback_days: 365, min_deal_amount: null, exclude_deal_types: [],
+  win_rate_multiplier: 1, slip_discount_pct: 0, stage_prior_strength: 5, slip_prior_strength: 5, min_stage_sample: 3,
+  past_due_factor: 0.7, stagnation_multiplier: 2, stagnation_penalty: 0.8, backtest_quarters: 4,
+  stagnation_days: 21, min_push_count: 2, model_gap_pct: 15, concentration_pct: 35, variance_gap_threshold_pct: 10,
+  max_docket_deals: 25, min_docket_deal_amount: null, movement_window_mode: 'since_last_locked_cycle',
+  'agenda_weights.model_gap_weight': 1, 'agenda_weights.wow_drop_weight': 1.5, 'agenda_weights.risk_weight': 1,
+};
+const MR_ADV = [
+  ['Model tilt & statistical priors', [
+    ['win_rate_multiplier', 'Win-rate tilt', 'Global conversion multiplier (1.0 = neutral).', '×', 0.5, 1.5, 0.05],
+    ['slip_discount_pct', 'Extra slip haircut', 'Extra % haircut on open odds & new deals.', '%', 0, 80, 1],
+    ['stage_prior_strength', 'Stage prior weight', 'EB shrinkage on small stage buckets.', '', 0, 50, 0.5],
+    ['slip_prior_strength', 'Slip prior weight', 'EB shrinkage for cross-quarter slip decay.', '', 0, 50, 0.5],
+    ['min_stage_sample', 'Min stage sample', 'Closed deals needed per stage bucket.', '', 1, 100, 1],
+    ['past_due_factor', 'Past-due factor', 'Multiplier on deals past close date.', '×', 0.1, 1, 0.05],
+    ['stagnation_multiplier', 'Stagnation threshold', 'Multiple of won stage dwell before stalled.', '×', 1.1, 5, 0.1],
+    ['stagnation_penalty', 'Stagnation penalty', 'Probability multiplier on stalled deals.', '×', 0.2, 1, 0.05],
+    ['backtest_quarters', 'Backtest quarters', 'Completed quarters scored in backtest.', '', 0, 8, 1],
+  ]],
+  ['Risk & variance thresholds', [
+    ['stagnation_days', 'Stalled commit days', 'Days in stage before stalled-commit alert.', 'd', 5, 180, 1],
+    ['min_push_count', 'Serial slipper pushes', 'Close-date pushes to flag a slipper.', '', 1, 10, 1],
+    ['model_gap_pct', 'Optimism gap trigger', 'Human > Model P50 % to flag audit.', '%', 1, 100, 1],
+    ['concentration_pct', 'Whale concentration', 'Single-deal share of remaining gap.', '%', 10, 90, 1],
+    ['variance_gap_threshold_pct', 'Roll-up variance gap', 'Human vs. Model % flag threshold.', '%', 1, 50, 1],
+  ]],
+  ['Inspection docket & agenda ranking', [
+    ['max_docket_deals', 'Max docket deals', 'Cap on deals shown on the call docket.', '', 5, 100, 1],
+    ['min_docket_deal_amount', 'Min docket amount', 'Blank adapts to team median (max $25K).', '$', 0, 1e8, 1000, 1],
+    ['movement_window_mode', 'Movement window', 'Pipeline bridge comparison window.', 'sel', [['since_last_locked_cycle', 'Since lock'], ['trailing_7d', 'Trailing 7d']]],
+    ['agenda_weights.model_gap_weight', 'Model-gap weight', 'Agenda rank weight on Human vs. P50 gap.', '', 0, 20, 0.1],
+    ['agenda_weights.wow_drop_weight', 'WoW-drop weight', 'Agenda rank weight on downward call shifts.', '', 0, 20, 0.1],
+    ['agenda_weights.risk_weight', 'Risk-pipe weight', 'Agenda rank weight on flagged pipeline.', '', 0, 20, 0.1],
+  ]],
+];
 const SUITE_FLOWS = [
   ['sales_analytics', 'Sales Analytics', 'Bookings pacing, pipeline movement, coverage & where we win'],
   ['sales_forecast', LBL_SF, 'Team call, Model Forecast, deal inspection & weekly lock'],
@@ -311,7 +348,8 @@ export function buildForecastModel(payload) {
       va: numOpt(diag.avg_override_value_add_pct), n: num(diag.completed_checkpoints),
       rs: pickA(outs.forecast_accuracy, diag.forecast_accuracy_rows),
     },
-    ht, canW, canSub, canNudge, demo, isOwner: !demo && pkgRole === 'owner' && canW, pkg: str(payload?.package?.name || engine),
+    ht, canW, canSub, canNudge, demo, isOwner: !demo && pkgRole === 'owner' && canW, pkg: str(payload?.package?.name || engine), ver: str(payload?.package?.version),
+    cfg: obj(payload?.config) || {},
     cust: {
       bc: obj(diag.base_comparison), ars: obj(diag.active_rules_summary), ri: obj(diag.rule_impacts),
       rb: obj(diag.overrides_rulebook), bt: obj(diag.backtest_status),
@@ -321,7 +359,7 @@ export function buildForecastModel(payload) {
 }
 
 export function renderForecastSurface(document, host, initialPayload, actions = {}) {
-  const bM = buildForecastModel, view = document.defaultView, { callServerTool: callT, refreshPackage: refP, selectPackage: selPkg, openLibrary: openLib, sendMessage: sendM, openManage: openM, openEdit: openE, openGoals: openG, openLink: openL, updateModelContext: updC } = actions;
+  const bM = buildForecastModel, view = document.defaultView, { callServerTool: callT, refreshPackage: refP, applyEditedMeta: applyEdM, selectPackage: selPkg, openLibrary: openLib, sendMessage: sendM, openManage: openM, openEdit: openE, openGoals: openG, openLink: openL, updateModelContext: updC } = actions;
   let m = bM(initialPayload);
   const viewScr = v => (v && VIEW_SCR[lo(v)]) || K_HM;
   const isHome = () => scr === K_HM || (scr === K_MD && !m.an);
@@ -333,7 +371,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
   let dr = {}, vds = {}, dIdx = 0, nFlt = 'all', dirty = false, busy = false, err = '';
   let ch = 0, nKey = m.os[0]?.k || m.top?.k || '', copied = false, nMsg = '', nOk = true;
   let comp = '', lTrig = '', dead = false, thInp = m.th || '';
-  let sd = null, notice = '', sQ = '', rFlt = 0, rSort = 0, lFlt = 0, rScp = null, rExp = {}, exp = {};
+  let sd = null, mr = null, mrAdv = false, notice = '', sQ = '', rFlt = 0, rSort = 0, lFlt = 0, rScp = null, rExp = {}, exp = {};
   let dId = '', loadKey = '', loadLbl = '', pendC = null;
   let newAct = { text: '', owner: '', due: '' };
   let mlMenu = null, activeClr = null, capFit = null, capClr = null, svgUid = 0, custOpen = false, tracePop = null;
@@ -365,6 +403,80 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
   const edN = () => by(eKey) || m.an, activeDeals = () => (inM ? m.mlDs : m.ds);
   const canFocus = () => !view?.navigator?.userActivation || view.navigator.userActivation.isActive;
   const noMl = () => m.ml.st === 'cannot_compute' || (!m.ml.ok && m.ml.w === 0 && !m.mlDs.length);
+  const mrSnap = (cfg = {}) => {
+    const out = {}, aw = obj(cfg.agenda_weights) || {};
+    for (const k in MR_DEF) {
+      const def = MR_DEF[k], raw = k.startsWith('agenda_weights.') ? aw[k.slice(15)] : cfg[k];
+      if (k === 'exclude_deal_types') out[k] = isArr(raw) ? raw.join(', ') : (isStr(raw) ? raw : '');
+      else if (typeof def === 'boolean') out[k] = raw === undefined ? def : Boolean(raw);
+      else if (k === 'movement_window_mode') out[k] = isStr(raw) ? raw : def;
+      else out[k] = raw === undefined ? def : (raw === null || raw === '' ? null : numOpt(raw));
+    }
+    return out;
+  };
+  const mrNorm = (k, raw) => {
+    const def = MR_DEF[k];
+    if (k === 'exclude_deal_types') return (isArr(raw) ? raw : str(raw).split(',')).map(x => lo(x)).filter(Boolean);
+    if (typeof def === 'boolean') return Boolean(raw);
+    if (k === 'movement_window_mode') return str(raw) || def;
+    if (raw === '' || raw == null) return def === null ? null : NaN;
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : NaN;
+  };
+  const mrEq = (k, a, b) => {
+    const x = mrNorm(k, a), y = mrNorm(k, b);
+    if (isArr(x) && isArr(y)) return x.length === y.length && x.every((v, i) => v === y[i]);
+    return x === y;
+  };
+  const mrHasNonDef = snap => O.keys(MR_DEF).some(k => !mrEq(k, snap[k], MR_DEF[k]));
+  const mrDiffCount = (base, cur) => O.keys(MR_DEF).filter(k => !mrEq(k, base[k], cur[k])).length;
+  const mrBuildPatch = (base, cur) => {
+    const patch = {}, aw = {};
+    for (const k in MR_DEF) {
+      if (mrEq(k, base[k], cur[k])) continue;
+      const v = mrNorm(k, cur[k]);
+      if (typeof v === 'number' && !Number.isFinite(v)) return { error: `Enter a valid number for ${un(k.split('.').at(-1))}.` };
+      if (typeof v === 'number' && v < 0) return { error: `${cap(un(k.split('.').at(-1)))} must be >= 0.` };
+      if (k.startsWith('agenda_weights.')) aw[k.slice(15)] = v;
+      else patch[k] = v;
+    }
+    if (O.keys(aw).length) patch.agenda_weights = aw;
+    return { patch: O.keys(patch).length ? patch : null };
+  };
+  const mrSyncSaveBar = () => {
+    if (!mr) return;
+    const dCnt = mrDiffCount(mrSnap(m.cfg), mr), sb = qs('#mr-save-btn'), dl = qs('#mr-dirty');
+    if (sb) sb.disabled = busy || dCnt === 0;
+    if (dl) tx(dl, dCnt ? pl(dCnt, 'unsaved change') : '');
+  };
+  const custSections = (showRi = true) => {
+    const { ars, ri, rb } = m.cust, aRules = arr(ars?.rules), aSlots = arr(ars?.slots);
+    const dSec = (a, t, ...k) => h('div', 'diag-cust', { [a]: '1' }, sec(t, ...k));
+    const evV = v => (v != null ? V(`${$s(v)} EV`, sgnC(v, K_WT, K_MT)) : V(DH, K_MT));
+    const riFacts = showRi && ri ? ok([
+      ri.base_p50 != null && ['Base P50 ', $(ri.base_p50)], ri.final_p50 != null && ['Active P50 ', $(ri.final_p50)],
+      ri.p50_delta != null && ['P50 Δ ', $s(ri.p50_delta), '', sgnC(num(ri.p50_delta), K_WT, '')],
+      ri.total_delta_expected_amount != null && ['EV Δ ', $s(ri.total_delta_expected_amount), '', sgnC(num(ri.total_delta_expected_amount), K_WT, '')],
+    ]) : [];
+    const rulesSec = aRules.length && dSec('data-diag-rules', 'Active rules', riFacts.length && fFacts(riFacts), L(...aRules.map(r => {
+      const dEv = numOpt(r.delta_expected_amount), cs = obj(r.category_shifts), rds = arr(r.rollup_deltas), flg = num(r.flags_added);
+      const { review_by: rby, review_overdue: rov, deals_affected: da0, impact_summary: imp } = r;
+      const vEl = dEv != null ? evV(dEv) : V(cs ? `${pl(num(cs.deals_shifted), 'deal')} shifted` : (rds.length ? pl(rds.length, 'node') : (flg > 0 ? pl(flg, 'flag') : DH)), dEv == null && !cs && !rds.length && !flg ? K_MT : '');
+      const sub = ok([str(r.reason), str(r.owner), da0 != null && pl(num(da0), 'deal'), !rov && isStr(rby) && `Review by ${rby}`]).join(' · ');
+      return D(K_DG, GR(S0(B(str(r.label || r.id)), S(K_DTG, isStr(r.step) && rp(un(r.step)), r.source === 'rulebook' && rp('Rulebook', K_MD), rov && rp(`Review overdue${isStr(rby) ? ` (${rby})` : ''}`))), E(sub)), vEl, S(K_MT, str(imp) || (cs?.dollars_shifted != null ? $(cs.dollars_shifted) : '')));
+    })));
+    const slotsSec = aSlots.length && dSec('data-diag-slots', 'Active SQL slots', L(...aSlots.map(sl => {
+      const { slot_name: sn, deals_affected: da0, impact_summary: imp, query_ref: qr, sql_preview: spv } = sl;
+      const row = D(K_DG, GR(S0(B(str(sl.summary || un(sn))), S(K_DTG, isStr(sl.step) && rp(un(sl.step), K_MD), sl.supports_point_in_time === false && rp('Live only'))), E(ok([un(sn), da0 != null && pl(num(da0), 'deal')]).join(' · '))), evV(numOpt(sl.delta_expected_amount)), S(K_MT, str(imp)));
+      const sqlBlk = m.isOwner && (isStr(qr) || isStr(spv)) ? h('div', 'slot-sql-wrap', { 'data-slot-sql': '1' }, isStr(qr) && S(K_MT, `Query: ${qr}`), isStr(spv) && h('code', 'slot-sql', 0, str(spv))) : null;
+      return sqlBlk ? D0(row, sqlBlk) : row;
+    })));
+    const { rulebook_version: rv, overrides_rulebook: rbOv, inherited_shared_rule_ids: inh, overridden_keys: ovK, overridden_rule_ids: ovR, summary: rbSum } = rb || {};
+    const rbSec = rb && (rv != null || rbOv || arr(ovK).length || arr(ovR).length || arr(inh).length || isStr(rbSum)) && dSec('data-diag-rulebook', 'Workspace Rulebook',
+      fFacts(ok([rv != null && ['Version ', `v${rv}`], ['Status ', rbOv ? 'Overrides rulebook' : 'Inherits rulebook', '', rbOv ? K_WT : K_GD], arr(inh).length && ['Shared rules ', arr(inh).join(', ')], arr(ovK).length && ['Overridden definitions ', arr(ovK).join(', ')], arr(ovR).length && ['Overridden rules ', arr(ovR).join(', ')]])),
+      isStr(rbSum) && nt(rbSum));
+    return { rulesSec, slotsSec, rbSec, hasCust: !!(aRules.length || aSlots.length) };
+  };
   const confirmBox = expAct => (pendC && pendC.act === expAct ? D('confirm-card',
     D('confirm-body', B('Confirm action'), P(pendC.sum)),
     D('confirm-acts', sAct('cancel_confirm', 'Cancel', '', '', dis()), okB('confirm_write', busy ? 'Working…' : pendC.lbl, pendC.ic || K_CK))) : null);
@@ -1508,31 +1620,8 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         return dgR(str(s.stage, 'Open'), sub, oa != null ? `${$(oa)} → ${$(s.expected_amount)}` : $(s.expected_amount), fmtPct1(numOpt(s.avg_win_probability_pct)), K_MD);
       });
       const { ars, ri, rb, bt } = m.cust, aRules = arr(ars?.rules), aSlots = arr(ars?.slots);
-      const dSec = (a, t, ...k) => h('div', 'diag-cust', { [a]: '1' }, sec(t, ...k));
-      const evV = v => (v != null ? V(`${$s(v)} EV`, sgnC(v, K_WT, K_MT)) : V(DH, K_MT));
+      const { rulesSec, slotsSec, rbSec } = custSections(true);
       const par = xs => { const s = arr(xs).join(', '); return s ? ` (${s})` : ''; };
-      const riFacts = ri ? ok([
-        ri.base_p50 != null && ['Base P50 ', $(ri.base_p50)], ri.final_p50 != null && ['Active P50 ', $(ri.final_p50)],
-        ri.p50_delta != null && ['P50 Δ ', $s(ri.p50_delta), '', sgnC(num(ri.p50_delta), K_WT, '')],
-        ri.total_delta_expected_amount != null && ['EV Δ ', $s(ri.total_delta_expected_amount), '', sgnC(num(ri.total_delta_expected_amount), K_WT, '')],
-      ]) : [];
-      const rulesSec = aRules.length && dSec('data-diag-rules', 'Active rules', riFacts.length && fFacts(riFacts), L(...aRules.map(r => {
-        const dEv = numOpt(r.delta_expected_amount), cs = obj(r.category_shifts), rds = arr(r.rollup_deltas), flg = num(r.flags_added);
-        const { review_by: rby, review_overdue: rov, deals_affected: da0, impact_summary: imp } = r;
-        const vEl = dEv != null ? evV(dEv) : V(cs ? `${pl(num(cs.deals_shifted), 'deal')} shifted` : (rds.length ? pl(rds.length, 'node') : (flg > 0 ? pl(flg, 'flag') : DH)), dEv == null && !cs && !rds.length && !flg ? K_MT : '');
-        const sub = ok([str(r.reason), str(r.owner), da0 != null && pl(num(da0), 'deal'), !rov && isStr(rby) && `Review by ${rby}`]).join(' · ');
-        return D(K_DG, GR(S0(B(str(r.label || r.id)), S(K_DTG, isStr(r.step) && rp(un(r.step)), r.source === 'rulebook' && rp('Rulebook', K_MD), rov && rp(`Review overdue${isStr(rby) ? ` (${rby})` : ''}`))), E(sub)), vEl, S(K_MT, str(imp) || (cs?.dollars_shifted != null ? $(cs.dollars_shifted) : '')));
-      })));
-      const slotsSec = aSlots.length && dSec('data-diag-slots', 'Active SQL slots', L(...aSlots.map(sl => {
-        const { slot_name: sn, deals_affected: da0, impact_summary: imp, query_ref: qr, sql_preview: spv } = sl;
-        const row = D(K_DG, GR(S0(B(str(sl.summary || un(sn))), S(K_DTG, isStr(sl.step) && rp(un(sl.step), K_MD), sl.supports_point_in_time === false && rp('Live only'))), E(ok([un(sn), da0 != null && pl(num(da0), 'deal')]).join(' · '))), evV(numOpt(sl.delta_expected_amount)), S(K_MT, str(imp)));
-        const sqlBlk = m.isOwner && (isStr(qr) || isStr(spv)) ? h('div', 'slot-sql-wrap', { 'data-slot-sql': '1' }, isStr(qr) && S(K_MT, `Query: ${qr}`), isStr(spv) && h('code', 'slot-sql', 0, str(spv))) : null;
-        return sqlBlk ? D0(row, sqlBlk) : row;
-      })));
-      const { rulebook_version: rv, overrides_rulebook: rbOv, inherited_shared_rule_ids: inh, overridden_keys: ovK, overridden_rule_ids: ovR, summary: rbSum } = rb || {};
-      const rbSec = rb && (rv != null || rbOv || arr(ovK).length || arr(ovR).length || arr(inh).length || isStr(rbSum)) && dSec('data-diag-rulebook', 'Workspace Rulebook',
-        fFacts(ok([rv != null && ['Version ', `v${rv}`], ['Status ', rbOv ? 'Overrides rulebook' : 'Inherits rulebook', '', rbOv ? K_WT : K_GD], arr(inh).length && ['Shared rules ', arr(inh).join(', ')], arr(ovK).length && ['Overridden definitions ', arr(ovK).join(', ')], arr(ovR).length && ['Overridden rules ', arr(ovR).join(', ')]])),
-        isStr(rbSum) && nt(rbSum));
       const { status: btSt0, basis: bb, quarters_evaluated: bq, uses_static_deal_attributes: bsa, static_fields: bsf, approximate_field_not_snapshotted: bap, un_snapshotted_fields: buf, live_sql_slots: bls, explanation: bex, suggested_prompt: bsp } = bt || {};
       const btSt = lo(btSt0), btNote = bt && btSt && (() => {
         if (btSt === 'backtest_unavailable_live_sql_slot') {
@@ -1853,13 +1942,75 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     },
     options() {
       const mkO = xs => ok(xs).map(x => opt(...x));
+      const { ars } = m.cust, rN = arr(ars?.rules).length, sN = arr(ars?.slots).length;
+      const mrMeta = (rN || sN)
+        ? ok([rN && pl(rN, 'rule'), sN && pl(sN, 'slot')]).join(' · ')
+        : (mrHasNonDef(mrSnap(m.cfg)) ? 'Custom knobs' : 'Standard');
       const is = mkO([
         [K_SC, LBL_WS, 'calendar'],
         canTeam() && [K_ST, m.demo ? 'Team roster' : 'Team', 'tree', m.hm === 'auto_derived' ? 'Setup' : `${new Set(m.ns.map(n => n.lv)).size} layers`],
         openG && ['goals', 'Goals & quotas', K_SL, m.ml.q ? $(m.ml.q) : 'Set'],
+        [K_MRU, 'Model & rules', K_SL, mrMeta],
       ]);
       const ts = mkO([refP && ['refresh', 'Refresh data', K_RS]]);
       return D('options', ...is, ts.length && D('options-sub', ...ts));
+    },
+    model_rules() {
+      if (!mr) mr = mrSnap(m.cfg);
+      const base = mrSnap(m.cfg), ed = m.isOwner && !!callT, dCnt = mrDiffCount(base, mr), nonDef = mrHasNonDef(mr);
+      const { rulesSec, slotsSec, rbSec, hasCust } = custSections(false);
+      const rbVer = m.cust.rb?.rulebook_version;
+      const sub = ok([`${m.pkg}${m.ver ? `@${m.ver}` : ''}`, rbVer != null && `Rulebook v${rbVer}`, 'Cadence & deadlines live in Weekly schedule.']).join(' · ');
+      const bRow = (l, h0, ctl) => D('mr-row', GR(B(l), E(h0)), ctl);
+      const bTog = (k, l, h0) => bRow(l, h0, ed
+        ? D('mr-seg', ...[[true, 'On'], [false, 'Off']].map(([v, t]) => btn(`mrtog:${k}:${v ? 1 : 0}`, cx('mr-sb', mr[k] === v && K_ON), { [AP]: '' + (mr[k] === v) }, t)))
+        : V(mr[k] ? 'On' : 'Off'));
+      const bLook = () => {
+        const cur = num(mr.lookback_days, 365), ps = [[180, '180d'], [365, '365d'], [730, '2yr']];
+        if (!ed) return bRow('Historical calibration lookback', 'Trailing closed deals used to calibrate stage & slip odds.', V(`${cur}d`));
+        const inP = ps.some(([v]) => v === cur);
+        return bRow('Historical calibration lookback', 'Trailing closed deals used to calibrate stage & slip odds.',
+          D('mr-seg', ...ps.map(([v, t]) => btn(`mrtog:lookback_days:${v}`, cx('mr-sb', cur === v && K_ON), { [AP]: '' + (cur === v) }, t)),
+            !inP && V(`${cur}d`, 'mr-cur')));
+      };
+      const bInp = (k, l, h0, ph, pfx = '', isTxt = false) => bRow(l, h0, ed
+        ? D('mr-iw', pfx && S(K_MT, pfx), h('input', cx('line-input mr-in', isTxt && 'mr-in--w'), { name: `mr:${k}`, type: isTxt ? 'text' : 'number', placeholder: ph, ...(isTxt ? {} : { min: 0, step: 'any' }), ...al(l), value: mr[k] == null ? '' : '' + mr[k] }))
+        : V(mr[k] === '' || mr[k] == null ? 'None' : `${pfx}${mr[k]}`));
+      const advEl = h('details', 'mr-adv', { 'data-mr-adv': '1', ...(mrAdv ? { open: '' } : {}) },
+        h('summary', 'mr-adv-sum', 0, S0(S('mr-adv-ch', '▸'), ' Advanced calibration & call triggers'), S(K_MT, '20 settings')),
+        D('mr-adv-body', ...MR_ADV.map(([gt, fs]) => D('mr-grp', S('mr-gl', gt), D('mr-grid', ...fs.map(f0 => {
+          const [k, l, h0, u, a1, a2, a3] = f0, cur = mr[k];
+          let ctl;
+          if (!ed) ctl = V(u === 'sel' ? (a1.find(x => x[0] === cur)?.[1] || str(cur)) : (cur === '' || cur == null ? 'Auto' : (u === '$' ? `${m.sym}${cur}` : `${cur}${u}`)));
+          else if (u === 'sel') ctl = sel(`mr:${k}`, a1, cur, l);
+          else ctl = D('mr-iw mr-iw--s', u === '$' && S(K_MT, m.sym), h('input', 'line-input mr-in', { name: `mr:${k}`, type: 'number', min: a1, max: a2, step: a3, placeholder: 'Auto', ...al(l), value: cur == null ? '' : '' + cur }), u && u !== '$' && S(K_MT, u));
+          return D('mr-cell', D('mr-ct', B(l), ctl), E(h0));
+        }))))));
+      advEl.addEventListener('toggle', () => { mrAdv = advEl.open; });
+      const askRuleB = ed && sAct('ask_rule', hasCust ? '+ Add or edit in Claude' : 'Ask Claude to add a rule', 'up', K_SM);
+      const custBlk = hasCust
+        ? D0(rulesSec, slotsSec, askRuleB && D('mr-ask', askRuleB))
+        : sec('Custom rules & SQL slots', D('mr-empty', GR(B('No custom rules or SQL slots active'), E('Running standard sales_forecast defaults. Add conditional rules (partner boosts, Commit gates, deal caps) or SQL slots via Claude or Git.')), askRuleB));
+      const cBox = confirmBox(K_MRU);
+      const saveDis = busy || dCnt === 0 ? { [K_FL2]: K_TT } : 0;
+      return D0(
+        hd('Model & rules', sub, ed && nonDef ? sAct('mr_reset', 'Reset knobs', '', K_SM, dis()) : null),
+        !ed && nt('Read-only view — Workspace Owners can adjust model settings and custom rules.'),
+        sec('Model basics', D('mr-list',
+          bTog('include_create_and_close', 'Include create-and-close velocity', 'Add expected revenue from deals created and won before quarter end.'),
+          bTog('current_quarter_only', 'Current quarter pipeline only', 'Limit open pipeline to current-quarter, past-due, and undated deals.'),
+          bLook(),
+          bInp('min_deal_amount', 'Minimum deal size floor', 'Ignore deals smaller than this amount (blank = no floor).', 'None', m.sym),
+          bInp('exclude_deal_types', 'Excluded deal types', 'Comma-separated CRM deal types excluded from this forecast.', 'e.g. renewal, services', '', true))),
+        advEl,
+        custBlk,
+        rbSec || sec('Workspace Rulebook', nt('Inherits active workspace defaults.')),
+        cBox,
+        notice && D('msg good', notice),
+        errP(),
+        !cBox && (ed
+          ? A(cancelB(), h('span', 'mr-dirty', { id: 'mr-dirty' }, dCnt ? `${pl(dCnt, 'unsaved change')}` : ''), btn('mr_save', cx('act', K_PR), { id: 'mr-save-btn', ...saveDis }, busy ? K_SV : 'Save settings'))
+          : A(sAct(K_BK, 'Back', K_BK))));
     },
     scenario() {
       const sDis = () => (busy || !refP ? { disabled: 'true' } : 0);
@@ -2057,7 +2208,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     rCtx();
   };
 
-  const reset = (tm = null) => { const hS = tm === true || (tm !== false && !m.an) ? K_MD : K_HM; stack = []; inM = hS === K_MD; sc = 0; scr = hS; mKey = m.ak; rScp = null; rFlt = 0; rExp = {}; dirty = false; pendC = null; sd = null; custOpen = false; tracePop = null; clr(); };
+  const reset = (tm = null) => { const hS = tm === true || (tm !== false && !m.an) ? K_MD : K_HM; stack = []; inM = hS === K_MD; sc = 0; scr = hS; mKey = m.ak; rScp = null; rFlt = 0; rExp = {}; dirty = false; pendC = null; sd = null; mr = null; custOpen = false; tracePop = null; clr(); };
   const pop = () => { const p = stack.pop(); pendC = null; tracePop = null; if (!p) return reset(); [scr, mKey, inM, sc, rScp, rFlt, lTrig] = p; clr(); };
 
   const sync = async (force = false, scenario, nextParams = null, keyTag = '', reloadEd = false) => {
@@ -2123,9 +2274,58 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     done(res);
   };
 
+  const writeEdit = async (args, fb) => {
+    clr();
+    if (!callT) return { raw: null, data: { ok: true } };
+    busy = true; paint();
+    try {
+      const raw = await callT({ name: 'apply_package_edit', arguments: args });
+      const data = extractToolJson(raw, fb);
+      busy = false; sy.pc.clear();
+      return { raw, data: data || { ok: true } };
+    } catch (e) {
+      busy = false; err = errDetail(e, fb); paint(); return false;
+    }
+  };
+
+  const subModelRules = async () => {
+    if (busy || !m.isOwner || !mr) return;
+    const { patch, error } = mrBuildPatch(mrSnap(m.cfg), mr);
+    if (error) { err = error; return paint(); }
+    if (!patch) return;
+    const args = { package: m.pkg, ops: [{ op: 'set_config', config: patch }], publish: true };
+    pendC = null;
+    const out = await writeEdit(args, 'Could not save model settings.');
+    if (!out) return;
+    const finish = async ({ raw, data }) => {
+      const np = raw && applyEdM ? await applyEdM(raw) : null;
+      if (np && !dead) { sy.at = Date.now(); m = bM(np); sy.sp = m.pr; putP(np); }
+      else if (data?.package) { m.cfg = { ...m.cfg, ...patch }; }
+      mr = mrSnap(m.cfg);
+      notice = data?.auto_forked && isStr(data.package)
+        ? `Saved to ${data.package}${isStr(data.version) ? `@${data.version}` : ''}.`
+        : 'Model settings saved.';
+      paint(true);
+      if (!np && refP) void sync(true);
+    };
+    if (isConfReq(out.data)) {
+      pendC = { act: K_MRU, tool: 'apply_package_edit', pl: args, tok: out.data.confirmation_token, sum: str(out.data.summary, `Publish updated model settings for '${m.pkg}'.`), lbl: 'Confirm & save', ic: K_CK, fb: 'Could not save model settings.', done: finish };
+      return paint(true);
+    }
+    await finish(out);
+  };
+
   const runConfirmed = async () => {
     if (busy || !pendC) return;
     const pc = pendC;
+    if (pc.tool === 'apply_package_edit') {
+      const out = await writeEdit({ ...pc.pl, confirmation_token: pc.tok }, pc.fb);
+      if (!out) return;
+      if (isConfReq(out.data)) { pendC = { ...pc, tok: out.data.confirmation_token, sum: str(out.data.summary, pc.sum) }; return paint(true); }
+      pendC = null;
+      await pc.done(out);
+      return;
+    }
     const res = await write(pc.act, pc.pl, pc.fb, pc.tok);
     if (!res) return;
     if (isConfReq(res)) {
@@ -2310,6 +2510,18 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         cust_tog: () => { custOpen = !custOpen; paint(f ? 'cust_tog' : false); },
         tr_close: () => { dismissTrace(true); },
         ask_bt: () => { if (isStr(m.cust.bt?.suggested_prompt)) toAsk(m.cust.bt.suggested_prompt); },
+        ask_rule: () => toAsk(m.cust.on
+          ? `Show our active rules and SQL slots in ${m.pkg}, and help me adjust or add a rule.`
+          : `Add a custom rule to ${m.pkg} (e.g. boost partner deals >= $25k by 1.5x on win_probability, or downgrade Commit deals before Negotiation to Best Case).`),
+        mr_reset: () => { if (!m.isOwner) return; mr = mrSnap(MR_DEF); pendC = null; notice = ''; err = ''; paint(true); },
+        mr_save: () => { void subModelRules(); },
+        mrtog: () => {
+          if (!m.isOwner || !mr) return;
+          const [k, v] = g.split(':');
+          if (!(k in MR_DEF)) return;
+          mr[k] = typeof MR_DEF[k] === 'boolean' ? v === '1' : +v;
+          pendC = null; notice = ''; clrErr(); paint(key);
+        },
         flow: () => { const f0 = SUITE_FLOWS.find(x => x[0] === g); openFlow(g, f0 ? f0[1] : g); },
         all_pkgs: () => openLib?.(), manage: () => openM?.(), customize: () => openE?.(),
         goals: () => openG?.({ period: m.pr || undefined, pipelineId: m.pid, metric: 'closed_won', packageName: m.engine, returnFocusEl: qs('[data-go="goals"]') || undefined }),
@@ -2382,6 +2594,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     }
     else if (a === 'thread') { thInp = m.th || ''; err = ''; }
     else if (a === K_ST || a === K_SS) sd = null;
+    else if (a === K_MRU) { mr = mrSnap(m.cfg); mrAdv = false; }
     notice = ''; scr = a; paint(f);
   }
 
@@ -2404,6 +2617,11 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     if (t.inputMode === 'decimal') sp(t, '--digits', max(1, val.length));
     if (nm === 'prompt') return void (comp = val);
     if (nm === 'thread_url') return void ((thInp = val), (err = ''));
+    if (nm?.startsWith('mr:') && mr && m.isOwner) {
+      const k = nm.slice(3);
+      if (k in MR_DEF) { mr[k] = k === 'exclude_deal_types' || k === 'movement_window_mode' ? val : (val === '' ? null : val); pendC = null; notice = ''; clrErr(); mrSyncSaveBar(); }
+      return;
+    }
     if (nm?.startsWith('act_')) return void ((newAct[nm.slice(4)] = val), clrErr());
     if (nm === 'ntarget') { if (val !== nKey) { nKey = val; copied = false; nMsg = ''; pendC = null; paint(); } return; }
     if (nm === 'sflt' && sd) {
