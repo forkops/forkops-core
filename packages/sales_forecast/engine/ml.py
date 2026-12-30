@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
+from forkops_core.packages import engine_helpers as fmt
 from forkops_core.packages.engine_helpers import (
     collect_won_deals,
     fiscal_quarter_label,
@@ -24,7 +25,6 @@ from forkops_core.packages.engine_helpers import (
 from forkops_core.packages.semantic_profile import DEFAULT_REVENUE_FIELD
 from forkops_core.time import DEFAULT_FY_START_MONTH, period_bounds, resolve_zone, use_workspace_timezone
 
-from ...sales_analytics.engine import formatters as fmt
 from .backtest import compute_model_backtest
 from .models import (
     classify_deal_risk,

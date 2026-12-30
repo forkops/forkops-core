@@ -37,6 +37,7 @@ import yaml
 
 from forkops_core import ABI_VERSION
 from forkops_core.packages.errors import CompileError, PackageError
+from forkops_core.packages.rules import dump_rules_yaml, load_rules_yaml
 from forkops_core.packages.schema import QUERY_NAME_RE, VIEW_ID_RE, validate_spec
 
 PackageTier = Literal["L1", "L2", "L3"]
@@ -93,12 +94,17 @@ def classify_package_tier(spec: Mapping[str, Any], *, has_engine_py: bool = Fals
     """Deterministically classify a package into L1 (Config), L2 (Governed SQL/Views/Workflows), or L3 (Python)."""
     if has_engine_py:
         return "L3"
-    has_l2 = bool(spec.get("queries")) or bool(spec.get("views")) or bool(spec.get("workflows"))
+    has_l2 = (
+        bool(spec.get("queries"))
+        or bool(spec.get("slots"))
+        or bool(spec.get("views"))
+        or bool(spec.get("workflows"))
+    )
     if not has_l2:
         cfg = spec.get("config")
         if isinstance(cfg, Mapping):
-            # Check for Layer-3 SQL compute hook references in config
-            if cfg.get("deal_filter_query") or cfg.get("custom_play_queries"):
+            # Check for SQL slot or legacy Layer-3 SQL compute hook references in config
+            if cfg.get("slots") or cfg.get("deal_filter_query") or cfg.get("custom_play_queries"):
                 has_l2 = True
             scope_cfg = cfg.get("scope")
             if isinstance(scope_cfg, Mapping) and scope_cfg.get("deal_filter_query"):
@@ -219,6 +225,8 @@ def dir_to_spec(pkg_dir: Path | str, *, validate: bool = True) -> CompiledPackag
         spec["scenarios"] = deepcopy(manifest["scenarios"])
     if manifest.get("theme"):
         spec["theme"] = deepcopy(manifest["theme"])
+    if manifest.get("slots") is not None:
+        spec["slots"] = deepcopy(manifest["slots"])
 
     raw_requires = manifest.get("requires")
     if raw_requires is not None and not isinstance(raw_requires, Mapping):
@@ -232,6 +240,20 @@ def dir_to_spec(pkg_dir: Path | str, *, validate: bool = True) -> CompiledPackag
         cfg = _load_yaml_mapping(cfg_path)
         if cfg:
             spec["config"] = cfg
+
+    # rules.yaml (or inline manifest.rules — never both)
+    rules_path = root / "rules.yaml"
+    if rules_path.is_file():
+        _assert_inside_root(root, rules_path)
+        if manifest.get("rules") is not None:
+            raise CompileError(
+                "Declare declarative rules in either `rules.yaml` or `forkops.yaml` (`rules:`), not both."
+            )
+        parsed_rules = load_rules_yaml(rules_path.read_text(encoding="utf-8"), validate=False)
+        if parsed_rules:
+            spec["rules"] = parsed_rules
+    elif manifest.get("rules") is not None:
+        spec["rules"] = deepcopy(manifest["rules"])
 
     # context.yaml
     context_yaml: str | None = None
@@ -351,7 +373,13 @@ def dir_to_spec(pkg_dir: Path | str, *, validate: bool = True) -> CompiledPackag
     )
 
 
-_MANAGED_SPEC_FILES: frozenset[str] = frozenset({"forkops.yaml", "forkops.lock", "config.yaml", "context.yaml"})
+_MANAGED_SPEC_FILES: frozenset[str] = frozenset({
+    "forkops.yaml",
+    "forkops.lock",
+    "config.yaml",
+    "context.yaml",
+    "rules.yaml",
+})
 _MANAGED_SPEC_DIRS: frozenset[str] = frozenset({"queries", "views", "workflows"})
 
 
@@ -459,6 +487,8 @@ def spec_to_dir(
             manifest["scenarios"] = deepcopy(spec["scenarios"])
         if spec.get("theme"):
             manifest["theme"] = deepcopy(spec["theme"])
+        if spec.get("slots"):
+            manifest["slots"] = deepcopy(spec["slots"])
         if views:
             manifest["view_order"] = [v["id"] for v in views]
         if workflows:
@@ -468,6 +498,11 @@ def spec_to_dir(
 
         if spec.get("config"):
             _assert_inside_root(staging, staging / "config.yaml").write_text(_dump_yaml(spec["config"]), encoding="utf-8")
+
+        if spec.get("rules"):
+            _assert_inside_root(staging, staging / "rules.yaml").write_text(
+                dump_rules_yaml(spec["rules"]), encoding="utf-8"
+            )
 
         if context_yaml:
             _assert_inside_root(staging, staging / "context.yaml").write_text(

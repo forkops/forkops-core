@@ -32,11 +32,17 @@ from forkops_core.db.sql_query import (
     validate_sql,
 )
 from forkops_core.packages.errors import PackageError
+from forkops_core.packages.registry import get_base_engine
 from forkops_core.packages.schema import (
     all_spec_queries,
     lint_views,
     validate_html_css_security,
     validate_spec,
+)
+from forkops_core.packages.slots import (
+    SlotValidationError,
+    extract_spec_slot_bindings,
+    validate_slot_gate2,
 )
 
 
@@ -233,6 +239,44 @@ def compile_and_verify(
             explain_diag = _explain_dry_run(reader, qname, vsql.exec_sql, bound)
             if explain_diag is not None:
                 diagnostics.append(explain_diag)
+
+    # Gate 2b: Validate bound SQL slots (explicit `slots:` and legacy hooks) against engine SqlSlotContract.
+    extends_ref = validated.get("extends")
+    base_engine = get_base_engine(extends_ref)
+    if reader is not None and base_engine is not None and base_engine.slot_contracts:
+        queries_by_name = {str(q["name"]): q for q in all_spec_queries(validated)}
+        slot_bindings = extract_spec_slot_bindings(validated, extends=extends_ref)
+        for sbinding in slot_bindings:
+            contract = base_engine.slot_contracts.get(sbinding.slot_name)
+            qinfo = queries_by_name.get(sbinding.query_ref)
+            if contract is None or qinfo is None:
+                continue
+            qsql = str(qinfo["sql"])
+            qdefaults = dict(qinfo.get("defaults") or {})
+            try:
+                vsql = validate_sql(qsql)
+                merged_params = {**sample_params, **qdefaults}
+                bound_in = {p: merged_params[p] for p in vsql.parameters if p in merged_params}
+                validate_slot_gate2(
+                    reader,
+                    binding=sbinding,
+                    query_sql=qsql,
+                    contract=contract,
+                    bound_params=bound_in,
+                )
+            except (SlotValidationError, SQLValidationError, PackageError, ValueError) as exc:
+                diagnostics.append(
+                    GateDiagnostic(
+                        gate=2,
+                        code="slot_contract_violation",
+                        target=sbinding.target_label,
+                        message=str(exc),
+                        hint=(
+                            f"Verify output columns, types, and bounds of query '{sbinding.query_ref}' "
+                            f"against slot '{sbinding.slot_name}' contract."
+                        ),
+                    )
+                )
 
     # ── Gate 3: View Binding, CSP/Sandbox Security & JS Lint ──────────────────
     views = validated.get("views") or []

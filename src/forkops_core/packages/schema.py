@@ -39,7 +39,9 @@ from forkops_core.packages.pulse_config import (
     resolve_revenue_pulse_config,
 )
 from forkops_core.packages.recipes import RECIPES, resolve_recipe
-from forkops_core.packages.registry import OFFICIAL_PACKAGE_NAMES, get_base_engine
+from forkops_core.packages.registry import OFFICIAL_PACKAGE_NAMES, get_base_engine, list_base_engines
+from forkops_core.packages.rules import validate_rules
+from forkops_core.packages.slots import validate_slot_bindings
 from forkops_core.packages.theme import THEME_FIELD_SET, validate_theme
 from forkops_core.time import period_bounds
 
@@ -127,10 +129,6 @@ _CALLOUT_DS_REF_RE = re.compile(
     r"\{\{\s*((?:base:)?[a-zA-Z_][a-zA-Z0-9_]*)(?:\[\s*\d+\s*\])?\.([a-zA-Z_][a-zA-Z0-9_]*)(?:\s*\|\s*[a-zA-Z0-9_]+)?\s*\}\}"
 )
 
-ALLOWED_EXTENDS: frozenset[str] = frozenset({
-    "sales_analytics@v1",
-    "sales_forecast@v1",
-})
 PARAM_SCOPES: frozenset[str] = frozenset({"global", "view"})
 VIEW_MODES: frozenset[str] = frozenset({"blocks", "sandbox", "editorial"})
 DATASET_KINDS: frozenset[str] = frozenset({"sql"})
@@ -495,6 +493,10 @@ PATCH_OP_SHAPES: dict[str, str] = {
     "remove_output": '{"op":"remove_output","id":str}',
     "upsert_scenario": '{"op":"upsert_scenario","scenario":{id,title,description?,config?,params?}}',
     "remove_scenario": '{"op":"remove_scenario","id":str}',
+    "set_rules": '{"op":"set_rules","rules":[{id,label,step,enabled?,when,adjust,reason,owner,review_by?}]|null}',
+    "upsert_rule": '{"op":"upsert_rule","rule":{id,label,step,enabled?,when,adjust,reason,owner,review_by?},"index?":int}',
+    "remove_rule": '{"op":"remove_rule","id":str}',
+    "set_slots": '{"op":"set_slots","slots":{slot_name:query_ref}|null,"replace?":bool}',
 }
 BASE_VIEWS_FIELD_SET: frozenset[str] = frozenset({
     "enabled",
@@ -513,6 +515,8 @@ OPTIONAL_SPEC_FIELDS: tuple[str, ...] = (
     "outputs",
     "workflows",
     "scenarios",
+    "rules",
+    "slots",
 )
 SPEC_FIELDS: tuple[str, ...] = (
     "schema_version",
@@ -532,6 +536,8 @@ SPEC_FIELDS: tuple[str, ...] = (
     "outputs",
     "workflows",
     "scenarios",
+    "rules",
+    "slots",
 )
 SPEC_FIELD_SET: frozenset[str] = frozenset(SPEC_FIELDS)
 REQUIRED_DEFINITION_FIELD_SET: frozenset[str] = (
@@ -614,6 +620,10 @@ PATCH_OPS: frozenset[str] = frozenset({
     "remove_output",
     "upsert_scenario",
     "remove_scenario",
+    "set_rules",
+    "upsert_rule",
+    "remove_rule",
+    "set_slots",
 })
 
 _INLINE_HANDLER_RE = re.compile(r"\bon[a-z]{2,20}\s*=", re.IGNORECASE)
@@ -3426,7 +3436,48 @@ def validate_spec(
                 "declare it in spec.queries (via upsert_query) first."
             )
 
-    canonical = {
+    # Validate bounded declarative YAML rules (Gate 1 anti-bloat guard) and engine-declared SQL slots.
+    step_contracts = base_engine.steps if base_engine is not None and base_engine.steps else None
+    slot_contracts = (
+        base_engine.slot_contracts
+        if base_engine is not None and base_engine.slot_contracts
+        else None
+    )
+    raw_rules = spec.get("rules")
+    validated_rules = (
+        validate_rules(raw_rules, step_contracts=step_contracts)
+        if raw_rules is not None
+        else []
+    )
+    raw_slots = spec.get("slots")
+    validated_slots = (
+        validate_slot_bindings(
+            raw_slots,
+            queries=queries,
+            slot_contracts=slot_contracts,
+            target_prefix="slots",
+        )
+        if raw_slots is not None
+        else {}
+    )
+    if isinstance(config, Mapping) and config.get("slots") is not None:
+        validate_slot_bindings(
+            config["slots"],
+            queries=queries,
+            slot_contracts=slot_contracts,
+            target_prefix="config.slots",
+        )
+    for scen in scenarios or ():
+        scen_cfg = scen.get("config")
+        if isinstance(scen_cfg, Mapping) and scen_cfg.get("slots") is not None:
+            validate_slot_bindings(
+                scen_cfg["slots"],
+                queries=queries,
+                slot_contracts=slot_contracts,
+                target_prefix=f"scenarios[{scen['id']!r}].config.slots",
+            )
+
+    canonical: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "title": title,
         "summary": summary,
@@ -3445,6 +3496,10 @@ def validate_spec(
         "workflows": workflows,
         "scenarios": scenarios,
     }
+    if validated_rules:
+        canonical["rules"] = validated_rules
+    if validated_slots:
+        canonical["slots"] = validated_slots
 
     encoded = json.dumps(canonical, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
     if len(encoded) > MAX_SPEC_BYTES:
@@ -5404,6 +5459,62 @@ def apply_patch_ops(
             remaining = [item for item in existing if item["id"] != sid]
             working["scenarios"] = remaining or None
 
+        elif op == "set_rules":
+            raw_r = op_item.get("rules")
+            if raw_r is None:
+                working.pop("rules", None)
+            elif not isinstance(raw_r, list):
+                raise PackageError(f"ops[{idx}] set_rules requires 'rules' to be a list or null")
+            else:
+                working["rules"] = deepcopy(raw_r)
+
+        elif op == "upsert_rule":
+            rule = op_item.get("rule")
+            if not isinstance(rule, Mapping) or not isinstance(rule.get("id"), str):
+                raise PackageError(f"ops[{idx}] upsert_rule requires a 'rule' object with 'id'")
+            rid = rule["id"]
+            existing = list(working.get("rules") or [])
+            existing_idx = next((i for i, item in enumerate(existing) if item.get("id") == rid), None)
+            if existing_idx is not None:
+                existing[existing_idx] = deepcopy(dict(rule))
+            else:
+                pos = op_item.get("index")
+                if isinstance(pos, int) and not isinstance(pos, bool) and 0 <= pos <= len(existing):
+                    existing.insert(pos, deepcopy(dict(rule)))
+                else:
+                    existing.append(deepcopy(dict(rule)))
+            working["rules"] = existing
+
+        elif op == "remove_rule":
+            rid = op_item.get("id")
+            existing = list(working.get("rules") or [])
+            if not isinstance(rid, str) or not any(item.get("id") == rid for item in existing):
+                raise PackageError(f"ops[{idx}] remove_rule: rule {rid!r} does not exist")
+            remaining = [item for item in existing if item.get("id") != rid]
+            if remaining:
+                working["rules"] = remaining
+            else:
+                working.pop("rules", None)
+
+        elif op == "set_slots":
+            raw_s = op_item.get("slots")
+            replace = bool(op_item.get("replace", False))
+            if raw_s is None:
+                working.pop("slots", None)
+            elif not isinstance(raw_s, Mapping):
+                raise PackageError(f"ops[{idx}] set_slots requires 'slots' to be an object or null")
+            else:
+                merged_slots = {} if replace else dict(working.get("slots") or {})
+                for sk, sv in raw_s.items():
+                    if sv is None:
+                        merged_slots.pop(sk, None)
+                    else:
+                        merged_slots[sk] = sv
+                if merged_slots:
+                    working["slots"] = merged_slots
+                else:
+                    working.pop("slots", None)
+
     return validate_spec(working, sql_validator=sql_validator)
 
 
@@ -6716,8 +6827,20 @@ class PackageV2:
         return deepcopy(self.definition.get("scenarios") or [])
 
     @property
+    def rules(self) -> list[dict[str, Any]]:
+        return deepcopy(self.definition.get("rules") or [])
+
+    @property
+    def slots(self) -> dict[str, str]:
+        return deepcopy(self.definition.get("slots") or {})
+
+    @property
     def spec(self) -> dict[str, Any]:
-        return {field: deepcopy(self.definition.get(field)) for field in SPEC_FIELDS}
+        return {
+            field: deepcopy(self.definition.get(field))
+            for field in SPEC_FIELDS
+            if field not in ("rules", "slots") or field in self.definition
+        }
 
     def view_summaries(self) -> list[dict[str, str]]:
         return [{"id": v["id"], "title": v["title"]} for v in self.definition["views"]]
@@ -6799,7 +6922,7 @@ def create_package_v2(
         "save_note": save_note,
     }
     for opt_field in OPTIONAL_SPEC_FIELDS:
-        if canonical_spec[opt_field] is not None:
+        if canonical_spec.get(opt_field) is not None:
             definition[opt_field] = canonical_spec[opt_field]
     # Detach shared structures so safe_dump never produces YAML anchors/aliases.
     definition = json.loads(json.dumps(definition, allow_nan=False))
@@ -6924,7 +7047,7 @@ def parse_package_v2(
         "save_note": save_note,
     }
     for opt_field in OPTIONAL_SPEC_FIELDS:
-        if canonical_spec[opt_field] is not None:
+        if canonical_spec.get(opt_field) is not None:
             expected_def[opt_field] = canonical_spec[opt_field]
     if definition != expected_def:
         raise PackageError("Stored Package v2 definition is not canonical")
@@ -7024,7 +7147,7 @@ def authoring_schema_reference() -> dict[str, Any]:
             "native_card_layouts": sorted(NATIVE_CARD_LAYOUTS),
             "base_datasets": sorted(BASE_DATASET_IDS),
             "starter_metrics": list(STARTER_METRICS),
-            "extends": sorted(ALLOWED_EXTENDS),
+            "extends": sorted(e.citation for e in list_base_engines()),
         },
         "outputs": {
             "fields": sorted(OUTPUT_FIELD_SET),

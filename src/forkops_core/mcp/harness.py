@@ -80,11 +80,15 @@ def describe_package(
 
     config_schema: dict[str, Any] = {}
     outputs_schema: list[dict[str, Any]] = []
-    if slug == "sales_analytics" or extends_slug == "sales_analytics":
-        config_schema = deepcopy(REVENUE_PULSE_CONFIG_SCHEMA)
-    elif eng is not None:
+    steps_meta: dict[str, Any] = {}
+    slots_meta: dict[str, Any] = {}
+    if eng is not None:
         config_schema = deepcopy(eng.config_schema)
         outputs_schema = deepcopy(eng.outputs_schema)
+        steps_meta = eng.step_metadata()
+        slots_meta = eng.slot_metadata()
+    elif slug == "sales_analytics" or extends_slug == "sales_analytics":
+        config_schema = deepcopy(REVENUE_PULSE_CONFIG_SCHEMA)
 
     return json_safe(
         {
@@ -102,6 +106,10 @@ def describe_package(
             "config": spec.get("config") or {},
             "config_schema": config_schema,
             "outputs_schema": outputs_schema,
+            "steps": steps_meta,
+            "slot_contracts": slots_meta,
+            "rules": spec.get("rules") or [],
+            "slots": spec.get("slots") or {},
             "params": spec.get("params") or [],
             "scenarios": spec.get("scenarios") or [],
             "views": [
@@ -386,6 +394,59 @@ def _apply_patch_op(spec: dict[str, Any], op: Mapping[str, Any]) -> str:
         wid = str(op.get("workflow_id") or op.get("id") or "").strip()
         spec["workflows"] = [w for w in (spec.get("workflows") or []) if w.get("id") != wid]
         return f"Removed workflow '{wid}'"
+
+    if kind == "set_rules":
+        raw_r = op.get("rules")
+        if raw_r is None:
+            spec.pop("rules", None)
+            return "Cleared declarative rules"
+        if not isinstance(raw_r, list):
+            raise PackageError("set_rules requires a 'rules' list or null.")
+        spec["rules"] = deepcopy(raw_r)
+        return f"Updated {len(raw_r)} declarative rule(s)"
+
+    if kind == "upsert_rule":
+        rule = op.get("rule")
+        if not isinstance(rule, Mapping) or not rule.get("id"):
+            raise PackageError("upsert_rule requires a 'rule' object with an 'id'.")
+        rid = str(rule["id"])
+        existing = [dict(r) for r in (spec.get("rules") or [])]
+        for idx, item in enumerate(existing):
+            if item.get("id") == rid:
+                existing[idx] = deepcopy(dict(rule))
+                spec["rules"] = existing
+                return f"Updated rule '{rid}'"
+        existing.append(deepcopy(dict(rule)))
+        spec["rules"] = existing
+        return f"Added rule '{rid}'"
+
+    if kind == "remove_rule":
+        rid = str(op.get("rule_id") or op.get("id") or "").strip()
+        remaining = [r for r in (spec.get("rules") or []) if r.get("id") != rid]
+        if remaining:
+            spec["rules"] = remaining
+        else:
+            spec.pop("rules", None)
+        return f"Removed rule '{rid}'"
+
+    if kind == "set_slots":
+        raw_s = op.get("slots")
+        if raw_s is None:
+            spec.pop("slots", None)
+            return "Cleared SQL slot bindings"
+        if not isinstance(raw_s, Mapping):
+            raise PackageError("set_slots requires a 'slots' mapping or null.")
+        cur = {} if op.get("replace") else dict(spec.get("slots") or {})
+        for sk, sv in raw_s.items():
+            if sv is None:
+                cur.pop(sk, None)
+            else:
+                cur[sk] = sv
+        if cur:
+            spec["slots"] = cur
+        else:
+            spec.pop("slots", None)
+        return f"Updated SQL slot bindings ({', '.join(sorted(cur)) or 'none'})"
 
     raise PackageError(f"Unsupported patch op: '{kind}'.")
 
