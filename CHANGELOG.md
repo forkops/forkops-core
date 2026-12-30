@@ -4,6 +4,15 @@ All notable changes to **ForkOps Core** (`forkops-core`) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.3] - 2026-12-30
+
+### Added
+
+- **Native `Model & rules` Screen Under `Sales Forecast` `⋯` Menu (`ui/shared/forecast-surface.js`, `ui/design-system/forecast-surface.css`, `ui/package-v2-shell.js`, `src/forkops_core/mcp/executor.py`, `packages/sales_forecast/engine/views.py`, `ui/dist/*`)**
+  - Added a native narrow-screen **`Model & rules`** view directly under `⋯` alongside `Weekly schedule`, `Team`, and `Goals & quotas` (zero cadence/deadline duplication), showing `Standard`, `Custom knobs`, or `<N> rules · <M> slots` right-aligned in the menu.
+  - Surfaced 5 non-schedule **Model basics** upfront (`include_create_and_close`, `current_quarter_only`, `lookback_days` presets, `min_deal_amount`, `exclude_deal_types`) and grouped 20 **Advanced calibration & call triggers** (including `win_rate_multiplier` and `slip_discount_pct`) inside a collapsed disclosure drawer.
+  - Exposed sanitized scalar `config` in `ui_payload` (omitting raw SQL/query fields) and wired two-phase `apply_package_edit(..., publish=True)` confirmation + seamless `_meta.package_v2_payload` handoff (`applyEditedMeta`) for auto-forked and forked workspaces, with read-only Viewer projection, raw-SQL redaction, and stock empty-state **`Ask Claude to add a rule`** discovery (`dist/forkops-app.js` at `497,216 B` under `502 KB` cap).
+
 ## [1.9.2] - 2026-12-30
 
 ### Changed & Fixed
