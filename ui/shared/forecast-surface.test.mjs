@@ -198,11 +198,12 @@ test('shouldUseForecastSurface gates strictly to stock/clean sales_forecast and 
   assert.equal(fmtMoney(-57000), '\u2212$57K');
 });
 
-test('Org resting Weekly Call renders One Scale card, direct Edit call, scenario preview, movement bridge, and role-scoped More menu', () => {
+test('Org resting Weekly Call renders One Scale card, direct Edit call, movement bridge, and minimal v1 More menu', () => {
   const { doc, host } = makeDom();
   const payload = makeForecastCallPayload('org');
   const ctrl = renderForecastSurface(doc, host, payload, {
     refreshPackage: async () => payload,
+    openGoals: () => {},
     openManage: () => {},
     openEdit: () => {},
   });
@@ -222,39 +223,31 @@ test('Org resting Weekly Call renders One Scale card, direct Edit call, scenario
   assert.equal(host.querySelectorAll('.progress .av-stack .fo-av.is-overdue .fo-av-dot.is-bad').length, 2);
   assert(host.querySelector('[data-go="edit:east"]').textContent.includes('Review East'));
 
-  // Scenario switcher via More menu previews Worst Case ($280K) without mutating underlying submission
+  // Minimal v1 More menu contains strictly Weekly schedule, Team, Goals & quotas, and Refresh data
   host.querySelector('[data-go="options"]').click();
-  host.querySelector('[data-go="scenario"]').click();
-  assert.equal(host.querySelector('h2').textContent, 'Switch scenario');
-  host.querySelector('[data-go="case:1"]').click();
-  assert.equal(host.querySelector('.cap-hero').textContent, '$280K');
-  assert.equal(host.querySelector('.cap-lbl .metric').textContent, 'Worst Case');
-
-  // More menu contains org items + quiet owner tools under .options-sub
-  host.querySelector('[data-go="options"]').click();
+  const optGo = [...host.querySelectorAll('.option')].map(b => b.getAttribute('data-go'));
+  assert.deepEqual(optGo, ['schedule', 'setup_team', 'goals', 'refresh']);
   const optTexts = [...host.querySelectorAll('.option')].map(b => b.textContent);
-  assert(optTexts.some(t => t.includes('Switch scenario')));
-  assert(optTexts.some(t => t.includes('Weekly schedule')));
-  assert(optTexts.some(t => t.includes('Model forecast')));
-  assert(optTexts.some(t => t.includes('Pipeline movement')));
-  assert(optTexts.some(t => t.includes('Lock week 6')));
-  assert(optTexts.some(t => t.includes('Refresh data')));
-  assert(optTexts.some(t => t.includes('Package settings')));
-  assert(optTexts.some(t => t.includes('Customize view')));
-
-  // Movement bridge omits $0 Pulled in and renders Won in green (.good)
-  host.querySelector('[data-go="bridge"]').click();
-  const bridgeLabels = [...host.querySelectorAll('.bridge > span:first-child')].map(s => s.textContent);
-  assert.deepEqual(bridgeLabels, ['Started', 'Expanded', 'Won', 'Still open']);
-  assert(host.querySelector('.bridge .good').textContent === 'Won');
+  assert(optTexts[0].includes('Weekly schedule'));
+  assert(optTexts[1].includes('Team') && !optTexts[1].includes('schedule'));
+  assert(optTexts[2].includes('Goals & quotas'));
+  assert(optTexts[3].includes('Refresh data'));
+  assert.equal(host.querySelector('.opt-head'), null, 'Minimal v1 menu omits section eyebrow headers');
 
   // Schedule shows cutoff time ONLY on final depth-0 CRO layer
-  host.querySelector('[data-go="back"]').click();
   host.querySelector('[data-go="schedule"]').click();
   const schedCards = [...host.querySelectorAll('.sched-cards .sched-card')].map(c => c.textContent);
   assert(!schedCards[0].includes('5 PM CT'));
   assert(!schedCards[1].includes('5 PM CT'));
   assert(schedCards[2].includes('5 PM CT'));
+
+  // Movement bridge via Model forecast card cell omits $0 Pulled in and renders Won in green (.good)
+  host.querySelector('[data-go="home"]').click();
+  host.querySelector('.cap-cell[data-go="model"]').click();
+  host.querySelector('[data-go="bridge"]').click();
+  const bridgeLabels = [...host.querySelectorAll('.bridge > span:first-child')].map(s => s.textContent);
+  assert.deepEqual(bridgeLabels, ['Started', 'Expanded', 'Won', 'Still open']);
+  assert(host.querySelector('.bridge .good').textContent === 'Won');
 
   ctrl.destroy();
   assert(!doc.body.classList.contains('is-forecast-surface'));
@@ -360,9 +353,9 @@ test('Edit flow validates ordering & verdict, handles Cancel vs dirty Discard, s
   assert.equal(host.querySelector('h2').textContent, 'Adjustment saved.');
   assert.equal(refreshed, 1);
 
-  // Lock flow calls manage_forecast(action='lock') and shows locked recap
+  // Lock flow via Quarter trajectory calls manage_forecast(action='lock') and shows locked recap
   host.querySelector('[data-go="home"]').click();
-  host.querySelector('[data-go="options"]').click();
+  host.querySelector('[data-go="period_pick"]').click();
   host.querySelector('[data-go="lock"]').click();
   assert(host.querySelector('h2').textContent.includes('Lock week 6'));
   host.querySelector('[data-go="seal"]').click();
@@ -476,48 +469,28 @@ test('PR 2 flows: Day-1 Setup, HubSpot drift, Field notes capture & roll-up, Cla
   const driftBanner = host.querySelector('.banner-link');
   assert(driftBanner && driftBanner.textContent.includes('Jordan Lee'));
 
-  // 2. Click banner -> Team setup, add Jordan Lee (1 click), proceed to Schedule, and save live configure
+  // 2. Click banner -> Team setup, add Jordan Lee (1 click), and save team directly (preserving existing schedule)
   driftBanner.click();
   assert.equal(host.querySelector('h2').textContent, 'Your forecast team');
   assert(host.textContent.includes('Jordan Lee'));
+  assert.equal(host.querySelector('[data-go="setup_schedule"]'), null, 'Team setup saves directly instead of chaining into Schedule');
   host.querySelector('[data-go="saddrep:0"]').click();
-  host.querySelector('[data-go="setup_schedule"]').click();
-  assert.equal(host.querySelector('h2').textContent, 'Submission schedule');
+  assert.equal(host.querySelector('[data-go="save_setup"]').textContent, 'Save team');
   host.querySelector('[data-go="save_setup"]').click();
   await new Promise(r => setTimeout(r, 10));
   const cfgCall = calls.find(c => c.arguments.action === 'configure');
   assert(cfgCall, 'Expected manage_forecast configure call');
   assert(cfgCall.arguments.payload.nodes.some(n => n.node_key === 'jordan@acme.com'));
   assert.equal(cfgCall.arguments.payload.layer_schedules.length, 3);
+  assert(host.textContent.includes('Team saved.'));
 
-  // 3. Field notes roll-up screen shows both notes & filters cleanly by tag
+  // 3. Field notes and Link Claude thread stay out of the minimal v1 More menu
   host.querySelector('[data-go="options"]').click();
-  host.querySelector('[data-go="notes"]').click();
-  assert.equal(host.querySelector('h2').textContent, 'Field notes');
-  assert(host.textContent.includes('Acme Corp discounting 25%'));
-  assert(host.textContent.includes('Multi-year upfront terms'));
-  host.querySelector('[data-go="nflt1"]').click(); // Competitor filter
-  assert(host.textContent.includes('Acme Corp discounting 25%'));
-  assert(!host.textContent.includes('Multi-year upfront terms'));
-
-  // 4. Link Claude thread rejects invalid URL and saves valid claude.ai/chat/ link
+  assert.equal(host.querySelector('[data-go="notes"]'), null);
+  assert.equal(host.querySelector('[data-go="thread"]'), null);
   host.querySelector('[data-go="home"]').click();
-  host.querySelector('[data-go="options"]').click();
-  host.querySelector('[data-go="thread"]').click();
-  const tInp = host.querySelector('[name="thread_url"]');
-  tInp.value = 'https://evil.example.com/phish';
-  tInp.dispatchEvent(new window.Event('input', { bubbles: true }));
-  host.querySelector('[data-go="save_thread"]').click();
-  assert(host.querySelector('#fo-fc-err').textContent.includes('claude.ai'));
-  const tInp2 = host.querySelector('[name="thread_url"]');
-  tInp2.value = 'https://claude.ai/chat/abcdef12-3456-7890-abcd-ef1234567890';
-  tInp2.dispatchEvent(new window.Event('input', { bubbles: true }));
-  host.querySelector('[data-go="save_thread"]').click();
-  await new Promise(r => setTimeout(r, 10));
-  const linkCall = calls.find(c => c.arguments.action === 'link_thread');
-  assert(linkCall && linkCall.arguments.payload.claude_thread_url === 'https://claude.ai/chat/abcdef12-3456-7890-abcd-ef1234567890');
 
-  // 5. Preview nudge links directly back to Claude (standing thread when linked, never forkops.ai/c/)
+  // 4. Preview nudge links directly back to Claude (standing thread when linked, never forkops.ai/c/)
   host.querySelector('[data-go="nudge"]').click();
   assert(host.textContent.includes('claude.ai/chat/11111111-2222-3333-4444-555555555555'));
   assert(!host.textContent.includes('forkops.ai/c/'));
@@ -788,10 +761,16 @@ test('60-person 4-layer scale: stacked Home avatars + overflow, layered judgment
   ctrl.destroy();
 });
 
-test('60-person scale: Setup search + Add all + Claude org-chart handoff, >4 overdue Nudge <select>, paginated Field Notes, and >12 Deal Odds cap', () => {
+test('60-person scale: Setup search + Add all + Claude org-chart handoff, >4 overdue Nudge <select>, and >12 Deal Odds cap', async () => {
   const { window, doc, host } = makeDom();
+  const calls = [];
   const payload = make60PersonOrgPayload({ submitted: 10, overdue: 18, stale: 1 });
-  const ctrl = renderForecastSurface(doc, host, payload);
+  const ctrl = renderForecastSurface(doc, host, payload, {
+    callServerTool: async req => {
+      calls.push(req);
+      return { isError: false, content: [{ type: 'text', text: JSON.stringify({ status: 'ok' }) }] };
+    },
+  });
 
   // 1. Setup Team: above-the-fold toolbar + New in HubSpot, Filter team… search, initial 10-row cap, Add all (10) -> deepest Manager parent, Claude org-chart handoff
   host.querySelector('[data-go="options"]').click();
@@ -823,19 +802,25 @@ test('60-person scale: Setup search + Add all + Claude org-chart handoff, >4 ove
   host.querySelector('[data-go="saddall"]').click();
   assert.equal(host.querySelectorAll('[data-go^="saddrep:"]').length, 0);
   assert.equal(host.querySelectorAll('.setup-row').length, 70);
-  host.querySelector('[data-go="setup_schedule"]').click();
-  const schedTxt = host.textContent;
-  assert(schedTxt.includes('60 people') && schedTxt.includes('7 people') && schedTxt.includes('2 people'),
-    'Add all in 4-layer org must parent new reps under Manager (depth 2 -> 60 AEs, 7 Managers, 2 Directors)');
-  host.querySelector('[data-go="setup_team"]').click();
 
-  // Paste org chart in Claude handoff pre-fills configure prompt
+  // Paste org chart in Claude handoff pre-fills configure prompt, and Cancel returns with unsaved Team additions intact
   host.querySelector('[data-go="ask_org"]').click();
   assert.equal(host.querySelector('h2').textContent, 'Continue in Claude');
   assert(host.querySelector('textarea[name="prompt"]').value.includes("manage_forecast(action='configure')"));
+  host.querySelector('.actions [data-go="back"]').click();
+  assert.equal(host.querySelector('h2').textContent, 'Your forecast team');
+  host.querySelector('[data-go="save_setup"]').click();
+  await new Promise(r => setTimeout(r, 10));
+  const cfg60 = calls.find(c => c.arguments.action === 'configure');
+  assert(cfg60, 'Save team must submit configure payload directly');
+  const mgrKeys = new Set(cfg60.arguments.payload.nodes.filter(n => n.layer_label === 'Manager').map(n => n.node_key));
+  const aeNodes = cfg60.arguments.payload.nodes.filter(n => n.node_type === 'rep');
+  assert.equal(aeNodes.length, 60);
+  assert(aeNodes.every(n => mgrKeys.has(n.parent_key)),
+    'Add all in 4-layer org must parent new reps under Manager (depth 2 -> 60 AEs, 7 Managers, 2 Directors)');
+  assert.equal(cfg60.arguments.payload.layer_schedules.length, 4);
 
   // 2. Nudge Preview with 18 overdue (3 managers, 15 reps) + 1 stale uses honest summary + <select> picker
-  host.querySelector('[data-go="home"]').click();
   host.querySelector('[data-go="nudge"]').click();
   assert(host.textContent.includes('18 overdue · 3 managers, 15 reps · 1 stale'));
   const picker = host.querySelector('select[name="ntarget"]');
@@ -851,21 +836,9 @@ test('60-person scale: Setup search + Add all + Claude org-chart handoff, >4 ove
   assert(host.textContent.includes('A quick check on Enterprise Deal 15'));
   assert.equal(host.querySelector('select[name="ntarget"]').value, 'rep_15');
 
-  // 3. Field Notes (32) paginates first 8 + Show all 32 toggle while keeping Synthesize in Claude prominent
+  // 3. Deal Odds (25 open deals) via Model forecast card cell shows honest "Top 12 of 25 open" + Show all 25 toggle
   host.querySelector('[data-go="home"]').click();
-  host.querySelector('[data-go="options"]').click();
-  host.querySelector('[data-go="notes"]').click();
-  assert.equal(host.querySelectorAll('.list .row').length, 8);
-  assert(host.querySelector('[data-go="ask_notes"]').textContent.includes('Synthesize in Claude'));
-  const showNotes = host.querySelector('[data-go="nall"]');
-  assert(showNotes && showNotes.textContent.includes('Show all 32'));
-  showNotes.click();
-  assert.equal(host.querySelectorAll('.list .row').length, 32);
-
-  // 4. Deal Odds (25 open deals) shows honest "Top 12 of 25 open" + Show all 25 toggle
-  host.querySelector('[data-go="home"]').click();
-  host.querySelector('[data-go="options"]').click();
-  host.querySelector('[data-go="model"]').click();
+  host.querySelector('.cap-cell[data-go="model"]').click();
   host.querySelector('[data-go="odds"]').click();
   assert(host.textContent.includes('Top 12 of 25 open'));
   assert.equal(host.querySelectorAll('.list .row').length, 12);
@@ -1021,8 +994,7 @@ test('Scale & critic regressions: no self-nudge, stale/subroll nudge targeting, 
   // Honest 250-deal counts on Model CTA & Deal Odds screen
   host.querySelector('[data-go="cancel"]').click();
   host.querySelector('[data-go="home"]').click();
-  host.querySelector('[data-go="options"]').click();
-  host.querySelector('[data-go="model"]').click();
+  host.querySelector('.cap-cell[data-go="model"]').click();
   assert(host.querySelector('.foot [data-go="odds"]').textContent.includes('See 250 deals'));
   host.querySelector('.foot [data-go="odds"]').click();
   assert.equal(host.querySelector('h2').textContent, '250 deals still open');
@@ -1031,7 +1003,7 @@ test('Scale & critic regressions: no self-nudge, stale/subroll nudge targeting, 
   host.querySelector('[data-go="oddsall"]').click();
   assert(host.textContent.includes('Top 25 of 250 open'));
 
-  // Unique leader keys after add -> add -> archive first -> add, plus singular "1 person" in setup_schedule
+  // Unique leader keys after add -> add -> archive first -> add via direct Save team
   host.querySelector('[data-go="home"]').click();
   host.querySelector('[data-go="options"]').click();
   host.querySelector('[data-go="setup_team"]').click();
@@ -1039,8 +1011,6 @@ test('Scale & critic regressions: no self-nudge, stale/subroll nudge targeting, 
   host.querySelector('[data-go="saddmgr"]').click();
   host.querySelector('[data-go="srm:leader_61"]').click();
   host.querySelector('[data-go="saddmgr"]').click();
-  // Archive dir_west so Director layer has 1 person + new leaders (or check unique keys via save_setup)
-  host.querySelector('[data-go="setup_schedule"]').click();
   host.querySelector('[data-go="save_setup"]').click();
   await new Promise(r => setTimeout(r, 10));
   const cfg = calls.find(c => c.arguments.action === 'configure');
@@ -1177,11 +1147,11 @@ test('PR 3: More -> Forecast accuracy renders longitudinal metrics, leader judgm
   }));
 
   const ctrl = renderForecastSurface(doc, host, payload);
-  host.querySelector('[data-go="options"]').click();
-  const accOpt = host.querySelector('[data-go="accuracy"]');
-  assert(accOpt && accOpt.textContent.includes('Forecast accuracy') && accOpt.textContent.includes('4.8% MAPE'));
+  ctrl.setView('decisions_and_accuracy');
+  const accBtn = host.querySelector('[data-go="accuracy"]');
+  assert(accBtn && accBtn.textContent.includes('Full accuracy ledger'));
 
-  accOpt.click();
+  accBtn.click();
   assert.equal(host.querySelector('h2').textContent, 'Forecast accuracy');
   const txt = host.textContent;
   assert(txt.includes('12 checkpoints.'));
@@ -1202,7 +1172,7 @@ test('PR 3: More -> Forecast accuracy renders longitudinal metrics, leader judgm
   const eDom = makeDom();
   const emptyPayload = makeForecastCallPayload('org');
   const eCtrl = renderForecastSurface(eDom.doc, eDom.host, emptyPayload);
-  eDom.host.querySelector('[data-go="options"]').click();
+  eCtrl.setView('decisions_and_accuracy');
   eDom.host.querySelector('[data-go="accuracy"]').click();
   assert.equal(eDom.host.querySelector('h2').textContent, 'Forecast accuracy');
   assert(eDom.host.textContent.includes('Builds as quarters close.'));
@@ -1526,7 +1496,8 @@ test('ML Forecast handoff Visual A & B: dual-lane gauge + in-place hover, Hermit
 
   host.querySelector('[data-go="home"]').click();
   host.querySelector('[data-go="options"]').click();
-  assert(host.textContent.includes('Landing range') && host.textContent.includes('Won deals') && host.textContent.includes('Scored open deals') && host.textContent.includes('Team call'));
+  assert(host.textContent.includes('Weekly schedule'));
+  assert(!host.textContent.includes('Landing range') && !host.textContent.includes('Won deals') && !host.textContent.includes('Scored open deals') && !host.textContent.includes('Team call'));
 
   // Escape pops cleanly back to Model Forecast ($4.60M baseline)
   doc.dispatchEvent(Object.assign(new window.Event('keydown', { bubbles: true, cancelable: true }), { key: 'Escape' }));
@@ -1638,13 +1609,15 @@ test('Tracks 1-4 Visual Polish: meter monotonic labels, dots<=12, Org Viewer RBA
   assert.equal(host.querySelectorAll('.progress .av-stack .fo-av').length, 5);
   assert.equal(host.querySelector('.progress .av-more')?.textContent, '+4');
 
-  // 3. Home omits legacy command strip while Options exposes Deal docket & Call ledger directly
+  // 3. Home omits legacy command strip and Options stays minimal (no Views dump)
   assert.equal(host.querySelector('.cmd-strip'), null, 'Legacy command strip must stay off home');
   host.querySelector('[data-go="options"]').click();
-  assert(host.querySelector('[data-go="odds"]')?.textContent.includes('Deal docket'));
-  assert(host.querySelector('[data-go="call_ledger"]')?.textContent.includes('Call ledger'));
+  assert.equal(host.querySelector('[data-go="odds"]'), null);
+  assert.equal(host.querySelector('[data-go="call_ledger"]'), null);
 
-  // 5. Bridge shows movement window subtitle & New + Pulled in + Won summary
+  // 5. Bridge via Model forecast shows movement window subtitle & New + Pulled in + Won summary
+  host.querySelector('[data-go="home"]').click();
+  host.querySelector('.cap-cell[data-go="model"]').click();
   host.querySelector('[data-go="bridge"]').click();
   assert(host.textContent.includes('Since locked cycle 2026-W46'));
   assert(host.textContent.includes('New $358K') && host.textContent.includes('Pulled in $94K') && host.textContent.includes('Won $156K'));
@@ -1656,9 +1629,7 @@ test('Tracks 1-4 Visual Polish: meter monotonic labels, dots<=12, Org Viewer RBA
   host.querySelector('[data-go="rsort1"]').click();
   assert.equal(host.querySelector('.pri-badge')?.textContent, '#1');
 
-  // 7. Deal detail shows inspection_question, recommended_action, and live Open in HubSpot link
-  host.querySelector('[data-go="home"]').click();
-  host.querySelector('[data-go="options"]').click();
+  // 7. Deal detail via Roll-up docket shows inspection_question, recommended_action, and live Open in HubSpot link
   host.querySelector('[data-go="odds"]').click();
   host.querySelector('[data-go="deal_detail:d_apex"]').click();
   assert(host.textContent.includes('What backup path covers this deal if legal slips?'));
@@ -1677,13 +1648,7 @@ test('Tracks 1-4 Visual Polish: meter monotonic labels, dots<=12, Org Viewer RBA
   assert(host.textContent.includes('Wk 2 · Nov 11') && host.textContent.includes('+$48K WoW'));
   assert(host.textContent.includes('Human MAPE 7.1%') && host.textContent.includes('Model MAPE 79.5%'));
 
-  // 9. Empty notes hides "Synthesize in Claude"
-  host.querySelector('[data-go="home"]').click();
-  host.querySelector('[data-go="options"]').click();
-  host.querySelector('[data-go="notes"]').click();
-  assert(!host.querySelector('[data-go="ask_notes"]'), 'Empty Field notes must not show enabled Synthesize in Claude');
-
-  // 10. Focus guard: zero programmatic .focus() calls occurred while userActivation.isActive === false
+  // 9. Focus guard: zero programmatic .focus() calls occurred while userActivation.isActive === false
   assert.equal(focusCalls, 0, 'Synthetic navigation must not call .focus() when userActivation.isActive is false');
   ctrl.destroy();
 
@@ -1777,21 +1742,21 @@ test('Tracks 2 & 3 Visual Polish: Model cannot_compute, diagnostics, quota_below
   host.querySelector('.mlbr [data-go="new_deals"]').click();
   assert(host.textContent.includes('Avg 1 prior Q × 74/92d remaining.'));
 
-  // Options has exactly ONE Stage calibration item (no duplicate!)
+  // Options stays minimal (no Views section); Diagnostics lives on Model Forecast footer
   host.querySelector('[data-go="home"]').click();
   host.querySelector('[data-go="options"]').click();
-  assert.equal(host.querySelectorAll('.option[data-go="stages"]').length, 1, 'Model Forecast Options must never duplicate Stage calibration');
+  assert.equal(host.querySelectorAll('.option[data-go="stages"]').length, 0, 'Minimal v1 Options menu omits Views links');
 
   // Model diagnostics shows Tier, Brier, Model comparison, Open -> Expected, and Trailing backtest
+  host.querySelector('[data-go="back"]').click();
   host.querySelector('[data-go="stages"]').click();
   assert.equal(host.querySelector('h2').textContent, 'Model diagnostics');
   assert(host.textContent.includes('Full stage + slip') && host.textContent.includes('0.239') && host.textContent.includes('Empirical Stage + Slip-Age'));
   assert(host.textContent.includes('$455K → $280.4K') && host.textContent.includes('12d dwell') && host.textContent.includes('Trailing backtest'));
 
-  // Scenario screen exposes Conservative & Upside server scenarios
+  // Inline Forecast basis popover exposes Conservative & Upside server scenarios
   host.querySelector('[data-go="home"]').click();
-  host.querySelector('[data-go="options"]').click();
-  host.querySelector('[data-go="scenario"]').click();
+  host.querySelector('[data-ml-scen]').click();
   assert(host.textContent.includes('Conservative (-15% slip)') && host.textContent.includes('Upside (+10% win rate)'));
   mlCtrl.destroy();
 
@@ -1854,8 +1819,8 @@ test('Tracks 2 & 3 Visual Polish: Model cannot_compute, diagnostics, quota_below
   host.querySelector('.cap-cell[data-go="model"]').click();
   assert(host.textContent.includes('$1.46M') && !host.textContent.includes('$0 open pipeline'));
 
-  // Accuracy screen renders column headers, 1.0%, Hit badge
-  host.querySelector('[data-go="options"]').click();
+  // Accuracy screen via Decisions & Accuracy renders column headers, 1.0%, Hit badge
+  sfCtrl.setView('decisions_and_accuracy');
   host.querySelector('[data-go="accuracy"]').click();
   assert(host.textContent.includes('Call / Actual') && host.textContent.includes('1.0%') && host.textContent.includes('Hit'));
   sfCtrl.destroy();
@@ -1914,7 +1879,6 @@ test('v1.1.1: Modern avatars, Name/Segment split typography, Team toolbar & read
   const segInp = host.querySelector('input[name="ss:vp_comm"]');
   segInp.value = 'Mid-Market';
   segInp.dispatchEvent(new window.Event('input', { bubbles: true }));
-  host.querySelector('[data-go="setup_schedule"]').click();
   host.querySelector('[data-go="save_setup"]').click();
   await new Promise(r => setTimeout(r, 10));
   const cfg = calls.find(c => c.arguments.action === 'configure');
@@ -2007,14 +1971,9 @@ test('v1.1.3: Calibrated Capsule + Live Scrub, Soft Backplate Seals, Schedule ca
     callServerTool: async req => { calls.push(req); return { isError: false, content: [{ type: 'text', text: '{"ok":true}' }] }; },
   });
 
-  // Home stacked Soft Backplate avatars + Scenario switcher via More menu exposes Worst Case / Most Likely / Best Case
+  // Home stacked Soft Backplate avatars + default labels (Worst Case / Most Likely / Best Case) on Detail bench card
   assert.equal(host.querySelectorAll('.progress .av-stack .fo-av').length, 3);
   assert.equal(host.querySelectorAll('.progress .av-stack .fo-av.is-overdue').length, 1);
-  host.querySelector('[data-go="options"]').click();
-  host.querySelector('[data-go="scenario"]').click();
-  const scenTxt = host.textContent;
-  assert(scenTxt.includes('Most Likely') && scenTxt.includes('Worst Case') && scenTxt.includes('Best Case'));
-  host.querySelector('[data-go="home"]').click();
 
   // Person Detail: 40px Soft Backplate avatar + Two-Lane Bench Card + 4-col micro-ledger
   host.querySelector('[data-go="roll"]').click();
@@ -2063,8 +2022,8 @@ test('v1.1.3: Calibrated Capsule + Live Scrub, Soft Backplate Seals, Schedule ca
   const cfg = calls.find(c => c.arguments.action === 'configure');
   assert.deepEqual(cfg.arguments.payload.category_labels, ['Commit', 'Most Likely', 'Best Case']);
 
-  // Lock -> Recap renders Signature Graphite Lock Soft Backplate Seal
-  host.querySelector('[data-go="options"]').click();
+  // Lock via Quarter trajectory -> Recap renders Signature Graphite Lock Soft Backplate Seal
+  host.querySelector('[data-go="period_pick"]').click();
   host.querySelector('[data-go="lock"]').click();
   assert(host.textContent.includes('Worst Case'));
   host.querySelector('[data-go="seal"]').click();
@@ -2076,15 +2035,12 @@ test('v1.1.3: Calibrated Capsule + Live Scrub, Soft Backplate Seals, Schedule ca
   // 2) Custom category_labels = ["Worst Case", "Commit", "Best Case"] propagates everywhere
   const cDom = makeDom();
   const cCtrl = renderForecastSurface(cDom.doc, cDom.host, mkPayload(['Worst Case', 'Commit', 'Best Case']));
-  cDom.host.querySelector('[data-go="options"]').click();
-  cDom.host.querySelector('[data-go="scenario"]').click();
-  const cScen = cDom.host.textContent;
-  assert(cScen.includes('Commit') && cScen.includes('Worst Case') && cScen.includes('Best Case'));
-  cDom.host.querySelector('[data-go="home"]').click();
   cDom.host.querySelector('[data-go="roll"]').click();
   cDom.host.querySelector('[data-go="detail:vp_west"]').click();
   assert.equal(cDom.host.querySelector('.cap-lbl .metric').textContent, 'Commit');
   assert.equal(cDom.host.querySelector('.cap-lbl .fifty').textContent, '50/50 call');
+  assert(cDom.host.querySelector('.bench .end-lo').getAttribute('aria-label').includes('Worst Case'));
+  assert(cDom.host.querySelector('.bench .end-hi').getAttribute('aria-label').includes('Best Case'));
   cCtrl.destroy();
 });
 
@@ -2483,8 +2439,7 @@ test('Sales Forecast v1 P0/P1 UI: 1-click Team/Model toggle, 2-step F-02 confirm
   host.querySelector('[data-go="home"]').click();
 
   // 4. P1-2: Call Ledger toggles open -> done action and adds a new action cleanly
-  host.querySelector('[data-go="options"]').click();
-  host.querySelector('[data-go="call_ledger"]').click();
+  ctrl.setView('decisions_and_accuracy');
   host.querySelector('[data-go="act_tog:org_root:act_beacon_1:done"]').click();
   await new Promise(r => setTimeout(r, 10));
   const togCall = calls.at(-1);
@@ -2502,21 +2457,40 @@ test('Sales Forecast v1 P0/P1 UI: 1-click Team/Model toggle, 2-step F-02 confirm
   assert.equal(addCall.arguments.action, 'submit');
   assert.deepEqual(addCall.arguments.payload.call_actions, [{ action: 'Schedule CFO pricing call', status: 'open', due_date: '2026-12-19' }]);
 
-  // 5. P0-1 + P1-4: 2-step F-02 confirmation for configure (with international TZs + preserved custom Europe/Zurich), nudge (dry_run: false), and lock
+  // 5. P0-1 + P1-4: Decoupled Team & Weekly schedule save with 2-step F-02 confirmation (plus international TZs & preserved Europe/Zurich)
   host.querySelector('[data-go="home"]').click();
   host.querySelector('[data-go="setup_team"]').click();
-  host.querySelector('[data-go="setup_schedule"]').click();
-  const tzSel = host.querySelector('select[name="stz"]');
-  const tzVals = [...tzSel.options].map(o => o.value);
-  assert(tzVals.includes('Europe/London') && tzVals.includes('Asia/Tokyo') && tzVals.includes('Europe/Zurich'), 'International IANA TZs and custom saved TZ must be available');
+  assert.equal(host.querySelector('[data-go="save_setup"]').textContent, 'Save team');
   host.querySelector('[data-go="save_setup"]').click();
   await new Promise(r => setTimeout(r, 10));
-  assert(host.querySelector('.confirm-card'), 'configure must surface inline F-02 confirmation card');
+  assert(host.querySelector('.confirm-card'), 'Team save must surface inline F-02 confirmation card');
   assert(host.textContent.includes('Confirm configure write.'));
   host.querySelector('[data-go="confirm_write"]').click();
   await new Promise(r => setTimeout(r, 10));
   assert.equal(calls.at(-1).arguments.action, 'configure');
   assert.equal(calls.at(-1).arguments.confirmation_token, 'tok_1');
+  assert(host.textContent.includes('Team saved.'));
+
+  // Weekly schedule -> Edit opens decoupled Submission schedule; Cancel returns to Weekly schedule; Save schedule triggers F-02 confirm
+  host.querySelector('[data-go="options"]').click();
+  host.querySelector('[data-go="schedule"]').click();
+  host.querySelector('[data-go="setup_schedule"]').click();
+  assert.equal(host.querySelector('h2').textContent, 'Submission schedule');
+  const tzSel = host.querySelector('select[name="stz"]');
+  const tzVals = [...tzSel.options].map(o => o.value);
+  assert(tzVals.includes('Europe/London') && tzVals.includes('Asia/Tokyo') && tzVals.includes('Europe/Zurich'), 'International IANA TZs and custom saved TZ must be available');
+  host.querySelector('.actions [data-go="back"]').click();
+  assert(host.querySelector('h2').textContent.includes('schedule'), 'Schedule setup Cancel must return to Weekly schedule, not Team');
+  host.querySelector('[data-go="setup_schedule"]').click();
+  assert.equal(host.querySelector('[data-go="save_setup"]').textContent, 'Save schedule');
+  host.querySelector('[data-go="save_setup"]').click();
+  await new Promise(r => setTimeout(r, 10));
+  assert(host.querySelector('.confirm-card'), 'Schedule save must surface inline F-02 confirmation card');
+  host.querySelector('[data-go="confirm_write"]').click();
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(calls.at(-1).arguments.action, 'configure');
+  assert.equal(calls.at(-1).arguments.confirmation_token, 'tok_2');
+  assert(host.textContent.includes('Schedule saved.'));
 
   // Nudge 2-step confirmation (dry_run: false)
   host.querySelector('[data-go="nudge"]').click();
@@ -2527,12 +2501,12 @@ test('Sales Forecast v1 P0/P1 UI: 1-click Team/Model toggle, 2-step F-02 confirm
   host.querySelector('[data-go="confirm_write"]').click();
   await new Promise(r => setTimeout(r, 10));
   assert.equal(calls.at(-1).arguments.action, 'nudge');
-  assert.equal(calls.at(-1).arguments.confirmation_token, 'tok_2');
+  assert.equal(calls.at(-1).arguments.confirmation_token, 'tok_3');
   assert(host.textContent.includes('nudge confirmed'));
 
-  // Lock 2-step confirmation
+  // Lock 2-step confirmation via Quarter trajectory
   host.querySelector('[data-go="home"]').click();
-  host.querySelector('[data-go="options"]').click();
+  host.querySelector('[data-go="period_pick"]').click();
   host.querySelector('[data-go="lock"]').click();
   host.querySelector('[data-go="seal"]').click();
   await new Promise(r => setTimeout(r, 10));
@@ -2540,7 +2514,7 @@ test('Sales Forecast v1 P0/P1 UI: 1-click Team/Model toggle, 2-step F-02 confirm
   host.querySelector('[data-go="confirm_write"]').click();
   await new Promise(r => setTimeout(r, 10));
   assert.equal(calls.at(-1).arguments.action, 'lock');
-  assert.equal(calls.at(-1).arguments.confirmation_token, 'tok_3');
+  assert.equal(calls.at(-1).arguments.confirmation_token, 'tok_4');
   assert.equal(host.querySelector('h2').textContent, 'Week 6 is locked');
   ctrl.destroy();
 
@@ -2561,8 +2535,9 @@ test('Sales Forecast v1 P0/P1 UI: 1-click Team/Model toggle, 2-step F-02 confirm
     assert(!vDom.host.querySelector('[data-go="lock"]'), `${tier} viewer must never see Lock`);
     assert(!vDom.host.querySelector('[data-go="setup_team"]'), `${tier} viewer must never see Team setup`);
     vDom.host.querySelector('[data-go="options"]').click();
+    assert(!vDom.host.querySelector('[data-go="setup_team"]'), `${tier} viewer must never see Team in Options`);
     assert(!vDom.host.querySelector('[data-go="thread"]'), `${tier} viewer must never see Link thread`);
-    vDom.host.querySelector('[data-go="call_ledger"]').click();
+    vCtrl.setView('decisions_and_accuracy');
     assert(!vDom.host.querySelector('[data-go="act_add"]'), `${tier} viewer must never see Add action`);
     assert(!vDom.host.querySelector('[data-go^="act_tog:"]'), `${tier} viewer must never see action toggle`);
     vCtrl.destroy();
@@ -3244,4 +3219,75 @@ test('AC-UX-1 unit edges: single-step trace isolation, explicit baseline row ded
   spDom.host.querySelector('[data-go="cust_tog"]').click();
   assert(spDom.host.querySelector('.cust-panel').textContent.includes('1 rule'));
   spCtrl.destroy();
+});
+
+test('Minimal v1 More menu across roles & decoupled Team vs Weekly schedule state isolation', async () => {
+  // 1. Live Owner sees strictly Weekly schedule, Team, Goals & quotas, and Refresh data (zero Views/Workspace/admin bloat)
+  const { window, doc, host } = makeDom();
+  const calls = [];
+  const payload = makeForecastCallPayload('org');
+  payload.diagnostics.program_setup = {
+    title: 'Sales Forecast', cadence: 'weekly', timezone: 'America/Chicago',
+    final_due_weekday: 2, final_due_time_local: '17:00',
+    layer_schedules: [
+      { layer_depth: 0, layer_label: 'CRO', due_weekday: 2, due_time_local: '17:00' },
+      { layer_depth: 1, layer_label: 'Manager', due_weekday: 1, due_time_local: '15:00' },
+      { layer_depth: 2, layer_label: 'AE', due_weekday: 0, due_time_local: '17:00' },
+    ],
+    nodes: payload.datasets.agenda_queue.rows.map(r => ({
+      node_key: r.node_key, parent_key: r.parent_node_key, node_type: r.node_type,
+      display_name: r.display_name, layer_label: r.layer_label, owner_email: r.owner_email,
+    })),
+  };
+  const ctrl = renderForecastSurface(doc, host, payload, {
+    callServerTool: async req => { calls.push(req); return { isError: false, content: [{ type: 'text', text: '{"ok":true}' }] }; },
+    refreshPackage: async () => payload,
+    openGoals: () => {},
+    selectPackage: async () => {},
+    openManage: () => {},
+    openEdit: () => {},
+  });
+
+  host.querySelector('[data-go="options"]').click();
+  assert.deepEqual([...host.querySelectorAll('.option')].map(b => b.getAttribute('data-go')), ['schedule', 'setup_team', 'goals', 'refresh']);
+  assert.deepEqual([...host.querySelectorAll('.options-sub .option')].map(b => b.getAttribute('data-go')), ['refresh']);
+
+  // 2. Cancelled Team edits must NOT bleed into Weekly schedule -> Edit -> Save schedule
+  host.querySelector('[data-go="setup_team"]').click();
+  host.querySelector('[data-go="saddmgr"]').click();
+  assert(host.querySelector('input[name="sn:leader_6"]'), 'Added leader should exist in draft');
+  host.querySelector('.actions [data-go="back"]').click();
+
+  host.querySelector('[data-go="schedule"]').click();
+  host.querySelector('[data-go="setup_schedule"]').click();
+  const cadSel = host.querySelector('select[name="scad"]');
+  cadSel.querySelectorAll('option').forEach(o => o.removeAttribute('selected'));
+  [...cadSel.options].find(o => o.value === 'biweekly').selected = true;
+  cadSel.dispatchEvent(new window.Event('change', { bubbles: true }));
+  host.querySelector('[data-go="save_setup"]').click();
+  await new Promise(r => setTimeout(r, 10));
+  const schedCfg = calls.find(c => c.arguments.action === 'configure');
+  assert(schedCfg, 'Save schedule must invoke configure');
+  assert.equal(schedCfg.arguments.payload.cadence, 'biweekly');
+  assert(!schedCfg.arguments.payload.nodes.some(n => n.node_key === 'leader_6'), 'Cancelled Team draft must not leak into Schedule save');
+  assert(host.textContent.includes('Schedule saved.'));
+  ctrl.destroy();
+
+  // 3. Manager & Demo scopes show exact role-appropriate subset
+  const mgr = makeDom();
+  const mgrCtrl = renderForecastSurface(mgr.doc, mgr.host, makeForecastCallPayload('manager'), {
+    refreshPackage: async () => makeForecastCallPayload('manager'),
+    openGoals: () => {},
+  });
+  mgr.host.querySelector('[data-go="options"]').click();
+  assert.deepEqual([...mgr.host.querySelectorAll('.option')].map(b => b.getAttribute('data-go')), ['schedule', 'goals', 'refresh']);
+  mgrCtrl.destroy();
+
+  const demo = makeDom();
+  const demoPayload = { ...makeForecastCallPayload('org'), demo_public: true };
+  const demoCtrl = renderForecastSurface(demo.doc, demo.host, demoPayload, { openGoals: () => {} });
+  demo.host.querySelector('[data-go="options"]').click();
+  assert.deepEqual([...demo.host.querySelectorAll('.option')].map(b => b.getAttribute('data-go')), ['schedule', 'setup_team', 'goals']);
+  assert(demo.host.querySelector('[data-go="setup_team"]').textContent.includes('Team roster'));
+  demoCtrl.destroy();
 });

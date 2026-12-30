@@ -163,7 +163,7 @@ def build_checkin_draft(
     tip_line = (
         "This link reopens your standing weekly Claude forecast thread."
         if is_linked
-        else "Tip: once open, save your thread link under More -> Link Claude thread so next week opens straight back here."
+        else "Opens your weekly forecast directly in Claude."
     )
 
     if clean_channel == "sms":
