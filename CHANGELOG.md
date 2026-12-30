@@ -4,6 +4,23 @@ All notable changes to **ForkOps Core** (`forkops-core`) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.0] - 2026-12-30
+
+### Added & Changed (ForkOps 17 · M1–M3)
+
+- **Generic Package Customization Runtime & Dynamic Engine Registry (`src/forkops_core/packages/rules.py`, `slots.py`, `registry.py`, `official.py`, `schema.py`, `compiler.py`, `engine_helpers.py`)**
+  - Added bounded pure-`Decimal` declarative YAML rules (`rules.yaml`) with Gate 1 anti-bloat guard (11 fixed condition operators, max combinator depth 2, required metadata `id`/`label`/`step`/`reason`/`owner`, advisory `review_by`), per-deal trace recording, and exact sequential Expected Value waterfall attribution.
+  - Added generic engine-declared `SqlSlotContract` (`slots:`) executed read-only via `forkops_package_reader` (`SAVEPOINT`, Viewer `row_scope`, `forkops.as_of_date`, 3000ms / 2,000-row Core caps, Gate 2 live dry-run schema/bounds check) across both `sales_analytics` (`deal_scope`, `pacing_curve`, `stage_weights`) and `sales_forecast` (`scope`, `amount`, `forecast_category`, `rollup`, `win_probability`, `create_and_close`, `risk_flags`), retaining `config_hooks.py` as a backwards-compatible deprecation shim.
+  - Removed hard-coded `ALLOWED_EXTENDS`, registered `sales_analytics@v1` and `sales_forecast@v1` uniformly in `PackageRegistry` with `forkops.engines` entry-point discovery, wired self-hosted Tier L3 `engine/*.py` loading behind `FORKOPS_ALLOW_LOCAL_ENGINES=1` (Cloud remains fail-closed), and moved shared formatters into `engine_helpers.py` to remove cross-package private imports.
+- **Additive Bitemporal & Lineage SQL Migrations (`sql/0009_deals_as_of.sql`, `sql/0010_rulebook_lineage_overrides.sql`)**
+  - Added Read ABI v1.0 view `forkops_query.v_deals_as_of` (46 columns, `security_barrier = true`, `SELECT` strictly to `forkops_package_reader`) over GiST-indexed `public.deal_versions` with `public.snapshot_deals` fallback and `forkops.as_of_date` GUC.
+  - Added append-only `public.workspace_rulebook_versions` (`immutable_row()` trigger, Core-role `ENABLE/FORCE RLS`, v1 backfill + `AFTER INSERT` sync trigger to `workspace_semantic_profile`), additive `package_runs` lineage columns (`rulebook_version`, `parent_package_version`, `applied_rules_digest`, `rule_impacts`), and `workspace_package_versions.overrides` JSONB column.
+- **MECE (6+1) `sales_forecast` Step Decomposition, Honest Backtesting & Low-Noise UI Recourse (`packages/sales_forecast/engine/*`, `ui/shared/forecast-surface.js`, `ui/design-system/forecast-surface.css`, `ui/editor/edit-assumptions.js`)**
+  - Decomposed `sales_forecast` into 6 forecast steps (`scope`, `amount`, `forecast_category`, `rollup`, `win_probability`, `create_and_close` with strictly derived P10/P50/P90) plus `risk_flags` alerts, emitting compact per-deal `calculation_trace`, Viewer-safe SQL redaction, Basic/Advanced `config_schema` tiers, 3-tier backtest field classification, and fail-closed `backtest_unavailable_live_sql_slot` protection against live `v_deals` slots.
+  - Added native `forecast-surface` recourse: hidden-by-default Model Forecast hero customization unfurl, Open Deals trace popovers strictly on adjusted values, `deal_detail` inline "How this deal was calculated" section, read-only Diagnostics Active Rules / Rulebook overrides / backtest view (raw SQL omitted for Viewers), and Basic/Advanced folding in `edit-assumptions.js` (`dist/forkops-app.js` at `487,692 B` under `490,000 B` cap).
+- **Versioned Workspace Rulebook, Run Lineage & Override-Based Forks (`src/forkops_core/packages/semantic_profile.py`, `overrides.py`, `store.py`, `upgrade.py`, `cli/*`, `mcp/executor.py`)**
+  - Wired Workspace Rulebook inheritance (`profile` + `shared_rules`) and `overrides_rulebook` provenance across `sales_analytics` and `sales_forecast`, persisted `package_runs` lineage, stored sparse ID-keyed `overrides` alongside compiled `definition` with lossless Git `forkops pull`/`push` and ID-keyed 3-way merge in `upgrade.py`.
+
 ## [1.8.4] - 2026-12-30
 
 ### Fixed & Improved
