@@ -4,6 +4,15 @@ All notable changes to **ForkOps Core** (`forkops-core`) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.2] - 2026-12-30
+
+### Changed & Fixed
+
+- **Sales Forecast Home Polish (`ui/shared/forecast-surface.js`, `ui/design-system/forecast-surface.css`, `ui/dist/*`)**
+  - Added the `%` of quota band to the `Forecast range` hover subline (**`51%–200% of quota · $5.96M spread`** when quota is set, falling back to **`$1.50M spread · 35% of forecast`** without quota) with matching screen-reader `aria-label`.
+  - Removed the redundant top-right **Team** and **Goals** buttons from the Home masthead now that both live cleanly inside the `⋯` More menu, leaving only the deadline and `⋯` button.
+  - Balanced desktop vertical spacing between **Closed won**, **Forecast**, and **Model P50** on the One Scale bench from lopsided `46px / 36px` to symmetrical `44px / 44px` (`--y0: 35px`, `--y1: 79px`, `--y2: 123px`, `height: 141px`), preserved symmetrical `36px / 36px` on mobile (`<= 570px`), and removed the unintended `transform` transition on `.reading` so mobile first-paint renders flush (`dist/forkops-app.js` at `486,582 B`).
+
 ## [1.9.1] - 2026-12-30
 
 ### Changed
