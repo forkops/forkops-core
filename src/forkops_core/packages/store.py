@@ -13,11 +13,51 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from forkops_core.packages.errors import PackageStoreError, VersionConflict, package_name
+from forkops_core.packages.overrides import compute_spec_overrides
 from forkops_core.packages.registry import OFFICIAL_PACKAGE_NAMES
 from forkops_core.time import utcnow
 
 VERSION_RE = re.compile(r"^v([1-9][0-9]{0,30})\Z")
 MAX_DISPLAY_TITLE_CHARS = 128
+
+
+def _table_has_column(conn: Any, table_name: str, column_name: str) -> bool:
+    """Return True when `public.<table_name>` has `<column_name>` (safe across pre/post-0010 DBs)."""
+    try:
+        row = conn.execute(
+            """
+            SELECT 1
+            FROM pg_catalog.pg_attribute a
+            JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public'
+              AND c.relname = %s
+              AND a.attname = %s
+              AND a.attnum > 0
+              AND NOT a.attisdropped
+            LIMIT 1
+            """,
+            (table_name, column_name),
+        ).fetchone()
+        return row is not None
+    except Exception:
+        return False
+
+
+def _auto_compute_overrides(extends: str | None, definition: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Auto-compute sparse ID-keyed overrides against an official upstream spec when `extends` is set."""
+    if not extends:
+        return None
+    base_slug = extends.split("@", 1)[0].strip()
+    if base_slug not in OFFICIAL_PACKAGE_NAMES:
+        return None
+    try:
+        from forkops_core.mcp.executor import load_official_spec
+
+        base_spec = load_official_spec(base_slug)
+        return compute_spec_overrides(base_spec, definition)
+    except Exception:
+        return None
 
 
 def clean_display_title(title: Any) -> str | None:
@@ -74,6 +114,7 @@ class PackageStore:
         context_yaml: str | None = None,
         health_contract: Mapping[str, Any] | None = None,
         lock_manifest: Mapping[str, Any] | None = None,
+        overrides: Mapping[str, Any] | None = None,
         note: str | None = None,
         created_by: str | None = None,
         activate: bool = True,
@@ -87,33 +128,67 @@ class PackageStore:
         extends = str(definition.get("extends") or "").strip() or None
         version = self.next_version(slug)
         now = utcnow()
+        resolved_overrides: dict[str, Any] | None = (
+            dict(overrides)
+            if isinstance(overrides, Mapping)
+            else _auto_compute_overrides(extends, definition)
+        )
+        has_overrides_col = _table_has_column(self.conn, "workspace_package_versions", "overrides")
 
         try:
-            self.conn.execute(
-                """
-                INSERT INTO public.workspace_package_versions (
-                  team_id, package_name, version, schema_version, extends, title,
-                  definition, definition_yaml, context_yaml, health_contract, lock_manifest,
-                  note, created_by, created_at
+            if has_overrides_col:
+                self.conn.execute(
+                    """
+                    INSERT INTO public.workspace_package_versions (
+                      team_id, package_name, version, schema_version, extends, title,
+                      definition, definition_yaml, context_yaml, health_contract, lock_manifest,
+                      overrides, note, created_by, created_at
+                    )
+                    VALUES (%s, %s, %s, 2, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        self.team_id,
+                        slug,
+                        version,
+                        extends,
+                        title,
+                        Jsonb(dict(definition)),
+                        definition_yaml,
+                        context_yaml,
+                        Jsonb(dict(health_contract or {})),
+                        Jsonb(dict(lock_manifest or {})),
+                        Jsonb(resolved_overrides) if resolved_overrides is not None else None,
+                        note,
+                        created_by,
+                        now,
+                    ),
                 )
-                VALUES (%s, %s, %s, 2, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                """,
-                (
-                    self.team_id,
-                    slug,
-                    version,
-                    extends,
-                    title,
-                    Jsonb(dict(definition)),
-                    definition_yaml,
-                    context_yaml,
-                    Jsonb(dict(health_contract or {})),
-                    Jsonb(dict(lock_manifest or {})),
-                    note,
-                    created_by,
-                    now,
-                ),
-            )
+            else:
+                self.conn.execute(
+                    """
+                    INSERT INTO public.workspace_package_versions (
+                      team_id, package_name, version, schema_version, extends, title,
+                      definition, definition_yaml, context_yaml, health_contract, lock_manifest,
+                      note, created_by, created_at
+                    )
+                    VALUES (%s, %s, %s, 2, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        self.team_id,
+                        slug,
+                        version,
+                        extends,
+                        title,
+                        Jsonb(dict(definition)),
+                        definition_yaml,
+                        context_yaml,
+                        Jsonb(dict(health_contract or {})),
+                        Jsonb(dict(lock_manifest or {})),
+                        note,
+                        created_by,
+                        now,
+                    ),
+                )
         except psycopg.errors.UniqueViolation:
             raise VersionConflict(f"Concurrent version write for {slug}@{version}") from None
 
@@ -296,11 +371,57 @@ class PackageStore:
         headline: str | None = None,
         status: str = "completed",
         completed_at: datetime | None = None,
+        rulebook_version: int | None = None,
+        parent_package_version: str | None = None,
+        applied_rules_digest: str | None = None,
+        rule_impacts: Mapping[str, Any] | Sequence[Mapping[str, Any]] | None = None,
     ) -> UUID:
         out_list = [dict(o) for o in outputs]
         payload_bytes = len(json.dumps(out_list, default=str).encode("utf-8"))
         done = completed_at or utcnow()
-        run_id: UUID = self.conn.execute(
+        has_lineage = _table_has_column(self.conn, "package_runs", "rulebook_version")
+        if has_lineage:
+            clean_rb_ver = int(rulebook_version) if rulebook_version is not None else None
+            clean_parent = str(parent_package_version).strip() or None if parent_package_version else None
+            clean_digest = str(applied_rules_digest).strip() or None if applied_rules_digest else None
+            impacts_param = Jsonb(rule_impacts) if rule_impacts is not None else None
+            run_id: UUID = self.conn.execute(
+                """
+                INSERT INTO public.package_runs (
+                  team_id, package_name, package_version, scenario_name, params, selection,
+                  row_scope, executed_by_user_id, executed_by_email, snapshot_id,
+                  status, headline, outputs, payload_bytes, started_at, completed_at,
+                  rulebook_version, parent_package_version, applied_rules_digest, rule_impacts
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING run_id
+                """,
+                (
+                    self.team_id,
+                    package_name(package),
+                    version,
+                    scenario_name,
+                    Jsonb(dict(params or {})),
+                    Jsonb(dict(selection or {})),
+                    Jsonb(_normalize_row_scope(row_scope)),
+                    executed_by_user_id,
+                    executed_by_email.strip().lower() if executed_by_email else None,
+                    snapshot_id,
+                    status,
+                    headline,
+                    Jsonb(out_list),
+                    payload_bytes,
+                    done,
+                    done if status == "completed" else None,
+                    clean_rb_ver,
+                    clean_parent,
+                    clean_digest,
+                    impacts_param,
+                ),
+            ).fetchone()["run_id"]
+            return run_id
+
+        run_id = self.conn.execute(
             """
             INSERT INTO public.package_runs (
               team_id, package_name, package_version, scenario_name, params, selection,

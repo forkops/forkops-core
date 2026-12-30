@@ -19,9 +19,11 @@ import yaml
 
 from forkops_core.db.reader import QueryError, Reader
 from forkops_core.packages.engine_helpers import (
+    _apply_dimension_segment_mapping,
     _pipeline_match_priority,
     load_effective_goals_bundle,
     load_engine_custom_fields,
+    load_engine_rulebook,
     load_engine_semantic_profile,
 )
 from forkops_core.packages.pulse_config import (
@@ -29,8 +31,12 @@ from forkops_core.packages.pulse_config import (
     resolve_revenue_pulse_config,
 )
 from forkops_core.packages.semantic_profile import (
+    DEFAULT_CLOSE_DATE_FIELD,
     DEFAULT_REVENUE_FIELD,
+    evaluate_shared_rules_on_deals,
+    extract_deal_close_date,
     extract_deal_revenue_amount,
+    resolve_rulebook_inheritance,
 )
 from forkops_core.time import (
     DEFAULT_FY_START_MONTH,
@@ -969,9 +975,20 @@ def _enrich_deals_with_companies(
     reader: Reader,
     *,
     allowed_deal_ids: frozenset[str] | None = None,
+    config: Mapping[str, Any] | None = None,
+    package_rules: list[Mapping[str, Any]] | None = None,
+    package_overrides: Mapping[str, Any] | None = None,
+    rulebook_meta_out: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     deals = reader.rows("deals")
-    profile = load_engine_semantic_profile(reader)
+    rulebook = load_engine_rulebook(reader)
+    inherited = resolve_rulebook_inheritance(
+        rulebook,
+        package_config=config,
+        package_rules=package_rules,
+        package_overrides=package_overrides,
+    )
+    profile = inherited["effective_profile"]
     ex_types = {
         str(t).strip().lower()
         for t in (profile.get("excluded_deal_types") or ())
@@ -989,11 +1006,18 @@ def _enrich_deals_with_companies(
         if isinstance(e, str) and e.strip()
     }
     rev_field = str(profile.get("revenue_field") or DEFAULT_REVENUE_FIELD)
-    custom_fields_by_id = (
-        load_engine_custom_fields(reader, rev_field)
-        if rev_field != DEFAULT_REVENUE_FIELD and any("custom_fields" not in d for d in deals)
-        else {}
-    )
+    close_field = profile.get("close_date_field")
+    dim_mappings = profile.get("dimension_mappings") if isinstance(profile.get("dimension_mappings"), Mapping) else {}
+    segments = profile.get("segments") if isinstance(profile.get("segments"), Mapping) else {}
+
+    custom_fields_by_id: dict[str, dict[str, Any]] = {}
+    if rev_field != DEFAULT_REVENUE_FIELD and any("custom_fields" not in d for d in deals):
+        custom_fields_by_id = load_engine_custom_fields(reader, rev_field)
+    if close_field and close_field != DEFAULT_CLOSE_DATE_FIELD and any("custom_fields" not in d for d in deals):
+        close_cf = load_engine_custom_fields(reader, str(close_field))
+        for hid, props in close_cf.items():
+            custom_fields_by_id.setdefault(hid, {}).update(props)
+
     companies = {
         str(c["hubspot_id"]): c
         for c in reader.rows("companies")
@@ -1017,9 +1041,9 @@ def _enrich_deals_with_companies(
             continue
 
         row = dict(d)
+        if "custom_fields" not in row and hid in custom_fields_by_id:
+            row["custom_fields"] = custom_fields_by_id[hid]
         if rev_field != DEFAULT_REVENUE_FIELD:
-            if "custom_fields" not in row and hid in custom_fields_by_id:
-                row["custom_fields"] = custom_fields_by_id[hid]
             cal_amt = extract_deal_revenue_amount(row, rev_field)
             row["amount"] = cal_amt
             rf_copy = dict(row.get("revenue_fields") or {}) if isinstance(row.get("revenue_fields"), Mapping) else {}
@@ -1032,6 +1056,11 @@ def _enrich_deals_with_companies(
             # Clean seed/mirror fallback when revenue_fields dict is empty but amount is explicitly populated.
             row["revenue_fields"] = {"amount": str(row["amount"])}
 
+        if close_field and close_field != DEFAULT_CLOSE_DATE_FIELD:
+            recog_close = extract_deal_close_date(row, str(close_field))
+            if recog_close is not None:
+                row["closedate"] = recog_close
+
         cid = row.get("primary_company_id")
         comp = companies.get(str(cid)) if cid else None
         if comp:
@@ -1042,7 +1071,19 @@ def _enrich_deals_with_companies(
             row.setdefault("company_country_code", comp.get("country_code") or comp.get("country"))
         if email in reps and not row.get("owner_name"):
             row["owner_name"] = reps[email].get("name")
+        if dim_mappings.get("segment") or segments:
+            _apply_dimension_segment_mapping(row, dimension_mappings=dim_mappings, segments=segments)
         out.append(row)
+
+    rule_impacts: list[dict[str, Any]] = []
+    if inherited["effective_shared_rules"]:
+        out, rule_impacts = evaluate_shared_rules_on_deals(out, inherited["effective_shared_rules"])
+
+    if rulebook_meta_out is not None:
+        rulebook_meta_out["rulebook_version"] = inherited["rulebook_version"]
+        rulebook_meta_out["overrides_rulebook"] = inherited["provenance"]
+        rulebook_meta_out["rule_impacts"] = rule_impacts
+        rulebook_meta_out["effective_rules"] = inherited["effective_rules"]
     return out
 
 
@@ -2589,6 +2630,8 @@ def run_revenue_pulse(
     config: Mapping[str, Any] | None = None,
     include_forward_coverage: bool = True,
     sql_hook_results: Mapping[str, Any] | None = None,
+    package_rules: list[Mapping[str, Any]] | None = None,
+    package_overrides: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Unified official `revenue_pulse@v1` compute entrypoint over `Reader`."""
     tz_name, fy_month = _workspace_calendar(reader)
@@ -2603,7 +2646,15 @@ def run_revenue_pulse(
         raw_allowed = (sql_hook_results or {}).get("allowed_deal_ids") if isinstance(sql_hook_results, Mapping) else None
         allowed_deal_ids = frozenset(str(x) for x in raw_allowed) if raw_allowed is not None else None
 
-        raw_deals = _enrich_deals_with_companies(reader, allowed_deal_ids=allowed_deal_ids)
+        rulebook_meta: dict[str, Any] = {}
+        raw_deals = _enrich_deals_with_companies(
+            reader,
+            allowed_deal_ids=allowed_deal_ids,
+            config=config,
+            package_rules=package_rules,
+            package_overrides=package_overrides,
+            rulebook_meta_out=rulebook_meta,
+        )
         state = reader.sync_state_map()
         portal_id = state.get("hubspot.portal_id", "999000001")
         pipe_id, default_pipe_id, pipe_label = _resolve_selected_and_default_pipeline(
@@ -2843,6 +2894,9 @@ def run_revenue_pulse(
             "fiscal_year_start_month": fy_month,
             "timezone": tz_name,
             "freshness": _freshness(reader),
+            "rulebook_version": rulebook_meta.get("rulebook_version"),
+            "overrides_rulebook": rulebook_meta.get("overrides_rulebook"),
+            "rule_impacts": rulebook_meta.get("rule_impacts") or [],
             "outputs": outputs,
             "sections": {
                 "quota_pacing": pacing_block,

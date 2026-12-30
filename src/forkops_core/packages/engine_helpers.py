@@ -17,10 +17,14 @@ from forkops_core.goals.service import (
     resolve_goal_metric,
 )
 from forkops_core.packages.semantic_profile import (
+    DEFAULT_CLOSE_DATE_FIELD,
     DEFAULT_REVENUE_FIELD,
     PROP_NAME_RE,
+    evaluate_shared_rules_on_deals,
+    extract_deal_close_date,
     extract_deal_revenue_amount,
-    resolve_semantic_profile,
+    resolve_rulebook,
+    resolve_rulebook_inheritance,
 )
 from forkops_core.protocols.goals import hierarchy_dimension_key
 from forkops_core.time import (
@@ -181,22 +185,124 @@ def _normalize_profile_row(raw: Mapping[str, Any]) -> dict[str, Any]:
     return row
 
 
-def load_engine_semantic_profile(reader) -> dict[str, Any]:
-    """Load workspace_semantic_profile from `reader.semantic_profile()`, attribute/cache, or canonical DB columns."""
+def fetch_rulebook_versions(reader, *, limit: int = 20) -> list[dict[str, Any]]:
+    """Return Workspace Rulebook versions newest-first across PG Reader, DemoMemoryReader, and stubs."""
+    explicit = getattr(reader, "rulebook_versions", None)
+    if callable(explicit):
+        try:
+            rows = explicit(limit=limit)
+            if isinstance(rows, list):
+                return [dict(r) for r in rows]
+        except Exception:
+            pass
+    conn = getattr(reader, "conn", None)
+    team_id = getattr(reader, "team_id", None)
+    if is_real_pg_connection(conn) and team_id is not None:
+        try:
+            rls_ctx = reader.rls_scope() if hasattr(reader, "rls_scope") else nullcontext()
+            with rls_ctx:
+                with conn.transaction():
+                    reg = conn.execute(
+                        "SELECT to_regclass('public.workspace_rulebook_versions') AS reg"
+                    ).fetchone()
+                    if not reg or reg.get("reg") is None:
+                        return []
+                    rows = conn.execute(
+                        """
+                        SELECT team_id, version, profile, shared_rules, note, created_by, created_at
+                        FROM public.workspace_rulebook_versions
+                        WHERE team_id = %s
+                        ORDER BY version DESC
+                        LIMIT %s
+                        """,
+                        (team_id, max(1, min(100, int(limit)))),
+                    ).fetchall()
+            return [dict(r) for r in rows]
+        except Exception:
+            return []
+    if hasattr(reader, "rows"):
+        try:
+            rows = list(reader.rows("workspace_rulebook_versions"))
+            rows.sort(key=lambda r: int(r.get("version") or 0), reverse=True)
+            return [dict(r) for r in rows[: max(1, min(100, int(limit)))]]
+        except Exception:
+            pass
+    return []
+
+
+def fetch_latest_rulebook_row(reader, *, version: int | None = None) -> dict[str, Any] | None:
+    """Return requested or latest `workspace_rulebook_versions` row (None on pre-0010 DBs or empty)."""
+    explicit = getattr(reader, "latest_rulebook_version", None)
+    if callable(explicit):
+        try:
+            fetched = explicit(version=version) if version is not None else explicit()
+            if isinstance(fetched, Mapping):
+                return dict(fetched)
+        except TypeError:
+            if version is None:
+                fetched = explicit()
+                if isinstance(fetched, Mapping):
+                    return dict(fetched)
+        except Exception:
+            pass
+    conn = getattr(reader, "conn", None)
+    team_id = getattr(reader, "team_id", None)
+    if is_real_pg_connection(conn) and team_id is not None:
+        try:
+            rls_ctx = reader.rls_scope() if hasattr(reader, "rls_scope") else nullcontext()
+            with rls_ctx:
+                with conn.transaction():
+                    reg = conn.execute(
+                        "SELECT to_regclass('public.workspace_rulebook_versions') AS reg"
+                    ).fetchone()
+                    if not reg or reg.get("reg") is None:
+                        return None
+                    if version is not None:
+                        row = conn.execute(
+                            """
+                            SELECT team_id, version, profile, shared_rules, note, created_by, created_at
+                            FROM public.workspace_rulebook_versions
+                            WHERE team_id = %s AND version = %s
+                            """,
+                            (team_id, int(version)),
+                        ).fetchone()
+                    else:
+                        row = conn.execute(
+                            """
+                            SELECT team_id, version, profile, shared_rules, note, created_by, created_at
+                            FROM public.workspace_rulebook_versions
+                            WHERE team_id = %s
+                            ORDER BY version DESC
+                            LIMIT 1
+                            """,
+                            (team_id,),
+                        ).fetchone()
+            return dict(row) if isinstance(row, Mapping) else None
+        except Exception:
+            return None
+    versions = fetch_rulebook_versions(reader, limit=100)
+    if not versions:
+        return None
+    if version is not None:
+        for row in versions:
+            if int(row.get("version") or 0) == int(version):
+                return dict(row)
+        return None
+    return dict(versions[0])
+
+
+def _load_legacy_semantic_profile_row(reader) -> dict[str, Any] | None:
     explicit = getattr(reader, "semantic_profile", None)
     if callable(explicit):
         fetched = explicit()
-        if isinstance(fetched, Mapping):
-            return resolve_semantic_profile(_normalize_profile_row(fetched))
-        return resolve_semantic_profile(None)
+        return _normalize_profile_row(fetched) if isinstance(fetched, Mapping) else None
     if isinstance(explicit, Mapping):
-        return resolve_semantic_profile(_normalize_profile_row(explicit))
+        return _normalize_profile_row(explicit)
     cache = getattr(reader, "_semantic_profile_cache", None)
     team_id = getattr(reader, "team_id", None)
     if isinstance(cache, dict) and team_id in cache and isinstance(cache[team_id], Mapping):
-        return resolve_semantic_profile(_normalize_profile_row(cache[team_id]))
+        return _normalize_profile_row(cache[team_id])
     conn = getattr(reader, "conn", None)
-    row = None
     if is_real_pg_connection(conn) and team_id is not None:
         rls_ctx = reader.rls_scope() if hasattr(reader, "rls_scope") else nullcontext()
         with rls_ctx:
@@ -210,7 +316,25 @@ def load_engine_semantic_profile(reader) -> dict[str, Any]:
                        WHERE team_id = %s""",
                     (team_id,),
                 ).fetchone()
-    return resolve_semantic_profile(_normalize_profile_row(row) if isinstance(row, Mapping) else None)
+        if isinstance(row, Mapping):
+            return _normalize_profile_row(row)
+    return None
+
+
+def load_engine_rulebook(reader) -> dict[str, Any]:
+    """Load latest versioned Workspace Rulebook with seamless `workspace_semantic_profile` fallback."""
+    legacy_row = _load_legacy_semantic_profile_row(reader)
+    rb_row = fetch_latest_rulebook_row(reader)
+    if rb_row is not None:
+        return resolve_rulebook(rb_row, fallback_profile=legacy_row)
+    if legacy_row is not None:
+        return resolve_rulebook(None, fallback_profile=legacy_row)
+    return resolve_rulebook(None)
+
+
+def load_engine_semantic_profile(reader) -> dict[str, Any]:
+    """Load workspace semantic profile + versioned Rulebook fields for engines and services."""
+    return load_engine_rulebook(reader)
 
 
 def is_history_syncing(reader: Any, state: Mapping[str, str] | None = None) -> bool:
@@ -418,7 +542,61 @@ def filter_deal_for_engine(
     return True
 
 
-def project_engine_deals(
+def _apply_dimension_segment_mapping(
+    deal: dict[str, Any],
+    *,
+    dimension_mappings: Mapping[str, Any],
+    segments: Mapping[str, Any],
+) -> None:
+    """Populate `deal['segment']` from Workspace Rulebook `dimension_mappings` / `segments` when unset."""
+    if deal.get("segment"):
+        return
+    seg_map = dimension_mappings.get("segment")
+    source = str(seg_map.get("source") or "").strip() if isinstance(seg_map, Mapping) else (str(seg_map).strip() if isinstance(seg_map, str) else "")
+    if source:
+        if source.startswith("deals.custom_fields."):
+            prop = source[len("deals.custom_fields."):]
+            cf = deal.get("custom_fields")
+            if isinstance(cf, Mapping) and cf.get(prop):
+                deal["segment"] = str(cf[prop]).strip()
+                return
+        elif source.startswith("deals.revenue_fields."):
+            prop = source[len("deals.revenue_fields."):]
+            rf = deal.get("revenue_fields")
+            if isinstance(rf, Mapping) and rf.get(prop):
+                deal["segment"] = str(rf[prop]).strip()
+                return
+        elif source.startswith("deals."):
+            prop = source[len("deals."):]
+            if deal.get(prop):
+                deal["segment"] = str(deal[prop]).strip()
+                return
+    if segments:
+        amt = to_float(deal.get("amount"))
+        emp = to_float(deal.get("company_employees") or (deal.get("revenue_fields") or {}).get("company_size"))
+        for seg_key, seg_def in segments.items():
+            if not isinstance(seg_def, Mapping):
+                continue
+            min_amt = to_float(seg_def.get("min_amount"))
+            max_amt = to_float(seg_def.get("max_amount"))
+            min_emp = to_float(seg_def.get("min_employees"))
+            max_emp = to_float(seg_def.get("max_employees"))
+            has_bounds = any(x is not None for x in (min_amt, max_amt, min_emp, max_emp))
+            if not has_bounds:
+                continue
+            if min_amt is not None and (amt is None or amt < min_amt):
+                continue
+            if max_amt is not None and (amt is None or amt > max_amt):
+                continue
+            if min_emp is not None and (emp is None or emp < min_emp):
+                continue
+            if max_emp is not None and (emp is None or emp > max_emp):
+                continue
+            deal["segment"] = str(seg_def.get("label") or seg_key)
+            return
+
+
+def project_engine_deals_with_provenance(
     deals: list[Mapping[str, Any]],
     *,
     reader,
@@ -427,31 +605,57 @@ def project_engine_deals(
     config: Mapping[str, Any],
     row_scope: Mapping[str, Any] | None,
     allowed_deal_ids: frozenset[str] | None = None,
-) -> list[dict[str, Any]]:
+    package_rules: list[Mapping[str, Any]] | None = None,
+    package_overrides: Mapping[str, Any] | None = None,
+    apply_shared_rules: bool = True,
+) -> tuple[list[dict[str, Any]], dict[str, Any], list[dict[str, Any]]]:
+    """Project deals inheriting Workspace Rulebook exclusions, fields, segments, and shared rules.
+
+    Returns `(projected_deals, overrides_rulebook_provenance, rulebook_rule_impacts)`.
+    """
+    inherited = resolve_rulebook_inheritance(
+        profile,
+        package_config=config,
+        package_rules=package_rules,
+        package_overrides=package_overrides,
+    )
+    eff_prof = inherited["effective_profile"]
     ex_types = {
         str(t).strip().lower()
-        for t in (profile.get("excluded_deal_types") or ())
+        for t in (eff_prof.get("excluded_deal_types") or ())
         if isinstance(t, str) and t.strip()
     }
     ex_stages = {
         str(s).strip()
-        for s in (profile.get("excluded_stage_ids") or ())
+        for s in (eff_prof.get("excluded_stage_ids") or ())
         if isinstance(s, str) and s.strip()
     }
     ex_stages_lower = {s.lower() for s in ex_stages}
     ex_owners = {
         str(e).strip().lower()
-        for e in (profile.get("excluded_owner_emails") or ())
+        for e in (eff_prof.get("excluded_owner_emails") or ())
         if isinstance(e, str) and e.strip()
     }
-    rev_field = str(profile.get("revenue_field") or DEFAULT_REVENUE_FIELD)
-    custom_fields_by_id = (
-        load_engine_custom_fields(reader, rev_field)
-        if rev_field != DEFAULT_REVENUE_FIELD and any("custom_fields" not in d for d in deals)
-        else {}
-    )
+    rev_field = str(eff_prof.get("revenue_field") or DEFAULT_REVENUE_FIELD)
+    close_field = eff_prof.get("close_date_field")
+    dim_mappings = eff_prof.get("dimension_mappings") if isinstance(eff_prof.get("dimension_mappings"), Mapping) else {}
+    segments = eff_prof.get("segments") if isinstance(eff_prof.get("segments"), Mapping) else {}
 
-    out: list[dict[str, Any]] = []
+    custom_fields_by_id: dict[str, dict[str, Any]] = {}
+    if rev_field != DEFAULT_REVENUE_FIELD and any("custom_fields" not in d for d in deals):
+        custom_fields_by_id = load_engine_custom_fields(reader, rev_field)
+    if close_field and close_field != DEFAULT_CLOSE_DATE_FIELD and any("custom_fields" not in d for d in deals):
+        close_cf = load_engine_custom_fields(reader, str(close_field))
+        for hid, props in close_cf.items():
+            custom_fields_by_id.setdefault(hid, {}).update(props)
+
+    # Strip `exclude_deal_types` from config when rulebook inheritance already reconciled exclusions
+    # (so an explicit `override_rulebook_exclusions` or `include_deal_types` is respected cleanly).
+    effective_filter_cfg = dict(config)
+    if inherited["overrides_rulebook"] and "excluded_deal_types" in inherited["overridden_keys"]:
+        effective_filter_cfg.pop("exclude_deal_types", None)
+
+    projected: list[dict[str, Any]] = []
     for raw in deals:
         if ex_types and str(raw.get("dealtype") or "").strip().lower() in ex_types:
             continue
@@ -462,24 +666,71 @@ def project_engine_deals(
                 continue
         if ex_owners and str(raw.get("owner_email") or "").strip().lower() in ex_owners:
             continue
-        if rev_field != DEFAULT_REVENUE_FIELD:
-            deal = dict(raw)
-            hid = str(raw.get("hubspot_id") or "")
-            if "custom_fields" not in deal and hid in custom_fields_by_id:
-                deal["custom_fields"] = custom_fields_by_id[hid]
-            if "custom_fields" in deal or "revenue_fields" in deal:
-                deal["amount"] = extract_deal_revenue_amount(deal, rev_field)
-        else:
-            deal = raw  # type: ignore[assignment]
+
+        needs_copy = (
+            rev_field != DEFAULT_REVENUE_FIELD
+            or (close_field and close_field != DEFAULT_CLOSE_DATE_FIELD)
+            or bool(dim_mappings.get("segment"))
+            or bool(segments)
+        )
+        deal = dict(raw) if needs_copy else raw  # type: ignore[assignment]
+        hid = str(raw.get("hubspot_id") or "")
+        if needs_copy and "custom_fields" not in deal and hid in custom_fields_by_id:
+            deal["custom_fields"] = custom_fields_by_id[hid]
+        if rev_field != DEFAULT_REVENUE_FIELD and ("custom_fields" in deal or "revenue_fields" in deal):
+            deal["amount"] = extract_deal_revenue_amount(deal, rev_field)
+        if close_field and close_field != DEFAULT_CLOSE_DATE_FIELD:
+            recog_close = extract_deal_close_date(deal, str(close_field))
+            if recog_close is not None:
+                deal["closedate"] = recog_close
+        if needs_copy and (dim_mappings.get("segment") or segments):
+            _apply_dimension_segment_mapping(deal, dimension_mappings=dim_mappings, segments=segments)
+
         if filter_deal_for_engine(
             deal,
             selected_pipeline=selected_pipeline,
-            config=config,
+            config=effective_filter_cfg,
             row_scope=row_scope,
             allowed_deal_ids=allowed_deal_ids,
         ):
-            out.append(deal)
-    return out
+            projected.append(deal)
+
+    shared_impacts: list[dict[str, Any]] = []
+    if apply_shared_rules and inherited["effective_shared_rules"]:
+        projected, shared_impacts = evaluate_shared_rules_on_deals(
+            projected,
+            inherited["effective_shared_rules"],
+        )
+
+    return projected, inherited["provenance"], shared_impacts
+
+
+def project_engine_deals(
+    deals: list[Mapping[str, Any]],
+    *,
+    reader,
+    profile: Mapping[str, Any],
+    selected_pipeline: str | None,
+    config: Mapping[str, Any],
+    row_scope: Mapping[str, Any] | None,
+    allowed_deal_ids: frozenset[str] | None = None,
+    package_rules: list[Mapping[str, Any]] | None = None,
+    package_overrides: Mapping[str, Any] | None = None,
+    apply_shared_rules: bool = True,
+) -> list[dict[str, Any]]:
+    projected, _, _ = project_engine_deals_with_provenance(
+        deals,
+        reader=reader,
+        profile=profile,
+        selected_pipeline=selected_pipeline,
+        config=config,
+        row_scope=row_scope,
+        allowed_deal_ids=allowed_deal_ids,
+        package_rules=package_rules,
+        package_overrides=package_overrides,
+        apply_shared_rules=apply_shared_rules,
+    )
+    return projected
 
 
 def collect_won_deals(

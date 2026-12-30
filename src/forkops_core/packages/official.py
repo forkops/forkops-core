@@ -103,6 +103,8 @@ def _compute_sales_analytics(
     sql_hook_results: Mapping[str, Any] | None = None,
     slot_results: Mapping[str, Any] | None = None,
     rules: Any = None,
+    package_rules: Any = None,
+    package_overrides: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Uniform `BaseEngine.compute_fn` entrypoint wrapping `sales_analytics` `run_revenue_pulse`."""
     rp_adapter = import_official_engine("sales_analytics", "pulse_adapter")
@@ -123,6 +125,11 @@ def _compute_sales_analytics(
             else:
                 eff_config[hk] = hv
 
+    effective_pkg_rules = (
+        list(package_rules)
+        if package_rules is not None
+        else (list(rules) if rules is not None else [])
+    )
     res = rp_adapter.run_revenue_pulse(
         reader,
         quarter=str(quarter) if quarter else None,
@@ -130,6 +137,8 @@ def _compute_sales_analytics(
         compare=compare,
         config=eff_config or None,
         sql_hook_results=eff_hooks or None,
+        package_rules=effective_pkg_rules or None,
+        package_overrides=package_overrides,
     )
     headline = None
     for out in res.get("outputs") or ():

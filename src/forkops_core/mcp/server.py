@@ -1285,19 +1285,23 @@ def create_server(
     @server.tool(
         name="save_workspace_profile",
         title="Save Workspace Profile",
-        description="Confirm or update workspace timezone, fiscal year start month, revenue field, and exclusions (Owner-only).",
+        description="Save a versioned Workspace Rulebook (calendar, revenue/close fields, exclusions, segments, shared rules) (Owner-only).",
         annotations=WRITE,
     )
     def save_workspace_profile(
         timezone: str | None = None,
         fiscal_year_start_month: int | None = None,
         revenue_field: str | None = None,
+        close_date_field: str | None = None,
         currency_code: str | None = None,
         default_pipeline_id: str | None = None,
         excluded_deal_types: list[str] | None = None,
         excluded_stage_ids: list[str] | None = None,
         excluded_owner_emails: list[str] | None = None,
         dimension_mappings: dict[str, Any] | None = None,
+        segments: dict[str, Any] | None = None,
+        shared_rules: list[dict[str, Any]] | None = None,
+        note: str | None = None,
         confirm: bool = True,
     ) -> CallToolResult:
         try:
@@ -1309,12 +1313,16 @@ def create_server(
                     timezone=timezone,
                     fiscal_year_start_month=fiscal_year_start_month,
                     revenue_field=revenue_field,
+                    close_date_field=close_date_field,
                     currency_code=currency_code,
                     default_pipeline_id=default_pipeline_id,
                     excluded_deal_types=excluded_deal_types,
                     excluded_stage_ids=excluded_stage_ids,
                     excluded_owner_emails=excluded_owner_emails,
                     dimension_mappings=dimension_mappings,
+                    segments=segments,
+                    shared_rules=shared_rules,
+                    note=note,
                     confirm=confirm,
                 )
             return _ok_result(res)

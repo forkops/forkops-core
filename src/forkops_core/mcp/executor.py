@@ -32,7 +32,9 @@ from forkops_core.mcp.untrusted import UNTRUSTED_DATA_NOTICE, attach_untrusted_b
 from forkops_core.packages import base_datasets, slots
 from forkops_core.packages.access import AccessDeniedError, PackageAccessStore, validate_row_scope
 from forkops_core.packages.compiler import classify_package_tier, compute_spec_sha256, dir_to_spec
+from forkops_core.packages.engine_helpers import load_engine_rulebook
 from forkops_core.packages.errors import PackageError, package_name
+from forkops_core.packages.overrides import build_run_lineage
 from forkops_core.packages.registry import (
     OFFICIAL_PACKAGE_NAMES,
     allow_local_engines,
@@ -324,6 +326,7 @@ def resolve_package_record(
         "is_draft": False,
         "draft_info": None,
         "spec": spec,
+        "overrides": row.get("overrides"),
         "role": actor.actor_role,
         "effective_row_scope": effective_scope,
         "pinned_version": bool(version is not None and version != active_ver),
@@ -1149,7 +1152,12 @@ def _execute_package_inner(
                     "params": bound_params,
                 }
             )
-        sql_datasets = execute_datasets(reader, query_list, row_scope=row_scope)
+        sql_datasets = execute_datasets(
+            reader,
+            query_list,
+            row_scope=row_scope,
+            as_of_date=as_of_arg,
+        )
 
     # 2. Resolve engine-declared SQL slots (`slots.py`) + legacy hooks and execute registered BaseEngine.
     extends_slug = (rec["extends"] or "").split("@", 1)[0]
@@ -1200,6 +1208,14 @@ def _execute_package_inner(
     pipeline_label_val: str = _resolve_pipeline_label(reader, pipeline_id_val)
     compare_arg = str(sel_dict.get("compare") or params_dict.get("compare") or "quarter")
     spec_rules = list(spec.get("rules") or [])
+    pkg_overrides = rec.get("overrides") if isinstance(rec.get("overrides"), Mapping) else None
+    rb_for_exec = load_engine_rulebook(reader)
+    rb_payload_for_engine: dict[str, Any] = {
+        "version": rb_for_exec.get("rulebook_version"),
+        "rulebook_version": rb_for_exec.get("rulebook_version"),
+        "shared_rules": list(rb_for_exec.get("shared_rules") or ()),
+        "profile": dict(rb_for_exec),
+    }
 
     if needs_revenue_pulse:
         sa_engine = get_base_engine("sales_analytics")
@@ -1224,12 +1240,20 @@ def _execute_package_inner(
             sql_hook_results=resolved_sql_hooks or None,
             slot_results=resolved_slots or None,
             rules=spec_rules or None,
+            package_rules=spec_rules or None,
+            package_overrides=pkg_overrides,
         )
         as_of_str = str(rp_res.get("as_of") or as_of_str)
         pipeline_id_val = rp_res.get("pipeline_id") or pipeline_id_val
         pipeline_label_val = str(rp_res.get("pipeline_label") or pipeline_label_val)
         if engine_target == "sales_analytics":
             outputs = list(rp_res.get("outputs") or [])
+            if rp_res.get("overrides_rulebook") is not None:
+                diagnostics["overrides_rulebook"] = rp_res["overrides_rulebook"]
+            if rp_res.get("rulebook_version") is not None:
+                diagnostics["rulebook_version"] = rp_res["rulebook_version"]
+            if rp_res.get("rule_impacts"):
+                diagnostics["rule_impacts"] = rp_res["rule_impacts"]
 
         if include_ui:
             rp_bundle = dashboard_builder.build_revenue_pulse_bundle(
@@ -1286,7 +1310,9 @@ def _execute_package_inner(
             as_of=str(as_of_arg) if as_of_arg else None,
             sql_hook_results=resolved_sql_hooks or None,
             slot_results=resolved_slots or None,
+            slots=spec.get("slots") or None,
             rules=spec_rules or None,
+            rulebook=rb_payload_for_engine,
         )
         as_of_str = str(eng_res.get("as_of") or as_of_str)
         if isinstance(eng_res.get("headline"), str) and eng_res["headline"].strip():
@@ -1327,7 +1353,29 @@ def _execute_package_inner(
     headline = engine_headline or _extract_headline(slug, outputs, str(spec.get("title") or slug))
     exec_ms = round((perf_counter() - t0) * 1000.0, 2)
 
-    # 3. Record run in public.package_runs when a writable DB connection is available.
+    # 3. Record run + M3 provenance lineage in public.package_runs when a writable DB connection is available.
+    rb_for_lineage = rb_for_exec
+    rb_ver_lineage = (
+        diagnostics.get("rulebook_version")
+        if diagnostics.get("rulebook_version") is not None
+        else (
+            (diagnostics.get("overrides_rulebook") or {}).get("rulebook_version")
+            if isinstance(diagnostics.get("overrides_rulebook"), Mapping)
+            else rb_for_lineage.get("rulebook_version")
+        )
+    )
+    lineage_rules = [
+        *(rb_for_lineage.get("shared_rules") or ()),
+        *(spec.get("rules") or ()),
+    ]
+    run_lineage = build_run_lineage(
+        spec=spec,
+        effective_config=effective_config,
+        rulebook_version=rb_ver_lineage,
+        effective_rules=lineage_rules,
+        parent_package_version=rec.get("parent") or rec.get("extends"),
+        rule_impacts=diagnostics.get("rule_impacts"),
+    )
     run_id: str | None = None
     if writer is not None and getattr(writer, "conn", None) is not None and not reader.actor.is_demo:
         try:
@@ -1343,6 +1391,10 @@ def _execute_package_inner(
                 params=params_dict,
                 selection=sel_dict,
                 headline=headline,
+                rulebook_version=run_lineage["rulebook_version"],
+                parent_package_version=run_lineage["parent_package_version"],
+                applied_rules_digest=run_lineage["applied_rules_digest"],
+                rule_impacts=run_lineage["rule_impacts"],
             )
             run_id = str(rid)
         except Exception as rec_exc:
@@ -1701,9 +1753,7 @@ def get_recorded_run(reader: Reader, run_id: str) -> dict[str, Any]:
     with rls_ctx:
         row = reader.conn.execute(
             """
-            SELECT run_id, package_name, package_version, scenario_name, params, selection,
-                   row_scope, executed_by_user_id, executed_by_email, snapshot_id,
-                   status, headline, outputs, payload_bytes, started_at, completed_at
+            SELECT *
             FROM public.package_runs
             WHERE team_id = %s AND run_id = %s
             """,
@@ -1764,5 +1814,6 @@ def get_recorded_run(reader: Reader, run_id: str) -> dict[str, Any]:
 
     out_row = json_safe(dict(row))
     if isinstance(out_row, dict):
+        out_row.pop("team_id", None)
         attach_untrusted_boundary(out_row, fields=["outputs", "headline"])
     return out_row

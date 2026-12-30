@@ -26,6 +26,7 @@ from forkops_core.mcp.executor import (
 from forkops_core.packages.access import AccessDeniedError, require_writable, validate_package_title
 from forkops_core.packages.compiler import classify_package_tier, compute_spec_sha256
 from forkops_core.packages.errors import PackageError, VersionConflict, package_name
+from forkops_core.packages.overrides import compute_spec_overrides
 from forkops_core.packages.pulse_config import REVENUE_PULSE_CONFIG_SCHEMA
 from forkops_core.packages.recipes import list_recipes, resolve_recipe
 from forkops_core.packages.registry import OFFICIAL_PACKAGE_NAMES, get_base_engine
@@ -178,6 +179,8 @@ def fork_package(
         reasons = "; ".join(d.message for d in report.diagnostics)
         raise PackageError(f"4-Gate verification failed: {reasons}")
 
+    base_spec_for_ov = src["spec"] if src["is_official"] else None
+    sparse_overrides = compute_spec_overrides(base_spec_for_ov, report.validated_spec) if base_spec_for_ov is not None else None
     saved = store.save_version(
         name=target_slug,
         definition=report.validated_spec,
@@ -192,6 +195,7 @@ def fork_package(
             "compiled_spec_sha256": compute_spec_sha256(report.validated_spec),
             "health_contract_sha256": report.health_contract_sha256,
         },
+        overrides=sparse_overrides,
         note=note or f"Forked from {src['citation']}",
         created_by=writer.actor.actor_email or "owner",
         display_title=resolved_title,

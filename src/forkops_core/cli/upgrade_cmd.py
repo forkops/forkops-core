@@ -17,6 +17,13 @@ from forkops_core.db.pool import ConnectionPool
 from forkops_core.mcp.executor import load_official_spec
 from forkops_core.packages.compiler import compute_spec_sha256, dir_to_spec, spec_to_dir
 from forkops_core.packages.errors import PackageError
+from forkops_core.packages.overrides import (
+    dump_overrides_yaml,
+    dump_rules_yaml,
+    has_meaningful_overrides,
+    load_overrides_yaml,
+    load_rules_yaml,
+)
 from forkops_core.packages.registry import BASE_ENGINE_NAMES, OFFICIAL_PACKAGE_NAMES, get_base_engine
 from forkops_core.packages.upgrade import preview_upgrade
 from forkops_core.packages.verifier import compile_and_verify
@@ -145,6 +152,12 @@ def run_upgrade(
         print(f"Error loading upstream baseline: {exc}", file=sys.stderr)
         return 2
 
+    current_fork_spec = dict(compiled.spec)
+    disk_rules = load_rules_yaml(target / "rules.yaml")
+    if disk_rules is not None and "rules" not in current_fork_spec and disk_rules:
+        current_fork_spec["rules"] = disk_rules
+    disk_overrides = load_overrides_yaml(target / "overrides.yaml")
+
     db_url = (database_url or os.environ.get("DATABASE_URL") or "").strip() or None
     if db_url:
         tid = team_id or UUID(os.environ.get("FORKOPS_TEAM_ID") or str(DEFAULT_LOCAL_TEAM_ID))
@@ -155,8 +168,9 @@ def run_upgrade(
             with auth.open_reader(actor) as reader:
                 preview = preview_upgrade(
                     base_upstream=resolved_base,
-                    current_fork=compiled.spec,
+                    current_fork=current_fork_spec,
                     target_upstream=target_upstream,
+                    fork_overrides=disk_overrides,
                     evaluate_fn=lambda s: _evaluate_spec_rows(reader, upstream_slug, s),
                 )
         finally:
@@ -164,8 +178,9 @@ def run_upgrade(
     else:
         preview = preview_upgrade(
             base_upstream=resolved_base,
-            current_fork=compiled.spec,
+            current_fork=current_fork_spec,
             target_upstream=target_upstream,
+            fork_overrides=disk_overrides,
             evaluate_fn=None,
         )
 
@@ -197,10 +212,22 @@ def run_upgrade(
             print("Upgrade cancelled.", file=out)
             return 0
 
-    report = compile_and_verify(preview.candidate_spec, reader=None)
+    # Preserve declarative `rules` through 4-Gate Verify even on pre-M1 schema validators.
+    candidate_rules = preview.candidate_spec.get("rules")
+    verify_input = {k: v for k, v in preview.candidate_spec.items() if k != "rules"}
+    report = compile_and_verify(
+        preview.candidate_spec if "rules" not in preview.candidate_spec else preview.candidate_spec,
+        reader=None,
+    )
+    if not report.ok and candidate_rules is not None:
+        report = compile_and_verify(verify_input, reader=None)
     if not report.ok or report.validated_spec is None:
         print("Upgraded spec failed 4-Gate Verify.", file=sys.stderr)
         return 1
+
+    final_spec = dict(report.validated_spec)
+    if candidate_rules is not None and "rules" not in final_spec:
+        final_spec["rules"] = candidate_rules
 
     new_lock = {
         "lock_version": 1,
@@ -216,13 +243,22 @@ def run_upgrade(
         "health_contract": report.health_contract,
     }
     spec_to_dir(
-        report.validated_spec,
+        final_spec,
         name=compiled.name,
         version=compiled.version,
         out_dir=target,
         context_yaml=compiled.context_yaml,
         lock_manifest=new_lock,
     )
+    if isinstance(candidate_rules, list) and candidate_rules:
+        (target / "rules.yaml").write_text(dump_rules_yaml(candidate_rules), encoding="utf-8")
+    elif (target / "rules.yaml").is_file():
+        (target / "rules.yaml").unlink()
+    if preview.rebased_overrides and has_meaningful_overrides(preview.rebased_overrides):
+        (target / "overrides.yaml").write_text(
+            dump_overrides_yaml(preview.rebased_overrides),
+            encoding="utf-8",
+        )
     (target / "forkops.lock").write_text(yaml.safe_dump(new_lock, sort_keys=False), encoding="utf-8")
     meta_dir = target / ".forkops"
     meta_dir.mkdir(parents=True, exist_ok=True, mode=0o700)

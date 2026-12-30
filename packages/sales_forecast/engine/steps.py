@@ -558,9 +558,10 @@ def extract_forecast_customizations(
     rb = _load_rulebook_payload(reader, profile, rulebook)
 
     rb_version: int | None = None
-    if rb.get("version") is not None:
+    raw_rb_ver = rb.get("version") if rb.get("version") is not None else rb.get("rulebook_version")
+    if raw_rb_ver is not None:
         try:
-            rb_version = int(rb["version"])
+            rb_version = int(raw_rb_ver)
         except (TypeError, ValueError):
             rb_version = None
 
