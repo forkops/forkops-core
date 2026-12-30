@@ -1852,8 +1852,15 @@ test('v1.1.1: Modern avatars, Name/Segment split typography, Team toolbar & read
     callServerTool: async req => { calls.push(req); return { isError: false, content: [{ type: 'text', text: '{"ok":true}' }] }; },
   });
   assert.equal(ctrl.canTeam(), true);
-  assert.ok(host.querySelector('.mast .team-toolbar-button'), 'Team button must appear in Human Forecast masthead');
-  assert.ok(host.querySelector('.mast .goals-toolbar-button'), 'Goals button must appear next to Team');
+  assert.equal(host.querySelector('.mast .team-toolbar-button'), null, 'Team must stay in the More menu rather than cluttering the Home masthead');
+  assert.equal(host.querySelector('.mast .goals-toolbar-button'), null, 'Goals must stay in the More menu rather than cluttering the Home masthead');
+  // Verify Forecast range hover displays Option A % of quota band + dollar spread
+  host.querySelector('.interval').dispatchEvent(new window.Event('pointerover', { bubbles: true }));
+  assert.equal(host.querySelector('.cap-lbl .metric').textContent, 'Forecast range');
+  assert.equal(host.querySelector('.cap-hero').textContent, '$4.10M–$5.20M');
+  assert.equal(host.querySelector('.cap-del').textContent, '82%–104% of quota · $1.10M spread');
+  assert.ok(host.querySelector('.interval').getAttribute('aria-label').includes('82% to 104% of quota, $1.10M spread'));
+  host.querySelector('.cap-card').dispatchEvent(new window.Event('pointerleave', { bubbles: true }));
 
   // Open Roll-up and verify modern avatars + Name / Segment separation
   host.querySelector('[data-go="roll"]').click();
@@ -1900,7 +1907,9 @@ test('v1.1.1: Modern avatars, Name/Segment split typography, Team toolbar & read
     callServerTool: async req => { dCalls.push(req); return { isError: false, content: [{ type: 'text', text: '{}' }] }; },
   });
   assert.equal(dCtrl.canTeam(), true);
-  dDom.host.querySelector('.mast .team-toolbar-button').click();
+  assert.equal(dDom.host.querySelector('.mast .team-toolbar-button'), null);
+  dDom.host.querySelector('[data-go="options"]').click();
+  dDom.host.querySelector('[data-go="setup_team"]').click();
   assert.equal(dDom.host.querySelector('h2').textContent, 'Team roster');
   assert.ok(dDom.host.textContent.includes('Read-only demo roster'));
   assert.equal(dDom.host.querySelectorAll('.roster-row .fo-av').length, 3);
@@ -1921,6 +1930,19 @@ test('v1.1.1: Modern avatars, Name/Segment split typography, Team toolbar & read
   assert.equal(vCtrl.openTeam(), false);
   assert.equal(vDom.host.querySelector('.team-toolbar-button'), null);
   vCtrl.destroy();
+
+  // 4) Forecast range hover without quota falls back cleanly to dollar spread + % of forecast
+  const nqDom = makeDom();
+  const nqNodes = mkNodes(); nqNodes[0].quota = 0;
+  const nqCtrl = renderForecastSurface(nqDom.doc, nqDom.host, basePayload({
+    outputs: [
+      { id: 'call_brief', rows: [{ fiscal_period: 'FY27 Q4', cycle_label: 'Wk 3', submitted_nodes: 2, total_nodes: 3, overdue_nodes: 1, stale_nodes: 1, actor_scope_tier: 'org', actor_node_key: 'cro' }] },
+      { id: 'agenda_queue', rows: nqNodes },
+    ],
+  }));
+  nqDom.host.querySelector('.interval').dispatchEvent(new nqDom.window.Event('pointerover', { bubbles: true }));
+  assert.equal(nqDom.host.querySelector('.cap-del').textContent, '$1.10M spread · 23% of forecast');
+  nqCtrl.destroy();
 });
 
 test('v1.1.3: Calibrated Capsule + Live Scrub, Soft Backplate Seals, Schedule cards & configurable category_labels', async () => {
@@ -2641,7 +2663,8 @@ test('Unified top-level One Scale home: 2-decimal precision, direct Edit call, 4
   assert.equal(host.querySelector('.cap-lbl .fifty').textContent, 'Worst Case – Best Case');
   assert.equal(host.querySelector('.cap-lbl .fifty').disabled, true);
   assert.equal(host.querySelector('.cap-hero').textContent, '$2.04M–$8.00M');
-  assert.equal(host.querySelector('.cap-del').textContent, '$5.96M spread');
+  assert.equal(host.querySelector('.cap-del').textContent, '51%–200% of quota · $5.96M spread');
+  assert.ok(host.querySelector('.interval').getAttribute('aria-label').includes('51% to 200% of quota, $5.96M spread'));
   assert.equal(host.querySelector('.cap-del').disabled, true);
   assert.equal(host.querySelector('.cap-del').getAttribute('aria-pressed'), null);
   assert.ok(host.querySelector('.interval.lit') && host.querySelector('.end-lo.lit') && host.querySelector('.end-hi.lit'));

@@ -512,8 +512,8 @@ body.is-forecast-surface :is(.pkg-header, .workflows-bar, .scenarios-bar, .pkg-t
   & .cap-del.muted .cap-del-v { color: var(--muted); font-weight: 500; }
   & .cap-del-q { font-weight: 400; color: var(--muted); }
   & .is-swap { animation: fo-cap-swap 150ms var(--ease); }
-  & .bench { --y0: 35px; --y1: 81px; --y2: 117px; --cut: var(--bp-bg); position: relative; isolation: isolate; margin: 0; height: 134px; display: grid; grid-template-columns: 92px minmax(0, 1fr) 64px; grid-template-rows: 134px; align-items: stretch; cursor: default; user-select: none; -webkit-user-select: none; }
-  & .lane-titles, & .percents { display: grid; grid-template-rows: 36px 56px 16px; padding-top: 17px; }
+  & .bench { --y0: 35px; --y1: 79px; --y2: 123px; --cut: var(--bp-bg); position: relative; isolation: isolate; margin: 0; height: 141px; display: grid; grid-template-columns: 92px minmax(0, 1fr) 64px; grid-template-rows: 141px; align-items: stretch; cursor: default; user-select: none; -webkit-user-select: none; }
+  & .lane-titles, & .percents { display: grid; grid-template-rows: 44px 44px 44px; padding-top: 13px; }
   & .lane-titles { font-size: 13px; letter-spacing: -.01em; font-weight: 560; }
   & .lane-titles > span { display: flex; align-items: center; justify-self: start; }
   & .bench .won-name { align-self: center; }
@@ -537,7 +537,7 @@ body.is-forecast-surface :is(.pkg-header, .workflows-bar, .scenarios-bar, .pkg-t
   & .tail { left: var(--earned); width: max(0%, calc(var(--call) - var(--earned))); height: 22px; top: calc(var(--y0) + 6px); z-index: 1; }
   & .tail span { display: block; height: calc(100% - 5px); align-self: start; border-left: 1px solid var(--track); background: transparent; }
   & .tail span::before { content: ""; position: absolute; left: 0; width: 100%; top: 16px; height: 1px; background: var(--track); }
-  & .tail span::after { content: ""; position: absolute; right: 0; top: 16px; height: 12px; border-right: 1px solid var(--track); }
+  & .tail span::after { content: ""; position: absolute; right: 0; top: 16px; height: 11px; border-right: 1px solid var(--track); }
   & .bench.no-elbow .tail span::after { display: none; }
   & .reading { display: flex; align-items: center; padding: 0 7px; height: auto; gap: 4px; line-height: 18px; font-size: 12px; font-weight: 460; color: var(--muted); white-space: nowrap; flex-direction: row; align-self: start; justify-self: start; position: absolute; z-index: 2; left: var(--annotation); transform: translate(-50%, -50%); margin: 0; top: calc(var(--y0) + 22px); background: var(--bp-bg); }
   & .bench.below .reading { top: 130px; left: -92px; transform: none; padding: 0; }
@@ -561,7 +561,7 @@ body.is-forecast-surface :is(.pkg-header, .workflows-bar, .scenarios-bar, .pkg-t
   & .model-mark { top: var(--y2); left: var(--ml); }
   & .dot { display: block; width: 14px; height: 14px; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 2px var(--cut); }
   & .diamond { display: block; width: 11px; height: 11px; border-radius: 1.5px; transform: rotate(45deg); background: var(--model); box-shadow: 0 0 0 2px var(--cut); }
-  & .cap-card .bench :is([data-cap], .guide, .band, .dot, .diamond, .won-solid, .tick) { transition: opacity .14s var(--ease), box-shadow .14s var(--ease), background-color .14s var(--ease), transform .14s var(--ease); }
+  & .cap-card .bench :is([data-cap], .guide, .band, .dot, .diamond, .won-solid) { transition: opacity .14s var(--ease), box-shadow .14s var(--ease), background-color .14s var(--ease); }
   & .cap-card[data-hi] .bench [data-cap]:not(.lit) { opacity: .38; }
   & .cap-card[data-hi] .bench .guide { opacity: .6; }
   & .cap-card[data-hi] .interval.lit .band { background: color-mix(in srgb, var(--ink) 22%, var(--bp)); }
@@ -695,7 +695,7 @@ body.is-forecast-surface :is(.pkg-header, .workflows-bar, .scenarios-bar, .pkg-t
   .fo-fc {
     & .panel { padding: 12px 16px 14px; }
     & .flag .meta { font-size: 11px; margin-left: 2px; }
-    & :is(.deadline, .time-link:not(.goals-toolbar-button):not(.team-toolbar-button), .meta.long, .period-btn .long) { display: none; }
+    & :is(.deadline, .time-link, .meta.long, .period-btn .long) { display: none; }
     & .meta.short { display: block; }
     & .period-btn .short { display: inline; }
     & .home-head { margin-top: 12px; }
@@ -799,7 +799,7 @@ body.is-forecast-surface :is(.pkg-header, .workflows-bar, .scenarios-bar, .pkg-t
   .fo-fc :is(.title, .cap-top) .act { font-size: 13px; padding-inline: 12px; }
   .fo-fc .av-title { gap: 9px; }
   .fo-fc .bench { --y1: 71px; --y2: 107px; height: 150px; grid-template-rows: 126px; }
-  .fo-fc .lane-titles, .fo-fc .percents { grid-template-rows: 36px 36px 36px; }
+  .fo-fc .lane-titles, .fo-fc .percents { grid-template-rows: 36px 36px 36px; padding-top: 17px; }
   .fo-fc .bench.below .tail { height: 17px; }
   .fo-fc .bench.below .tail span::before { top: 11px; }
   .fo-fc .bench.below .tail span::after { top: 11px; height: 9px; }
