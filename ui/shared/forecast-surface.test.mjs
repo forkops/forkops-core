@@ -3131,3 +3131,117 @@ test('Compact Week X masthead opens interactive Quarter trajectory with multi-se
   assert(dl.host.querySelector('.title p').textContent.includes('FY27 Q4'));
   cl.destroy();
 });
+
+test('AC-UX-1 unit edges: single-step trace isolation, explicit baseline row dedupe, tr_close dismiss, open-deals-only base delta, non-override rulebook & spikes unfurl', () => {
+  // 1. Single-step modified deal: ONLY win_probability gets trace trigger (amount & forecast_category have zero triggers), explicit baseline row is not duplicated, tr_close dismisses cleanly
+  const { doc, host } = makeDom();
+  const p = makeMlPayload();
+  p.datasets.ml_deal_predictions.rows = [
+    {
+      hubspot_id: 'd_wp', dealname: 'Single Step Deal', owner_name: 'Maya Lin', owner_email: 'maya@acme.com',
+      dealstage: 'Proposal', amount: 90000, close_date: '2026-12-20', win_probability_pct: 60.0, expected_value: 54000,
+      calculation_trace: [
+        { step: 'win_probability', source: 'baseline', label: 'Stage + slip model', before: 0.4, after: 0.4 },
+        { step: 'win_probability', source: 'rule', rule_id: 'boost', label: 'Partner boost 1.5x', before: 0.4, after: 0.6 },
+      ],
+    },
+    {
+      hubspot_id: 'd_clean', dealname: 'Clean Untouched Deal', owner_name: 'Sam Patel', owner_email: 'sam@acme.com',
+      dealstage: 'Negotiation', amount: 50000, close_date: '2026-12-18', win_probability_pct: 70.0, expected_value: 35000,
+      calculation_trace: [],
+    },
+  ];
+  p.diagnostics = {
+    base_comparison: {
+      has_customizations: true, active_rule_count: 1, active_slot_count: 0,
+      base_p50: 270000, custom_p50: 289100, delta_vs_base: 19100,
+      base_composite_p50: 292900, custom_composite_p50: 312000, composite_delta_vs_base: 19100,
+    },
+    active_rules_summary: {
+      has_customizations: true,
+      rules: [{
+        id: 'boost', label: 'Partner boost 1.5x', step: 'win_probability', source: 'package',
+        reason: 'Partner deals close higher.', owner: 'ops@acme.com',
+        review_by: '2027-06-01', review_overdue: false, deals_affected: 1,
+        delta_expected_amount: 18000, impact_summary: '+$18K EV', category_shifts: null, rollup_deltas: null, flags_added: 0,
+      }],
+      slots: [],
+    },
+    overrides_rulebook: {
+      rulebook_version: 2, overrides_rulebook: false,
+      inherited_shared_rule_ids: ['global_exclusions'], overridden_keys: [], overridden_rule_ids: [],
+      summary: 'Inherits Workspace Rulebook v2 with no overrides.',
+    },
+    backtest_status: { status: 'ok', basis: 'v_deals_as_of', quarters_evaluated: 4 },
+  };
+  const ctrl = renderForecastSurface(doc, host, p);
+  // Hero hides panel by default, unfurls cleanly, and switches to open_deals_only base_p50 delta when scenario switched
+  assert.equal(host.querySelector('.cust-panel'), null);
+  host.querySelector('[data-go="cust_tog"]').click();
+  assert(host.querySelector('.cust-panel').textContent.includes('1 rule'));
+  assert(host.querySelector('.cust-panel').textContent.includes('+$19.1K vs base ($292.9K)'));
+  // Switch to Open deals only -> uses base_p50 ($270K)
+  host.querySelector('[data-ml-scen]').click();
+  host.querySelector('[data-go="case:3"]').click();
+  assert(host.querySelector('.cust-panel').textContent.includes('+$19.1K vs base ($270K)'));
+  // Collapse back
+  host.querySelector('[data-go="cust_tog"]').click();
+  assert.equal(host.querySelector('.cust-panel'), null);
+
+  // Open deals: strictly win_probability has trigger; amount & forecast_category have NONE
+  host.querySelector('[data-go="odds"]').click();
+  assert.ok(host.querySelector('[data-trace="d_wp:win_probability"]'));
+  assert.equal(host.querySelector('[data-trace="d_wp:amount"]'), null);
+  assert.equal(host.querySelector('[data-trace="d_wp:forecast_category"]'), null);
+  host.querySelector('[data-trace="d_wp:win_probability"]').click();
+  const steps = host.querySelectorAll('.tr-pop .tr-step');
+  assert.equal(steps.length, 2, 'Explicit baseline row must not be duplicated');
+  assert(steps[0].textContent.includes('Stage + slip model') && steps[0].textContent.includes('40.0%'));
+  assert(steps[1].textContent.includes('Partner boost 1.5x') && steps[1].textContent.includes('40.0% → 60.0%'));
+  // Close via X button
+  host.querySelector('.tr-pop [data-go="tr_close"]').click();
+  assert.equal(host.querySelector('.tr-pop'), null);
+
+  // Deal detail renders ONLY Win probability step (omits Amount & Forecast category)
+  host.querySelector('[data-go="deal_detail:d_wp"]').click();
+  const calcSteps = host.querySelectorAll('[data-calc-breakdown="1"] .calc-step');
+  assert.equal(calcSteps.length, 1);
+  assert(calcSteps[0].textContent.includes('Win probability'));
+  assert(!calcSteps[0].textContent.includes('Amount'));
+
+  // Diagnostics renders non-overdue review_by metadata + Inherits rulebook v2 cleanly
+  host.querySelector('[data-go="home"]').click();
+  host.querySelector('[data-go="stages"]').click();
+  assert(host.querySelector('[data-diag-rules="1"]').textContent.includes('Review by 2027-06-01'));
+  assert(!host.querySelector('[data-diag-rules="1"]').textContent.includes('Review overdue'));
+  assert(host.querySelector('[data-diag-rulebook="1"]').textContent.includes('Inherits rulebook'));
+  assert(host.querySelector('[data-diag-rulebook="1"]').textContent.includes('global_exclusions'));
+  assert(host.querySelector('[data-bt-status="ok"]').textContent.includes('v_deals_as_of (4 quarters)'));
+  ctrl.destroy();
+
+  // 2. Spikes (<= 2 open deals) hero also preserves hidden-by-default unfurl affordance
+  const sp = makeMlPayload();
+  sp.diagnostics = {
+    base_comparison: { has_customizations: true, active_rule_count: 1, active_slot_count: 0, base_p50: 270000, custom_p50: 289100, delta_vs_base: 19100 },
+    range_distribution: {
+      range_shape: 'binary',
+      visual: {
+        baseline: {
+          kind: 'spikes', scenario: 'Forecast', deals: '2 deals', wins: '1 deal',
+          short: { won: '$180K', expected: '$289.1K', open: '$109.1K', new: '$0', left: '$109.1K', p10: '$180K', p90: '$370K', pipe: '$190K' },
+          display: { won: '$180,000', expected: '$289,100', open: '$109,100', new: '$0', left: '$109,100', p10: '$180,000', p90: '$370,000', pipe: '$190,000' },
+          gauge: { positions: { won: 0.45, mean: 0.72, p10: 0.45, p90: 0.92, quota: 0 }, quota: null },
+          chart: { p10: 0, mean: 0.5, p90: 1, quota: null },
+          slices: [{ x: 0.2, a: 0, b: 0.5, h: 0.5, label: '$180K', threshold: '$180K', compact: '$180K', chance: '40%', odds: '100%', outcome: '0 win' }, { x: 0.8, a: 0.5, b: 1, h: 0.6, label: '$370K', threshold: '$370K', compact: '$370K', chance: '60%', odds: '60%', outcome: 'Both' }],
+        },
+      },
+    },
+  };
+  const spDom = makeDom();
+  const spCtrl = renderForecastSurface(spDom.doc, spDom.host, sp);
+  assert.equal(spDom.host.querySelector('.cust-panel'), null);
+  assert.ok(spDom.host.querySelector('[data-go="cust_tog"]'));
+  spDom.host.querySelector('[data-go="cust_tog"]').click();
+  assert(spDom.host.querySelector('.cust-panel').textContent.includes('1 rule'));
+  spCtrl.destroy();
+});

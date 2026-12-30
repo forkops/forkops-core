@@ -379,6 +379,37 @@ body.is-forecast-surface :is(.pkg-header, .workflows-bar, .scenarios-bar, .pkg-t
   & .risk-pill.good { color: var(--won); }
   & .risk-pill.model { color: var(--model); }
 
+  & .cust-bar { margin: 8px 0 4px; border-top: 1px solid var(--grid); padding-top: 4px; }
+  & .cust-tog { display: inline-flex; align-items: center; gap: 4px; font: 400 12px/18px var(--sans); color: var(--ghost); padding: 2px 4px; margin-left: -4px; border-radius: 4px; }
+  & .cust-tog:hover { color: var(--muted); background: var(--stone); }
+  & .cust-tog .ic { width: 12px; height: 12px; transition: transform 140ms var(--ease); }
+  & .cust-tog.is-open .ic { transform: rotate(180deg); }
+  & .cust-panel { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; margin-top: 6px; padding: 8px 12px; border-radius: 6px; background: var(--stone); font-size: 12.5px; line-height: 18px; color: var(--muted); }
+  & .cust-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+  & .cust-panel .act { min-height: 24px; font-size: 12.5px; }
+
+  & .tr-row-wrap { position: relative; }
+  & .list .row.odds-row.has-trace { cursor: pointer; }
+  & .tr-trig { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; padding: 1px 4px; margin: -1px -4px; border-radius: 4px; text-decoration: underline dotted 1.5px var(--model); text-underline-offset: 3px; }
+  & .tr-trig:hover, & .tr-trig.is-open { background: var(--stone); color: var(--model); }
+  & .tr-trig.tr-cat { font: 500 11px/16px var(--mono); color: var(--model); padding: 0 5px; margin: 0; background: var(--stone); text-decoration: none; border: 1px solid var(--grid); }
+  & .tr-dot { display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: var(--model); flex: none; }
+  & .tr-pop { position: relative; z-index: 6; margin: 0 0 10px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); box-shadow: 0 4px 14px rgba(12, 14, 18, .08); }
+  & .tr-pop-hd { margin-bottom: 6px; font-size: 13px; }
+  & .tr-pop .tr-x { width: 24px; height: 24px; }
+  & .tr-pop-ft { display: flex; justify-content: flex-end; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--grid); }
+  & .tr-pop-ft .act { min-height: 24px; font-size: 12.5px; }
+  & .tr-chain { display: grid; gap: 5px; }
+  & .tr-step { display: grid; grid-template-columns: 62px minmax(0, 1fr) auto; gap: 8px; align-items: baseline; font-size: 12.5px; line-height: 18px; }
+  & .tr-step .value { font-size: 12px; white-space: nowrap; }
+  & .calc-trace { margin-top: 14px; }
+  & .calc-step { padding: 8px 0; border-top: 1px solid var(--grid); }
+  & .calc-step-hd { margin-bottom: 6px; font-size: 13px; }
+  & .slot-sql-wrap { margin: -2px 0 8px; padding: 6px 10px; border-radius: 5px; background: var(--stone); display: grid; gap: 4px; }
+  & .slot-sql { display: block; font-size: 11.5px; line-height: 16px; color: var(--ink); white-space: pre-wrap; word-break: break-word; }
+  & .bt-status { margin-bottom: 8px; }
+  & .bt-status .prompt-box .act { margin-top: 6px; min-height: 26px; }
+
   & section.block { margin: 16px 0 0; padding-top: 16px; border-top: 1px solid var(--grid); }
   & .actions { display: flex; align-items: center; justify-content: flex-end; gap: 20px; margin-top: 18px; }
   & .actions .left { margin-right: auto; }
