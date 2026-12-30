@@ -145,6 +145,23 @@ CANONICAL_VIEW_COLUMNS: dict[str, tuple[str, ...]] = {
         "dealtype", "forecast_category", "segment",
         "primary_company_id", "revenue_fields", "is_excluded_deal_type",
     ),
+    "v_deals_as_of": (
+        "as_of_at", "source_system", "external_id", "hubspot_id", "basis",
+        "dealname", "pipeline_id", "is_default_pipeline",
+        "dealstage_id", "dealstage", "stage_class", "stage_order",
+        "is_open", "is_closed_won", "is_closed_lost",
+        "amount", "canonical_amount", "effective_amount",
+        "closedate", "createdate",
+        "fiscal_year", "fiscal_quarter", "fiscal_month", "created_fiscal_quarter",
+        "cycle_days", "age_days", "deal_size_band",
+        "owner_id", "owner_email", "owner_name",
+        "dealtype", "forecast_category", "segment", "original_source",
+        "primary_company_id",
+        "company_name", "company_industry", "company_size",
+        "company_city", "company_state", "company_country", "company_postal_code",
+        "company_state_code", "company_country_code",
+        "revenue_fields", "is_excluded_deal_type",
+    ),
 }
 
 CANONICAL_VIEWS: frozenset[str] = frozenset(CANONICAL_VIEW_COLUMNS.keys())
@@ -2119,6 +2136,56 @@ def normalize_row_scope(row_scope: Mapping[str, Any] | None) -> dict[str, str]:
     return clean
 
 
+_AS_OF_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$", re.ASCII)
+_AS_OF_TS_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s*(?:[Zz]|[+-]\d{2}(?::?\d{2})?))?$",
+    re.ASCII,
+)
+
+
+def normalize_as_of_date(value: str | date | datetime | None) -> str | None:
+    """Validate and normalize an optional transaction-local `forkops.as_of_date` value.
+
+    Returns:
+      - ``None`` when ``value`` is ``None`` (caller leaves any pre-set `SET LOCAL forkops.as_of_date` intact).
+      - ``""`` when ``value`` is an explicit empty/blank string (resets `forkops.as_of_date` to default `now()`).
+      - Normalized ISO date (`YYYY-MM-DD`) or ISO timestamp/timestamptz string.
+    """
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    if not isinstance(value, str):
+        raise SQLValidationError("as_of_date must be an ISO date (YYYY-MM-DD), ISO timestamptz, date, or datetime")
+    text = value.strip()
+    if not text:
+        return ""
+    if len(text) > 64 or any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
+        raise SQLValidationError("as_of_date contains invalid characters or exceeds length limit")
+    if _AS_OF_DATE_RE.fullmatch(text):
+        try:
+            date.fromisoformat(text)
+        except ValueError:
+            raise SQLValidationError(f"Invalid calendar date for as_of_date: {text!r}") from None
+        return text
+    if _AS_OF_TS_RE.fullmatch(text):
+        probe = re.sub(r"\s+([Zz]|[+-]\d{2}(?::?\d{2})?)$", r"\1", text)
+        if probe.endswith(("Z", "z")):
+            probe = probe[:-1] + "+00:00"
+        elif re.search(r"[+-]\d{2}$", probe):
+            probe = probe + ":00"
+        try:
+            datetime.fromisoformat(probe)
+        except ValueError:
+            raise SQLValidationError(f"Invalid timestamp for as_of_date: {text!r}") from None
+        return text
+    raise SQLValidationError(
+        "as_of_date must be an ISO date (YYYY-MM-DD) or ISO-8601 timestamp/timestamptz"
+    )
+
+
 def execute_queries(
     reader: Reader,
     queries: Sequence[QuerySpec | Mapping[str, Any]],
@@ -2127,6 +2194,7 @@ def execute_queries(
     max_combined_bytes: int = MAX_COMBINED_BYTES,
     require_read_only: bool = True,
     row_scope: Mapping[str, Any] | None = None,
+    as_of_date: str | date | datetime | None = None,
     isolate_errors: bool = False,
     max_queries: int = MAX_QUERIES_PER_BATCH,
 ) -> list[QueryResult]:
@@ -2136,6 +2204,7 @@ def execute_queries(
     if max_combined_bytes < 1 or max_combined_bytes > MAX_COMBINED_BYTES:
         raise SQLValidationError(f"max_combined_bytes must be between 1 and {MAX_COMBINED_BYTES}")
 
+    as_of_val = normalize_as_of_date(as_of_date)
     merged_scope: dict[str, Any] = {}
     reader_scope = getattr(reader, "row_scope", None)
     if isinstance(reader_scope, Mapping):
@@ -2224,6 +2293,10 @@ def execute_queries(
                         sql.Literal(scope_vals.get("pipeline_id", ""))
                     )
                 )
+                if as_of_val is not None:
+                    conn.execute(
+                        sql.SQL("SET LOCAL forkops.as_of_date = {}").format(sql.Literal(as_of_val))
+                    )
 
             _pin_guardrail_gucs()
             conn.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(READER_ROLE)))
@@ -2398,6 +2471,7 @@ def execute_query(
     max_bytes: int = MAX_COMBINED_BYTES,
     require_read_only: bool = True,
     row_scope: Mapping[str, Any] | None = None,
+    as_of_date: str | date | datetime | None = None,
 ) -> QueryResult:
     """Validate and execute a single read-only SQL query."""
     return execute_queries(
@@ -2407,6 +2481,7 @@ def execute_query(
         max_combined_bytes=max_bytes,
         require_read_only=require_read_only,
         row_scope=row_scope,
+        as_of_date=as_of_date,
     )[0]
 
 
@@ -2418,6 +2493,7 @@ def execute_datasets(
     max_combined_bytes: int = MAX_COMBINED_BYTES,
     require_read_only: bool = True,
     row_scope: Mapping[str, Any] | None = None,
+    as_of_date: str | date | datetime | None = None,
     max_queries: int = MAX_PACKAGE_QUERIES,
 ) -> dict[str, dict[str, Any]]:
     """Execute queries with per-query SAVEPOINT fault isolation and return canonical dataset envelopes."""
@@ -2428,6 +2504,7 @@ def execute_datasets(
         max_combined_bytes=max_combined_bytes,
         require_read_only=require_read_only,
         row_scope=row_scope,
+        as_of_date=as_of_date,
         isolate_errors=True,
         max_queries=max_queries,
     )
@@ -2441,11 +2518,13 @@ def run_readonly_queries(
     *,
     max_rows_per_query: int = MAX_ROWS_PER_QUERY,
     max_combined_bytes: int = MAX_COMBINED_BYTES,
+    as_of_date: str | date | datetime | None = None,
     isolate_errors: bool = False,
     max_queries: int = MAX_QUERIES_PER_BATCH,
 ) -> list[QueryResult]:
     """Open a fresh READ ONLY REPEATABLE READ connection and execute validated queries."""
     # Validate AST + params before opening a database connection.
+    normalize_as_of_date(as_of_date)
     specs = _coerce_specs(queries, max_queries=max_queries)
     for spec in specs:
         validated = validate_sql(spec.sql)
@@ -2468,6 +2547,7 @@ def run_readonly_queries(
                     max_rows_per_query=max_rows_per_query,
                     max_combined_bytes=max_combined_bytes,
                     require_read_only=True,
+                    as_of_date=as_of_date,
                     isolate_errors=isolate_errors,
                     max_queries=max_queries,
                 )
