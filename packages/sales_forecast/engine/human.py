@@ -5,13 +5,12 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from contextlib import nullcontext
-from datetime import datetime, time, timedelta
+from datetime import datetime, time
 from decimal import Decimal
 from typing import Any
 
 from forkops_core.packages.engine_helpers import (
     collect_won_deals,
-    fiscal_quarter_label,
     float_opt,
     is_history_syncing,
     is_real_pg_connection,
@@ -26,7 +25,14 @@ from forkops_core.packages.engine_helpers import (
     workspace_timezone,
 )
 from forkops_core.packages.semantic_profile import DEFAULT_REVENUE_FIELD
-from forkops_core.time import DEFAULT_FY_START_MONTH, period_bounds, use_workspace_timezone
+from forkops_core.time import (
+    DEFAULT_FY_START_MONTH,
+    normalize_period_unit,
+    period_label_for_unit,
+    resolve_period_spec,
+    shift_period,
+    use_workspace_timezone,
+)
 
 from .accuracy import compute_forecast_accuracy
 from .cadence import (
@@ -431,7 +437,16 @@ def _compute_human_forecast_inner(
 
     requested_period = str((params or {}).get("fiscal_period") or (params or {}).get("period") or "").strip() or None
     requested_cycle_key = str((params or {}).get("cycle_key") or "").strip() or None
-    fiscal_period = requested_period or fiscal_quarter_label(as_of_date, fy_start_month=fy_start_month)
+    configured_unit = normalize_period_unit(cfg.get("forecast_period"), default="quarter")
+    p_spec = resolve_period_spec(
+        requested_period,
+        as_of_date=as_of_date,
+        unit=configured_unit,
+        fy_start_month=fy_start_month,
+    )
+    fiscal_period = p_spec.label
+    period_unit = p_spec.unit
+    q_start, q_end = p_spec.start, p_spec.end
 
     default_pipeline_id = profile.get("default_pipeline_id") or state.get("hubspot.pipeline_id")
     selected_pipeline = (
@@ -526,6 +541,7 @@ def _compute_human_forecast_inner(
                 stage_map=s_map,
                 as_of_date=as_of_date,
                 fy_start_month=fy_start_month,
+                period_unit=period_unit,
             )
         except Exception:
             hf_history_signals = None
@@ -554,14 +570,13 @@ def _compute_human_forecast_inner(
         as_of_date=as_of_date,
     )
     hf_trace_by_deal: dict[str, list[dict[str, Any]]] = {}
-    q_start_pre, q_end_pre = period_bounds(fiscal_period, fy_start_month=fy_start_month)
     amt_res = apply_amount_step(
         scope_res.scoped_deals,
         customizations=cust,
         companies_by_id=companies_by_id,
         history_signals=hf_history_signals,
         as_of_date=as_of_date,
-        q_end=q_end_pre,
+        q_end=q_end,
         current_quarter_only=bool(cfg.get("current_quarter_only", True)),
         trace_by_deal=hf_trace_by_deal,
     )
@@ -605,12 +620,12 @@ def _compute_human_forecast_inner(
         }
 
     # Resolve active cycle + prior cycle in the same fiscal period (with automatic post-lock week rollover)
-    q_start, q_end = period_bounds(fiscal_period, fy_start_month=fy_start_month)
     sched = resolve_active_cycle_schedule(
         program,
         as_of_date=as_of_date,
         fy_start_month=fy_start_month,
         fiscal_period=fiscal_period,
+        period_unit=period_unit,
     )
     period_cycles = [c for c in stored_cycles if str(c.get("fiscal_period") or "") == fiscal_period]
     period_cycles.sort(key=lambda c: (parse_timestamp(c.get("final_due_at"), default_tz=tz) or as_of_dt, str(c.get("cycle_key") or "")))
@@ -667,19 +682,17 @@ def _compute_human_forecast_inner(
         active_cid = ""
         prior_cycle = period_cycles[-1] if period_cycles else None
 
-    # Available periods & cycles metadata for in-app quarter / past-week switcher
-    today_fq = fiscal_quarter_label(as_of_date, fy_start_month=fy_start_month)
-    t_start, t_end = period_bounds(today_fq, fy_start_month=fy_start_month)
-    prev1_fq = fiscal_quarter_label(t_start - timedelta(days=1), fy_start_month=fy_start_month)
-    p1_start, _ = period_bounds(prev1_fq, fy_start_month=fy_start_month)
-    prev2_fq = fiscal_quarter_label(p1_start - timedelta(days=1), fy_start_month=fy_start_month)
-    next1_fq = fiscal_quarter_label(t_end + timedelta(days=1), fy_start_month=fy_start_month)
+    # Available periods & cycles metadata for in-app period (quarter or month) / past-week switcher
+    today_fp = period_label_for_unit(as_of_date, unit=period_unit, fy_start_month=fy_start_month)
+    prev1_fp = shift_period(today_fp, -1, fy_start_month=fy_start_month)
+    prev2_fp = shift_period(today_fp, -2, fy_start_month=fy_start_month)
+    next1_fp = shift_period(today_fp, 1, fy_start_month=fy_start_month)
     period_order: list[str] = []
-    for p_cand in (next1_fq, today_fq, prev1_fq, prev2_fq, fiscal_period):
+    for p_cand in (next1_fp, today_fp, prev1_fp, prev2_fp, fiscal_period):
         if p_cand and p_cand not in period_order:
             period_order.append(p_cand)
     available_periods = [
-        {"period": p_lbl, "is_current": p_lbl == today_fq, "is_selected": p_lbl == fiscal_period}
+        {"period": p_lbl, "is_current": p_lbl == today_fp, "is_selected": p_lbl == fiscal_period}
         for p_lbl in period_order
     ]
 
@@ -787,6 +800,7 @@ def _compute_human_forecast_inner(
         if selected_pipeline:
             ml_cfg["pipeline"] = selected_pipeline
         for k in (
+            "forecast_period",
             "slip_discount_pct",
             "win_rate_multiplier",
             "min_stage_sample",
@@ -872,7 +886,7 @@ def _compute_human_forecast_inner(
             "custom_human_call": rollup_step_res.custom_human_call,
         })
 
-    # Longitudinal forecast accuracy across completed locked quarters
+    # Longitudinal forecast accuracy across completed locked periods of matching grain
     accuracy_res = compute_forecast_accuracy(
         program=program,
         nodes=scoped_nodes,
@@ -881,6 +895,7 @@ def _compute_human_forecast_inner(
         deals=deals,
         as_of_date=as_of_date,
         fy_start_month=fy_start_month,
+        period_unit=period_unit,
     )
 
     total_days_in_quarter = max(1, (q_end - q_start).days + 1)
@@ -1082,6 +1097,8 @@ def _compute_human_forecast_inner(
     summary_row = {
         "program_slug": program_slug,
         "fiscal_period": fiscal_period,
+        "period_unit": period_unit,
+        "forecast_period": p_spec.forecast_period,
         "cycle_key": cycle_key,
         "cycle_label": cycle_label,
         "cycle_week_index": cycle_week_index,
@@ -1229,6 +1246,8 @@ def _compute_human_forecast_inner(
         "diagnostics": {
             "status": overall_status,
             "program_slug": program_slug,
+            "period_unit": period_unit,
+            "forecast_period": p_spec.forecast_period,
             "hierarchy_mode": hierarchy_mode,
             "ml_status": ml_status,
             "history_syncing": history_syncing,

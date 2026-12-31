@@ -8,7 +8,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from forkops_core.packages.engine_helpers import fiscal_quarter_label, stage_class, to_date, to_float
+from forkops_core.packages.engine_helpers import stage_class, to_date, to_float
 from forkops_core.time import DEFAULT_FY_START_MONTH, active_workspace_timezone, period_bounds
 
 from .cadence import (
@@ -182,8 +182,8 @@ def compute_node_bottom_up_totals(
     hierarchy_goals: Mapping[str, Decimal] | None = None,
     effective_category_by_id: Mapping[str, str] | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Compute exact Decimal QTD closed-won, HubSpot bottom-up buckets, and non-double-counting node quotas."""
-    _, q_end = period_bounds(fiscal_period, fy_start_month=fy_start_month)
+    """Compute exact Decimal PTD closed-won, HubSpot bottom-up buckets, and non-double-counting node quotas."""
+    q_start, q_end = period_bounds(fiscal_period, fy_start_month=fy_start_month)
     children_map = index_children(nodes)
     node_by_key = {str(n["node_key"]): n for n in nodes}
     node_goal_overrides = {
@@ -228,7 +228,7 @@ def compute_node_bottom_up_totals(
             sc = stage_class(d.get("dealstage"))
             cdate = to_date(d.get("closedate"))
             if sc == "closed_won":
-                if cdate is not None and fiscal_quarter_label(cdate, fy_start_month=fy_start_month) == fiscal_period:
+                if cdate is not None and q_start <= cdate <= q_end:
                     closed_won += amt
             elif sc == "open":
                 if cdate is not None and cdate > q_end:
@@ -870,7 +870,8 @@ def extract_model_p50_by_owner(
     fiscal_period: str,
     fy_start_month: int = DEFAULT_FY_START_MONTH,
 ) -> tuple[dict[str, Decimal], dict[str, Decimal]]:
-    """Map each owner_email -> expected quarter landing (closed_won_qtd + ml_forecast expected open)."""
+    """Map each owner_email -> expected period landing (closed_won_qtd + ml_forecast expected open)."""
+    p_start, p_end = period_bounds(fiscal_period, fy_start_month=fy_start_month)
     closed_by_owner: dict[str, Decimal] = defaultdict(lambda: ZERO)
     owner_by_hid: dict[str, str] = {}
     for d in deals:
@@ -880,7 +881,7 @@ def extract_model_p50_by_owner(
             owner_by_hid[hid] = em
         if em and stage_class(d.get("dealstage")) == "closed_won":
             cdate = to_date(d.get("closedate"))
-            if cdate is not None and fiscal_quarter_label(cdate, fy_start_month=fy_start_month) == fiscal_period:
+            if cdate is not None and p_start <= cdate <= p_end:
                 closed_by_owner[em] += _dec(d.get("amount"))
 
     expected_by_owner: dict[str, Decimal] = defaultdict(lambda: ZERO, closed_by_owner)

@@ -11,7 +11,6 @@ from typing import Any
 
 from forkops_core.packages.engine_helpers import (
     filter_deal_for_engine,
-    fiscal_quarter_label,
     float_opt,
     is_history_syncing,
     load_engine_semantic_profile,
@@ -20,7 +19,14 @@ from forkops_core.packages.engine_helpers import (
     workspace_timezone,
 )
 from forkops_core.packages.semantic_profile import DEFAULT_REVENUE_FIELD
-from forkops_core.time import DEFAULT_FY_START_MONTH, period_bounds, resolve_zone, use_workspace_timezone
+from forkops_core.time import (
+    DEFAULT_FY_START_MONTH,
+    normalize_period_unit,
+    period_bounds,
+    resolve_period_spec,
+    resolve_zone,
+    use_workspace_timezone,
+)
 
 from ._history import _index_history_by_deal
 from ._signals import compute_call_signals, resolve_adaptive_deal_floor
@@ -152,8 +158,17 @@ def _compute_sales_forecast_inner(
 
     requested_period = str((params or {}).get("period") or (params or {}).get("quarter") or cfg.get("fiscal_period") or "").strip()
     requested_cycle_key = str((params or {}).get("cycle_key") or "").strip() or None
-    fiscal_period = requested_period or fiscal_quarter_label(as_of_date, fy_start_month=fy_start_month)
-    q_start, q_end = period_bounds(fiscal_period, fy_start_month=fy_start_month)
+    configured_unit = normalize_period_unit(cfg.get("forecast_period"), default="quarter")
+    p_spec = resolve_period_spec(
+        requested_period or None,
+        as_of_date=as_of_date,
+        unit=configured_unit,
+        fy_start_month=fy_start_month,
+    )
+    fiscal_period = p_spec.label
+    period_unit = p_spec.unit
+    forecast_period = p_spec.forecast_period
+    q_start, q_end = p_spec.start, p_spec.end
 
     program_slug = str(cfg.get("program_slug") or "default").strip().lower()
     primary_cat = str(cfg.get("primary_call_category") or "most_likely").strip().lower()
@@ -234,6 +249,7 @@ def _compute_sales_forecast_inner(
     # 1. Run canonical sub-engines over the exact same snapshot, customizations & Viewer row_scope!
     ml_cfg: dict[str, Any] = dict(shared_filter_cfg)
     for k in (
+        "forecast_period",
         "slip_discount_pct",
         "win_rate_multiplier",
         "min_stage_sample",
@@ -276,6 +292,7 @@ def _compute_sales_forecast_inner(
         "primary_call_category": primary_cat,
     }
     for k in (
+        "forecast_period",
         "variance_gap_threshold_pct",
         "cadence",
         "final_due_weekday",
@@ -329,6 +346,7 @@ def _compute_sales_forecast_inner(
         "primary_call_category": primary_cat,
     }
     for k in (
+        "forecast_period",
         "min_play_deal_amount",
         "stagnation_multiplier",
         "stagnation_days",
@@ -627,6 +645,8 @@ def _compute_sales_forecast_inner(
         "program_slug": program_slug,
         "cycle_id": active_cycle_id or None,
         "fiscal_period": fiscal_period,
+        "period_unit": period_unit,
+        "forecast_period": forecast_period,
         "cycle_key": active_cycle_key,
         "cycle_label": str(hf_summary.get("cycle_label") or active_cycle_key),
         "cycle_week_index": hf_summary.get("cycle_week_index"),
@@ -698,7 +718,7 @@ def _compute_sales_forecast_inner(
             return None
         try:
             raw_pit = reader.deal_versions_as_of(as_of_ts, include_deleted=False)
-            _, fp_end = period_bounds(fp_target, fy_start_month=fy_start_month)
+            fp_start, fp_end = period_bounds(fp_target, fy_start_month=fy_start_month)
             won_t = Decimal("0")
             open_t = Decimal("0")
             for d in raw_pit:
@@ -712,7 +732,7 @@ def _compute_sales_forecast_inner(
                     continue
                 sc_t = stage_class(d.get("dealstage"))
                 cd_t = to_date(d.get("closedate"))
-                if sc_t == "closed_won" and cd_t is not None and fiscal_quarter_label(cd_t, fy_start_month=fy_start_month) == fp_target:
+                if sc_t == "closed_won" and cd_t is not None and fp_start <= cd_t <= fp_end:
                     won_t += _dec(d.get("amount"))
                 elif sc_t == "open" and (cd_t is None or cd_t <= fp_end):
                     open_t += _dec(d.get("amount"))
@@ -968,6 +988,8 @@ def _compute_sales_forecast_inner(
             "history_syncing": history_syncing,
             "program_slug": program_slug,
             "fiscal_period": fiscal_period,
+            "period_unit": period_unit,
+            "forecast_period": forecast_period,
             "cycle_key": active_cycle_key,
             "cycle_status": call_brief["cycle_status"],
             "timezone": call_brief["timezone"],

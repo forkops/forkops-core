@@ -8,8 +8,12 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from forkops_core.packages.engine_helpers import fiscal_quarter_label
-from forkops_core.time import DEFAULT_FY_START_MONTH, active_workspace_timezone, period_bounds
+from forkops_core.time import (
+    DEFAULT_FY_START_MONTH,
+    active_workspace_timezone,
+    normalize_period_unit,
+    resolve_period_spec,
+)
 
 VALID_CADENCES: frozenset[str] = frozenset({"weekly", "biweekly", "monthly"})
 WEEKDAY_NAMES: tuple[str, ...] = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -276,6 +280,7 @@ def resolve_active_cycle_schedule(
     as_of_date: date,
     fy_start_month: int = DEFAULT_FY_START_MONTH,
     fiscal_period: str | None = None,
+    period_unit: str | None = None,
 ) -> CycleSchedule:
     """Resolve the active cadence checkpoint (weekly / biweekly / monthly) for `as_of_date`."""
     tz = resolve_zone(program.get("timezone"))
@@ -285,9 +290,24 @@ def resolve_active_cycle_schedule(
     due_weekday = max(0, min(6, int(program.get("final_due_weekday") if program.get("final_due_weekday") is not None else 2)))
     due_time = parse_local_time(program.get("final_due_time_local"))
 
-    period = (fiscal_period or "").strip() or fiscal_quarter_label(as_of_date, fy_start_month=fy_start_month)
-    q_start, q_end = period_bounds(period, fy_start_month=fy_start_month)
+    prog_cfg = program.get("config") if isinstance(program.get("config"), Mapping) else {}
+    default_unit = normalize_period_unit(
+        period_unit or program.get("forecast_period") or prog_cfg.get("forecast_period"),
+        default="quarter",
+    )
+    spec = resolve_period_spec(
+        fiscal_period,
+        as_of_date=as_of_date,
+        unit=default_unit,
+        fy_start_month=fy_start_month,
+    )
+    period = spec.label
+    q_start, q_end = spec.start, spec.end
     clamped = min(max(as_of_date, q_start), q_end)
+
+    # A monthly forecast period must not collapse to a single end-of-month checkpoint; snap monthly cadence to weekly.
+    if spec.unit == "month" and cadence == "monthly":
+        cadence = "weekly"
 
     if cadence == "monthly":
         # Last matching weekday of the current calendar month (or clamped to period end)

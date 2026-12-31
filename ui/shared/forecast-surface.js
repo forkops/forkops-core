@@ -40,6 +40,7 @@ const NARROW_SCR = /^(?:saved|lock|recap|nudge|thread|ask|discard|options|flows|
 const PAGES = kv('home:Sales Forecast|roll:Roll-up|model:Model forecast|flows:Switch view|period_pick:Quarter trajectory|detail:Details|deal_detail:Deal details|won_deals:Won deals|new_deals:New deals|range:Landing range|odds:Deal odds|compare:Comparison|bridge:Movement|saved:Saved changes|lock:Lock snapshot|recap:Locked recap|setup_team:Team setup|setup_schedule:Schedule setup|notes:Field notes|thread:Claude thread|accuracy:Accuracy|call_ledger:Call ledger|stages:Diagnostics|model_rules:Model & rules');
 const K_MRU = 'model_rules';
 const MR_DEF = {
+  forecast_period: 'quarterly',
   include_create_and_close: true, current_quarter_only: true, lookback_days: 365, min_deal_amount: null, exclude_deal_types: [],
   win_rate_multiplier: 1, slip_discount_pct: 0, stage_prior_strength: 5, slip_prior_strength: 5, min_stage_sample: 3,
   past_due_factor: 0.7, stagnation_multiplier: 2, stagnation_penalty: 0.8, backtest_quarters: 4,
@@ -178,6 +179,8 @@ export function buildForecastModel(payload) {
   const scns = arr(payload?.scenarios).filter(x => x && isStr(x.id)), actS = str(payload?.active_scenario);
   const sg = k => sum[k] ?? diag[k], s = (k, fb = '') => str(sg(k), fb), pk = (a, c = a) => numOpt(br?.[a] ?? hf?.[a] ?? mlS?.[c]);
   const pr = s('fiscal_period') || s('period') || str(payload?.period);
+  const pUnit = lo(s('period_unit')) === 'month' || (pr && !/\bQ[1-4]\b/i.test(pr) && /\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/i.test(pr)) ? 'month' : 'quarter';
+  const isMo = pUnit === 'month', fPer = isMo ? 'monthly' : 'quarterly';
   const pid = s('pipeline_id') || str(payload?.params?.pipeline_id) || str(payload?.pipeline_id) || null;
   const wkD = numOpt(sum.cycle_week_index), wkM = /(?:Week|Wk)\s*(\d+)/i.exec(str(sum.cycle_label || diag.cycle_key));
   const wk = wkD > 0 ? round(wkD) : (wkM ? +wkM[1] : null);
@@ -317,7 +320,7 @@ export function buildForecastModel(payload) {
     cv: arr(pt0.weeks).flatMap(r => { const cv = numOpt(r.coverage_ratio); return cv != null ? [{ dy: num(r.day), cv }] : []; }),
   } : null;
   return {
-    engine, sym, sl, pr, pid, wk, ck, cl, tz, da, due, mL, wkL, wkS, qd, lk, pi, clb, tier, ak, an, ns, byPri, bk, ds, mlDs, won, mv, scns, actS,
+    engine, sym, sl, pr, pUnit, isMo, fPer, pid, wk, ck, cl, tz, da, due, mL, wkL, wkS, qd, lk, pi, clb, tier, ak, an, ns, byPri, bk, ds, mlDs, won, mv, scns, actS,
     availP, traj, wonS, callS, psw, pt,
     mn: str(diag.movement_window?.window_label || br?.movement_window_label).replace(/->/g, '→'),
     led: arr(outs.call_decisions_ledger), tap: arr(outs.trailing_accuracy_panel), hvm: pickA(outs.human_vs_model, diag.human_vs_model),
@@ -409,7 +412,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       const def = MR_DEF[k], raw = k.startsWith('agenda_weights.') ? aw[k.slice(15)] : cfg[k];
       if (k === 'exclude_deal_types') out[k] = isArr(raw) ? raw.join(', ') : (isStr(raw) ? raw : '');
       else if (typeof def === 'boolean') out[k] = raw === undefined ? def : Boolean(raw);
-      else if (k === 'movement_window_mode') out[k] = isStr(raw) ? raw : def;
+      else if (k === 'movement_window_mode' || k === 'forecast_period') out[k] = isStr(raw) ? lo(raw) : def;
       else out[k] = raw === undefined ? def : (raw === null || raw === '' ? null : numOpt(raw));
     }
     return out;
@@ -418,7 +421,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     const def = MR_DEF[k];
     if (k === 'exclude_deal_types') return (isArr(raw) ? raw : str(raw).split(',')).map(x => lo(x)).filter(Boolean);
     if (typeof def === 'boolean') return Boolean(raw);
-    if (k === 'movement_window_mode') return str(raw) || def;
+    if (k === 'movement_window_mode' || k === 'forecast_period') return lo(raw) || def;
     if (raw === '' || raw == null) return def === null ? null : NaN;
     const n = Number(raw);
     return Number.isFinite(n) ? n : NaN;
@@ -644,13 +647,14 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     } catch {}
   };
 
+  const pN = () => (m.isMo ? 'month' : 'quarter'), pPl = () => (m.isMo ? 'months' : 'quarters');
   const canPickP = () => m.traj.length > 0 || (!!refP && m.availP.length > 1);
 
   const mast = () => {
     if (isHome()) {
       const ttl = selPkg ? btn('flows', 'flag-btn', al('Switch ForkOps view'), LBL_SF, ic(K_DWN)) : LBL_SF;
       const per = m.wkL ? (canPickP()
-        ? btn('period_pick', 'period-btn', al('View quarter trajectory'), S('long', m.wkL), S('short', m.wkS), ic(K_DWN))
+        ? btn('period_pick', 'period-btn', al(`View ${pN()} trajectory`), S('long', m.wkL), S('short', m.wkS), ic(K_DWN))
         : FL(S(`${K_MT} long`, m.wkL), S(`${K_MT} short`, m.wkS))) : null;
       return D('mast between', D('flex flag', stamp(), ttl, per),
         FL(m.due && btn(K_SC, 'time-link', al('View schedule'), D('flex deadline', ic('clock'), m.due)), ib('options', 'More options', 'more')));
@@ -856,7 +860,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     const hint = S('mlh', ic('drag'), S('showHint', 'Drag for odds'), S('shortHint', 'Scrub'));
     const rst = h(K_BTN, 'mlrs', { type: K_BTN, ...al('Reset selection') }, ic(K_RS), 'Reset');
     rst.hidden = true;
-    const topbar = D('mlr', H2('Where the quarter could land'), hint, rst);
+    const topbar = D('mlr', H2(`Where the ${pN()} could land`), hint, rst);
     if (d.kind === 'none' || !sls.length) {
       rc(lead, B(d.short.expected), 'projected.');
       rc(det, 'All projected revenue is closed won.');
@@ -1521,12 +1525,13 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     compare() {
       const n = m.an;
       if (!n) return hd('Comparison unavailable');
-      const its = [['Won this quarter', n.w, K_WN], ...(n.p50 > 0 ? [['Model · P50', n.p50, K_MD]] : []),
+      const wonL = `Won this ${pN()}`;
+      const its = [[wonL, n.w, K_WN], ...(n.p50 > 0 ? [['Model · P50', n.p50, K_MD]] : []),
         ...lvls().map((l, i) => [l, n.cs[i], K_IN]), ...(n.q > 0 ? [['Quota', n.q, K_MU]] : [])];
       const mx = max(...its.map(x => x[1]), 1), qP = n.q > 0 ? (n.q / mx) * 100 : null, [dA, dW] = $v(n.ml, n.p50);
       const flags = m.hvm.filter(r => r.flag && r.flag !== 'aligned' && r.flag !== 'cannot_compute' && r.variance_dollars != null);
       return pg('Call against plan', isOrg() ? `Most likely call is ${dA} ${dW}${n.q > 0 ? ` · ${$s(n.ml - n.q)} vs quota` : ''}.` : `${n.l} · ${n.sl}`,
-        D('water', ...its.map(([l, v, c]) => bar(l, '', null, max(0.8, (v / mx) * 100), 3, 6, c, $(v), qP, n.q > 0 && l !== 'Quota' && l !== 'Won this quarter' ? `${$s(v - n.q)} vs plan` : ''))),
+        D('water', ...its.map(([l, v, c]) => bar(l, '', null, max(0.8, (v / mx) * 100), 3, 6, c, $(v), qP, n.q > 0 && l !== 'Quota' && l !== wonL ? `${$s(v - n.q)} vs plan` : ''))),
         flags.length && sec('Human vs Model variance',
           L(...flags.slice(0, 8).map(r => {
             const vp = numOpt(r.variance_pct), isBad = lo(r.flag) === 'optimistic_gap';
@@ -1541,7 +1546,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       const db = mlView(true), dop = mlView(false);
       const ccNote = m.ml.mc.find(r => r.model_id === 'composite_landing')?.calibration_note;
       return pg('Expected from new deals', `Forecast includes ${db.short.new} in new revenue.`,
-        nt('Expected value of new deals created and closed this quarter, added to open-deal outcomes.'),
+        nt(`Expected value of new deals created and closed this ${pN()}, added to open-deal outcomes.`),
         ccNote && nt(`Calibration: ${ccNote}`),
         L(R(GR(L_OO), V(dop.short.expected)), R(GR('Create and close'), V(`+${db.short.new}`)), R(GR(B(L_FR)), V(db.short.expected, K_MD))),
         A(nxt('ml_open_only', 'Show open deals only')));
@@ -1630,7 +1635,8 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
             isStr(bsp) && h('div', 'prompt-box', { 'data-bt-prompt': '1' }, S('prompt-lbl', 'Suggested Claude prompt'), P(bsp), sAct('ask_bt', 'Open prompt in Claude', 'up', K_SM)));
         }
         const bLbl = bb === 'v_deals_as_of' ? 'Point-in-time backtest via v_deals_as_of' : (isStr(bb) ? `Backtest basis: ${un(bb)}` : '');
-        const bTxt = bLbl ? `${bLbl}${bq ? ` (${pl(num(bq), 'quarter')})` : ''}.` : str(bex);
+        const bUnit = lo(bt?.period_unit) === 'month' || m.isMo ? 'month' : 'quarter';
+        const bTxt = bLbl ? `${bLbl}${bq ? ` (${pl(num(bq), bUnit)})` : ''}.` : str(bex);
         return h('div', 'bt-status', { 'data-bt-status': btSt },
           bTxt && nt(bTxt),
           bsa === true && nt(`Evaluates static deal attributes${par(bsf)}.`),
@@ -1936,16 +1942,17 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
             r.ls.length ? D('tj-ls', ...r.ls.map(ld => D('tj-l', GR(B(ld.name), ld.role && E(ld.role), ld.rationale && P(`“${ld.rationale}”`, 'tj-q2')), V($o(ld.call)))))
               : nt('No individual leader submissions captured for this week.')));
         })),
-      ) : nt('No weekly snapshots yet for this quarter.');
-      return D0(hd('Quarter trajectory', pendP ? `Loading ${pendP}…` : m.qd, qT), D(cx('tj-body', pendP ? 'is-busy' : ''), card, tbl), errP(),
+      ) : nt(`No weekly snapshots yet for this ${pN()}.`);
+      return D0(hd(m.isMo ? 'Month trajectory' : 'Quarter trajectory', pendP ? `Loading ${pendP}…` : m.qd, qT), D(cx('tj-body', pendP ? 'is-busy' : ''), card, tbl), errP(),
         D('actions', sAct('ask_traj', LBL_ASK, 'up', K_LF), canOrgW() && !m.lk ? nxt(K_LK, lkLbl()) : nxt(K_ACC, 'Full accuracy')));
     },
     options() {
       const mkO = xs => ok(xs).map(x => opt(...x));
-      const { ars } = m.cust, rN = arr(ars?.rules).length, sN = arr(ars?.slots).length;
+      const { ars } = m.cust, rN = arr(ars?.rules).length, sN = arr(ars?.slots).length, cSnap = mrSnap(m.cfg);
+      const isMoCfg = cSnap.forecast_period === 'monthly';
       const mrMeta = (rN || sN)
-        ? ok([rN && pl(rN, 'rule'), sN && pl(sN, 'slot')]).join(' · ')
-        : (mrHasNonDef(mrSnap(m.cfg)) ? 'Custom knobs' : 'Standard');
+        ? ok([isMoCfg && 'Monthly', rN && pl(rN, 'rule'), sN && pl(sN, 'slot')]).join(' · ')
+        : (isMoCfg ? 'Monthly' : (mrHasNonDef(cSnap) ? 'Custom knobs' : 'Standard'));
       const is = mkO([
         [K_SC, LBL_WS, 'calendar'],
         canTeam() && [K_ST, m.demo ? 'Team roster' : 'Team', 'tree', m.hm === 'auto_derived' ? 'Setup' : `${new Set(m.ns.map(n => n.lv)).size} layers`],
@@ -1958,10 +1965,14 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     model_rules() {
       if (!mr) mr = mrSnap(m.cfg);
       const base = mrSnap(m.cfg), ed = m.isOwner && !!callT, dCnt = mrDiffCount(base, mr), nonDef = mrHasNonDef(mr);
+      const moSel = mr.forecast_period === 'monthly', mrN = moSel ? 'month' : 'quarter', mrPl = moSel ? 'months' : 'quarters';
       const { rulesSec, slotsSec, rbSec, hasCust } = custSections(false);
       const rbVer = m.cust.rb?.rulebook_version;
       const sub = ok([`${m.pkg}${m.ver ? `@${m.ver}` : ''}`, rbVer != null && `Rulebook v${rbVer}`, 'Cadence & deadlines live in Weekly schedule.']).join(' · ');
       const bRow = (l, h0, ctl) => D('mr-row', GR(B(l), E(h0)), ctl);
+      const bPer = () => bRow('Forecast period', 'Target horizon for forecast calls, model landing, and backtests.', ed
+        ? D('mr-seg', ...[['quarterly', 'Quarterly'], ['monthly', 'Monthly']].map(([v, t]) => btn(`mrtog:forecast_period:${v}`, cx('mr-sb', mr.forecast_period === v && K_ON), { [AP]: '' + (mr.forecast_period === v) }, t)))
+        : V(cap(mr.forecast_period || 'quarterly')));
       const bTog = (k, l, h0) => bRow(l, h0, ed
         ? D('mr-seg', ...[[true, 'On'], [false, 'Off']].map(([v, t]) => btn(`mrtog:${k}:${v ? 1 : 0}`, cx('mr-sb', mr[k] === v && K_ON), { [AP]: '' + (mr[k] === v) }, t)))
         : V(mr[k] ? 'On' : 'Off'));
@@ -1979,7 +1990,9 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       const advEl = h('details', 'mr-adv', { 'data-mr-adv': '1', ...(mrAdv ? { open: '' } : {}) },
         h('summary', 'mr-adv-sum', 0, S0(S('mr-adv-ch', '▸'), ' Advanced calibration & call triggers'), S(K_MT, '20 settings')),
         D('mr-adv-body', ...MR_ADV.map(([gt, fs]) => D('mr-grp', S('mr-gl', gt), D('mr-grid', ...fs.map(f0 => {
-          const [k, l, h0, u, a1, a2, a3] = f0, cur = mr[k];
+          const [k, l0, h00, u, a1, a2, a3] = f0, cur = mr[k];
+          const l = k === 'backtest_quarters' ? `Backtest ${mrPl}` : l0;
+          const h0 = k === 'backtest_quarters' ? `Completed ${mrPl} scored in backtest.` : (k === 'slip_prior_strength' ? `EB shrinkage for cross-${mrN} slip decay.` : h00);
           let ctl;
           if (!ed) ctl = V(u === 'sel' ? (a1.find(x => x[0] === cur)?.[1] || str(cur)) : (cur === '' || cur == null ? 'Auto' : (u === '$' ? `${m.sym}${cur}` : `${cur}${u}`)));
           else if (u === 'sel') ctl = sel(`mr:${k}`, a1, cur, l);
@@ -1997,8 +2010,9 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         hd('Model & rules', sub, ed && nonDef ? sAct('mr_reset', 'Reset knobs', '', K_SM, dis()) : null),
         !ed && nt('Read-only view — Workspace Owners can adjust model settings and custom rules.'),
         sec('Model basics', D('mr-list',
-          bTog('include_create_and_close', 'Include create-and-close velocity', 'Add expected revenue from deals created and won before quarter end.'),
-          bTog('current_quarter_only', 'Current quarter pipeline only', 'Limit open pipeline to current-quarter, past-due, and undated deals.'),
+          bPer(),
+          bTog('include_create_and_close', 'Include create-and-close velocity', `Add expected revenue from deals created and won before ${mrN} end.`),
+          bTog('current_quarter_only', `Current ${mrN} pipeline only`, `Limit open pipeline to current-${mrN}, past-due, and undated deals.`),
           bLook(),
           bInp('min_deal_amount', 'Minimum deal size floor', 'Ignore deals smaller than this amount (blank = no floor).', 'None', m.sym),
           bInp('exclude_deal_types', 'Excluded deal types', 'Comma-separated CRM deal types excluded from this forecast.', 'e.g. renewal, services', '', true))),
@@ -2017,7 +2031,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       const os = inM ? [[0, L_FR, mlView(true).short.expected], ...(m.ml.hc ? [[3, L_OO, mlView(false).short.expected]] : [])]
         : (m.an ? scns().map((l, i) => [i, l, $(m.an.cs[VIEW_ORDER[i]] ?? m.an.ml)]) : []);
       const srvMl = m.scns.length > 1 ? m.scns.filter(x => x.id !== 'open_pipe_only') : [];
-      return pg(LBL_SW, inM ? 'Baseline includes expected in-quarter new deals.' : 'Preview only — call stays intact.',
+      return pg(LBL_SW, inM ? `Baseline includes expected in-${pN()} new deals.` : 'Preview only — call stays intact.',
         L(...os.map(([i, l, v]) => B2(`case:${i}`, K_RW, S(K_GR, l), V(v), ic(sc === i ? K_CK : K_CV)))),
         srvMl.length && SEC(K_BL, D(K_FRM, 'Forecast scenarios'), scnL(srvMl, m.actS || 'base', sDis)), errP());
     },
@@ -2047,7 +2061,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       const fs = [[a.mp, 'MAPE ', '%'], [a.bi, 'Bias ', '%', 1], [a.hi, `${lvls()[0]} hit `, '%'], [a.va, 'Judgment ', ' pts', 1]]
         .filter(x => x[0] != null).map(([v, l, u, s]) => S0(l, B(s ? sg(v, u) : `${v}${u}`)));
       const hasHit = sh.some(r => r.commit_hit && r.commit_hit !== 'n/a');
-      return pg(LBL_AC, a.n ? `${pl(a.n, 'checkpoint')}.` : 'Builds as quarters close.',
+      return pg(LBL_AC, a.n ? `${pl(a.n, 'checkpoint')}.` : `Builds as ${pPl()} close.`,
         fs.length && FCT(...fs),
         sh.length && D(cx('cols acc-grid', !hasHit ? 'no-hit' : ''), S0('Node'), S0('Call / Actual'), S0('Err / Bias'), hasHit && S0(lvls()[0])),
         sh.length ? L(...sh.map(r => {
@@ -2058,7 +2072,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
             V(`${$(r.submitted_call)} / ${$(r.actual_closed_won)}`),
             S(cx(K_MT, errN >= 12 ? K_BD : (errN != null && errN <= 5 ? K_GD : '')), errN != null ? `${errN.toFixed(1)}%${biasN != null ? ` (${biasN > 0 ? '+' : '\u2212'}${abs(biasN).toFixed(1)}%)` : ''}` : DH),
             hasHit && (hit == null ? S(K_MT, DH) : S(cx(K_TGD, hit ? K_GD : K_BD), hit ? 'Hit' : 'Miss')));
-        })) : nt('Lock calls weekly; accuracy appears once a quarter closes.'),
+        })) : nt(`Lock calls weekly; accuracy appears once a ${pN()} closes.`),
         moreB(a.rs.length > 10 && !exp.accall, 'accall', a.rs.length),
         ft(roViewer() ? nxt(K_RL, K_VR) : (!m.lk && canOrgW() && nxt(K_LK, lkLbl()))));
     },
@@ -2165,8 +2179,10 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
       if (!cOpts.some(([v]) => v === cKey)) cOpts.push([cKey, sd.clb.join(' / ')]);
       const tzOpts = TZS.some(([v]) => v === sd.tz) ? TZS : [...TZS, [sd.tz, sd.tz]];
       const cBox = confirmBox('configure');
+      const cadOpts = (m.isMo ? ['weekly', 'biweekly'] : ['weekly', 'biweekly', 'monthly']).map(x => [x, cap(x)]);
+      if (m.isMo && sd.cad === 'monthly') sd.cad = 'weekly';
       return pg('Submission schedule', 'Set day and local time per layer.',
-        D('sched-row', S(K_MU, 'Cadence & TZ'), sel('scad', ['weekly', 'biweekly', 'monthly'].map(x => [x, cap(x)]), sd.cad, 'Cadence'), sel('stz', tzOpts, sd.tz, 'Timezone')),
+        D('sched-row', S(K_MU, 'Cadence & TZ'), sel('scad', cadOpts, sd.cad, 'Cadence'), sel('stz', tzOpts, sd.tz, 'Timezone')),
         D('sched-row sched-lbl', S(K_MU, 'Labels'), sel('sclb', cOpts, cKey, 'Forecast category labels')),
         D(K_RNW, ...rs), cBox, errP(),
         !cBox && A(cancelB(), okB('save_setup', busy ? K_SV : 'Save schedule')));
@@ -2298,6 +2314,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
     const out = await writeEdit(args, 'Could not save model settings.');
     if (!out) return;
     const finish = async ({ raw, data }) => {
+      if (patch.forecast_period) { sy.pc.clear(); sy.sp = ''; }
       const np = raw && applyEdM ? await applyEdM(raw) : null;
       if (np && !dead) { sy.at = Date.now(); m = bM(np); sy.sp = m.pr; putP(np); }
       else if (data?.package) { m.cfg = { ...m.cfg, ...patch }; }
@@ -2306,7 +2323,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         ? `Saved to ${data.package}${isStr(data.version) ? `@${data.version}` : ''}.`
         : 'Model settings saved.';
       paint(true);
-      if (!np && refP) void sync(true);
+      if (!np && refP) void sync(true, undefined, patch.forecast_period ? { period: null, cycle_key: null } : null);
     };
     if (isConfReq(out.data)) {
       pendC = { act: K_MRU, tool: 'apply_package_edit', pl: args, tok: out.data.confirmation_token, sum: str(out.data.summary, `Publish updated model settings for '${m.pkg}'.`), lbl: 'Confirm & save', ic: K_CK, fb: 'Could not save model settings.', done: finish };
@@ -2519,7 +2536,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
           if (!m.isOwner || !mr) return;
           const [k, v] = g.split(':');
           if (!(k in MR_DEF)) return;
-          mr[k] = typeof MR_DEF[k] === 'boolean' ? v === '1' : +v;
+          mr[k] = k === 'forecast_period' ? (v === 'monthly' ? 'monthly' : 'quarterly') : (typeof MR_DEF[k] === 'boolean' ? v === '1' : +v);
           pendC = null; notice = ''; clrErr(); paint(key);
         },
         flow: () => { const f0 = SUITE_FLOWS.find(x => x[0] === g); openFlow(g, f0 ? f0[1] : g); },
@@ -2558,7 +2575,7 @@ export function renderForecastSurface(document, host, initialPayload, actions = 
         case 'srm': if (sd) { const tg = sd.ns.find(n => n.k === g); if (tg) sd.ns = sd.ns.filter(n => n.k !== g).map(n => (n.p === g ? { ...n, p: tg.p } : n)); pendC = null; paint(); } return;
         case 'ask_deal': { const d = m.ds.find(x => x.id === g) || m.mlDs.find(x => x.id === g) || activeDeals()[0]; return d && toAsk(`Inspect “${d.t}” (${$(d.a)}, ${d.sg}, ${d.od}, close ${d.cl}, ${d.p}).${d.rsn ? ` Signal: ${d.rsn}` : ''} What moves this to close?`); }
         case 'ask_won': { const d = m.won.find(x => x.id === g) || m.won[0]; return d && toAsk(`Review won deal “${d.t}” (${$(d.a)}, ${d.cl}, ${d.p}). What win patterns stand out?`); }
-        case 'ask_traj': return toAsk(`Analyze our ${m.pr} week-by-week trajectory (bookings, coverage, forecast, model P50) and compare against same time last quarter.`);
+        case 'ask_traj': return toAsk(`Analyze our ${m.pr} week-by-week trajectory (bookings, coverage, forecast, model P50) and compare against same time last ${pN()}.`);
         case 'ask_notes': case 'ask_org': return toAsk(a === 'ask_notes' ? `Synthesize ${m.ins.length} field notes for ${m.mL}.` : `Configure ${m.sl} via manage_forecast(action='configure') from the org chart I paste next.`);
       case 'cancel': case 'discarded': dirty = false; err = ''; pop(); return paint(a === 'cancel' ? (f ? (lTrig || true) : false) : true);
       case 'stay': scr = K_ED; return paint(true);

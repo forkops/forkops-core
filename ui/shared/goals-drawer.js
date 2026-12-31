@@ -120,7 +120,7 @@ export function createGoalsDrawer(doc, mountEl, o = {}) {
   const [SL, SM, LN, M2, BW, AL, INP, MN, LK] = 'slice|small muted|line|meta|between|aria-label|input|mono|link'.split('|');
   const cl = (n, c, v) => n.classList.toggle(c, !!v), tc = (n, s) => n && (n.textContent = s);
   let open, hero, tree = [], seq = 0, loading, lErr, sErr, busy, savedV;
-  let prev, showAll, q, seeded, gd, un, tTid, toastEl, perL, pip, pipL, metL, add0, nPer, nPerL, ms, ds, od, vers, pLbl;
+  let prev, showAll, q, seeded, gd, un, tTid, toastEl, perL, pip, pipL, metL, add0, nPer, nPerL, isMo, mRows = [], mRoll, ms, ds, od, vers, pLbl;
   const win = doc.defaultView || globalThis, sym = cSym(o), branches = new Set(), bTids = new Set();
   const req = { period: o.initialPeriod ?? Z, pipeline_id: o.initialPipelineId ?? Z, metric: o.initialMetric || CW, package_name: o.packageName || 'sales_analytics', include_all_owners: false };
 
@@ -131,10 +131,17 @@ export function createGoalsDrawer(doc, mountEl, o = {}) {
   const tx = (c, l, ph, v = '', a) => el(INP, c, { [AL]: l, autocomplete: 'off', spellcheck: 'false', placeholder: ph, value: v, ...a });
   const cols = (c, ...xs) => div(c + ' columns', xs.map((x) => sp(0, x)));
   const sel = (nm, xs, v, fn) => {
-    const x = el('select', 0, { [AL]: nm }, xs.map((i) => {
+    const grps = new Map(), mkO = (i) => {
       const [k, l] = Array.isArray(i) ? i : i.trim ? [i, i] : [i.period ?? i.pipeline_id ?? i.id ?? i.metric ?? '', i.label];
       return el('option', 0, { value: k, ...(k + '' === (v ?? '') + '' && { selected: '' }) }, l || k);
-    }));
+    };
+    const hasG = xs.some((i) => i && typeof i === 'object' && !Array.isArray(i) && i.group);
+    let opts;
+    if (hasG) {
+      for (const i of xs) { const g = i.group || ''; (grps.get(g) || grps.set(g, []).get(g)).push(mkO(i)); }
+      opts = grps.size > 1 ? [...grps].map(([g, os]) => (g ? el('optgroup', 0, { label: g }, os) : os)) : [...grps.values()].flat();
+    } else opts = xs.map(mkO);
+    const x = el('select', 0, { [AL]: nm }, opts);
     on(x, 'change', () => fn(x.value));
     return el(LBL, 'select context', sp(M2, nm), x, ic(2));
   };
@@ -187,6 +194,21 @@ export function createGoalsDrawer(doc, mountEl, o = {}) {
       }
       qs('.num.big').placeholder = smp && eff == Z ? fmt(st0 ?? 5e6) : eff != Z ? ASUM : ST;
       tc(qs('.repcount'), rv.length ? `${rv.length} set` : 'None set · Optional');
+      if (mRows.length) {
+        const mv0 = mRows.map((x) => val(x[0])).filter((v) => v != Z), mSum = sumN(mv0);
+        tc(qs('.mocount'), mv0.length === 3 && mSum != Z ? `${fmt(mSum, u0, 1)} · 3/3 mo` : mv0.length ? `${mv0.length} of 3 set` : 'Optional');
+        const mrEl = qs('.morecon');
+        if (mrEl) {
+          const dM = tVal != Z && mSum != Z ? sub(tVal, mSum) : Z;
+          put(mrEl, mv0.length === 3 && (tVal == Z || (mRoll && !staged.has(k0)))
+            ? [sp(MT, '3 months sum to'), sp(MN, fmt(mSum)), sp('sep', '·'), sp('good', `Rolls up to ${perL}`)]
+            : mv0.length && tVal != Z
+              ? [sp(MT, `Sum of ${pl(mv0.length, 'month')}`), sp(MN, fmt(mSum)), sp('sep', '·'), sp(dM === 0 ? 'good' : dM < 0 ? 'risk' : MT, dM === 0 ? 'Matches quarter' : dM > 0 ? `${fmt(dM)} unallocated` : `+${fmt(Math.abs(dM))} above quarter`)]
+              : mv0.length
+                ? [sp(MT, `${pl(mv0.length, 'month')} set (`), sp(MN, fmt(mSum)), sp(MT, `) · set all 3 to roll up to ${perL}`)]
+                : [sp(MT, `Set all 3 months to roll up into ${perL}, or open a month for rep quotas.`)], 1);
+        }
+      }
       for (const row of qsa('.treeline')) {
         const st = ns.get(row._k);
         if (st) {
@@ -391,9 +413,21 @@ export function createGoalsDrawer(doc, mountEl, o = {}) {
           on(srch, INP, () => { q = srch.value; fill(); });
           on(cb, 'change', () => { req.include_all_owners = showAll = cb.checked; showAll && ow.length < tot ? reload() : fill(); });
           fill();
-          return div('repbody', div(`${BW} tools`, tot > 10 || ow.length > 10 ? el(LBL, 'find', ic(14), srch) : sp(0), el(LBL, `${LN} ${SM}`, cb, 'Show all HubSpot owners')), cols(REP, 'Rep', 'Prior Q', 'Quota', ''), ul);
+          return div('repbody', div(`${BW} tools`, tot > 10 || ow.length > 10 ? el(LBL, 'find', ic(14), srch) : sp(0), el(LBL, `${LN} ${SM}`, cb, 'Show all HubSpot owners')), cols(REP, 'Rep', isMo ? 'Prior mo' : 'Prior Q', 'Quota', ''), ul);
         });
       }
+      const nLbl = isMo ? 'Next month' : 'Next quarter';
+      const moFold = mRows.length && fold('months', 19, 'Monthly breakdown', '', () => {
+        const ul = div('molist');
+        put(ul, mRows.map((x) => {
+          const [k, sL, fL, actV, hsI, hd, hsA] = x;
+          const bdg = hsI && sp(`import ${M2}`, 'HubSpot');
+          const opB = ico(1, `Open ${fL} quotas`, () => askGuard(() => load({ period: fL }), 'Leave unsaved goals'));
+          return div('mo row', div(LN, sp(MD, sL), sp(SM, fL), bdg), sp(`${MN} prior`, fmt(actV, u0, 1)), field(k, `${fL} target`, CELL, hd, val(k), Z, bdg, hsA), div('remove', opB));
+        }), 1);
+        return div('mobody', cols('mo', 'Month', 'Actual', 'Target', ''), ul, div('morecon'));
+      });
+      if (moFold) { const mc = qs('.repcount', moFold); if (mc) mc.className = `${SM} push mocount`; }
       kids = [
         div('contexts', [
           ['Period', ct.periods || [[per, perL]], per, 'period'],
@@ -401,7 +435,8 @@ export function createGoalsDrawer(doc, mountEl, o = {}) {
           [METL, ms, met, 'metric'],
         ].map(([l, xs, v, k]) => sel(l, xs, v, (x) => { exp = q = ''; un = Z; view = TM; load({ [k]: x || Z }); }))),
         div('hero', div(`${BW} heroLabel`, el('h2', 0, tl), sp('source')), div('baseline', field(ck(), tl, 'big', isHs(hero)), div('measure')), div('recon')),
-        nPer && div(`next ${BW}`, div(LN, ic(19), sp(MD, 'Next quarter'), sp(M2, nPerL)), field(ckT(nPer), `Next quarter ${nPerL}`, 'secondary', isHs(data.next_quarter))),
+        nPer && div(`next ${BW}`, div(LN, ic(19), sp(MD, nLbl), sp(M2, nPerL)), field(ckT(nPer), `${nLbl} ${nPerL}`, 'secondary', isHs(data.next_quarter))),
+        moFold,
         sec,
         fold(SCLS, 11, 'Other slices', chips.length ? pl(chips.length, 'group') : 'None set', () => div('chips', chips.map(([m, t, k, l, n]) => btn('chip', () => { sl = [!!m, t, k, l]; go(SL); }, l, sp(MN, n), ic(1))), btn(`${LK} ${ADD}`, () => openAdd(), ic(5), AT))),
       ];
@@ -417,6 +452,7 @@ export function createGoalsDrawer(doc, mountEl, o = {}) {
           else for (const [dv, , v] of dimRows(sl[1], sl[2])) push(sl[3], dv, v);
         } else {
           push(TL, '', val(ck())); nPer && push(TL, '', val(ckT(nPer)), nPerL);
+          for (const x of mRows) push(TL, '', val(x[0]), x[2]);
           if (hier) { const w = (n) => { push(n[3] ? 'Rep' : 'Manager', n[1], val(n[4])); n[5].forEach(w); }; tree.forEach(w); }
           else for (const x of ow) push('Rep', x[1], oSt(x)[1]);
         }
@@ -442,6 +478,8 @@ export function createGoalsDrawer(doc, mountEl, o = {}) {
     ms = ct.metrics || []; ds = (ct.dimensions || []).map(dT); vers = d.versions || [];
     met = a.metric || CW; const dm = ms.find((x) => x.metric === met) || {};
     per = a.period || ''; perL = a.period_label || per; pip = a.pipeline_id ?? Z; pipL = a.pipeline_label || pip || '';
+    isMo = a.period_unit === 'month' || (!!per && !/\bQ[1-4]\b/i.test(per) && /\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/i.test(per));
+    mRoll = hero.provenance?.kind === 'monthly_rollup';
     metL = a.metric_label || dm.label || met; u0 = a.unit || dm.unit || '$'; add0 = a.is_additive ?? dm.is_additive ?? u0 !== '%';
     nPer = nq.period || a.next_period; nPerL = nq.period_label || a.next_period_label || '';
     if (d.package_name) req.package_name = d.package_name;
@@ -450,6 +488,11 @@ export function createGoalsDrawer(doc, mountEl, o = {}) {
     base.clear();
     const sb = (k, v) => (v = num(v)) != Z && base.set(k, v);
     sb(ck(), hero.explicit_target); nPer && sb(ckT(nPer), nq.explicit_target);
+    mRows = (d.monthly_breakdown?.months || []).map((x) => {
+      const k = ckT(x.period);
+      sb(k, x.explicit_target);
+      return [k, x.label || x.period, x.full_label || x.period, x.actual, x.provenance?.kind === HS && !x.is_tombstoned, !!x.has_hubspot_default, num(x.hubspot_amount)];
+    });
     ow = (d.owners || []).map((x) => { const dn = x.display_name, r = '' + (x.email || x.owner_id || dn || ''), k = ck(REP, '', r); sb(k, x.quota ?? x.effective_quota); return [k, dn || r, x.prior_q_actual, x.is_active_default !== false, x.source === HS && !x.is_tombstoned, x.has_hubspot_default, num(x.hubspot_amount)]; });
     od = (os.dimensions || []).map((g) => { const t = dT(g); for (const x of g.rows || []) sb(ck(t[2], t[3], x.dimension_value || ''), x.amount); return t; });
     for (const m of os.other_metrics || []) sb(ckT(per, m.metric), m.amount);

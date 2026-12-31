@@ -7,16 +7,22 @@ import re
 import statistics
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from datetime import date, timedelta
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 from forkops_core.packages.engine_helpers import (
-    fiscal_quarter_label,
     stage_class,
     to_date,
 )
-from forkops_core.time import DEFAULT_FY_START_MONTH, period_bounds
+from forkops_core.time import (
+    DEFAULT_FY_START_MONTH,
+    normalize_period_unit,
+    period_bounds,
+    period_unit_for_label,
+    resolve_period_spec,
+    shift_period,
+)
 
 from .models import DealHistorySignals
 
@@ -102,8 +108,7 @@ def _fmt_money(amount: Decimal | float, sym: str = "$") -> str:
 
 
 def next_fiscal_quarter_label(fiscal_period: str, *, fy_start_month: int = DEFAULT_FY_START_MONTH) -> str:
-    _, q_end = period_bounds(fiscal_period, fy_start_month=fy_start_month)
-    return fiscal_quarter_label(q_end + timedelta(days=1), fy_start_month=fy_start_month)
+    return shift_period(fiscal_period, 1, fy_start_month=fy_start_month)
 
 
 def _is_late_stage_or_commit(deal: Mapping[str, Any], late_stage_names: frozenset[str]) -> bool:
@@ -263,7 +268,11 @@ def detect_serial_slipper_intervention(
     min_play_deal_amount: Decimal,
     min_push_count: int,
     sym: str,
+    period_unit: str = "quarter",
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    is_mo = normalize_period_unit(period_unit) == "month"
+    p_noun = "month" if is_mo else "quarter"
+    p_plural = "months" if is_mo else "quarters"
     by_owner: dict[str, list[tuple[Mapping[str, Any], str, int, bool]]] = defaultdict(list)
 
     for deal in open_in_q_deals:
@@ -280,7 +289,7 @@ def detect_serial_slipper_intervention(
         if past_due and cd is not None:
             parts.append(f"past due {(as_of_date - cd).days}d")
         if pushes >= min_push_count:
-            parts.append(f"pushed {pushes}x across quarters")
+            parts.append(f"pushed {pushes}x across {p_plural}")
         detail = "; ".join(parts)
         em, _ = _owner_info(deal, owner_labels)
         by_owner[em].append((deal, detail, pushes, past_due))
@@ -320,14 +329,14 @@ def detect_serial_slipper_intervention(
             "owner_name": owner_name,
             "headline": f"Audit {len(items)} slipping / past-due deal{'s' if len(items) != 1 else ''} ({_fmt_money(total_amt, sym)}) for {owner_name}",
             "recommended_action": (
-                f"Require a verified buyer compelling event on {top_name} ({top_detail}) or re-bucket out of Commit into Best Case / next quarter."
+                f"Require a verified buyer compelling event on {top_name} ({top_detail}) or re-bucket out of Commit into Best Case / next {p_noun}."
             ),
             "inspection_question": (
-                f"Why will {top_name} close this quarter instead of slipping again ({top_detail})?"
+                f"Why will {top_name} close this {p_noun} instead of slipping again ({top_detail})?"
             ),
             "evidence_summary": (
                 f"{len(items)} deals totaling {_fmt_money(total_amt, sym)} flagged "
-                f"({sum(1 for _, _, _, pd in items if pd)} past due, max {max_push} quarter pushes)."
+                f"({sum(1 for _, _, _, pd in items if pd)} past due, max {max_push} {p_noun} pushes)."
             ),
         })
         for d, detail, _, _ in items:
@@ -363,7 +372,9 @@ def detect_commit_vs_model_audit(
     concentration_pct: float,
     min_play_deal_amount: Decimal,
     sym: str,
+    period_unit: str = "quarter",
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    p_noun = "month" if normalize_period_unit(period_unit) == "month" else "quarter"
     plays: list[dict[str, Any]] = []
     play_deals: list[dict[str, Any]] = []
 
@@ -454,7 +465,7 @@ def detect_commit_vs_model_audit(
                 "while pulling backup mid-funnel deals forward."
             ),
             "inspection_question": (
-                f"If {top_name} slips out of the quarter ({top_share:.0f}% of your remaining gap), what is your backup path to plan?"
+                f"If {top_name} slips out of the {p_noun} ({top_share:.0f}% of your remaining gap), what is your backup path to plan?"
             ),
             "evidence_summary": (
                 f"{len(flagged)} deal{'s' if len(flagged) != 1 else ''} exceeding {concentration_pct:.0f}% of remaining quota gap "
@@ -501,7 +512,7 @@ def detect_commit_vs_model_audit(
                     "owner_name": "Team",
                     "headline": f"De-risk {top_share:.0f}% team quota concentration on {top_name} ({_fmt_money(total_amt, sym)})",
                     "recommended_action": f"Assign executive deal sponsorship on {top_name} and verify parallel upside path.",
-                    "inspection_question": f"What happens to our quarter landing if {top_name} ({top_share:.0f}% of remaining team gap) pushes?",
+                    "inspection_question": f"What happens to our {p_noun} landing if {top_name} ({top_share:.0f}% of remaining team gap) pushes?",
                     "evidence_summary": f"{len(team_flagged)} open deals individually >{concentration_pct:.0f}% of remaining team quota gap ({_fmt_money(team_gap, sym)}).",
                 })
                 for d, share in team_flagged:
@@ -540,13 +551,14 @@ def detect_next_quarter_pipegen_sprint(
     if next_q_goal <= ZERO:
         return []
     next_q = next_fiscal_quarter_label(current_quarter, fy_start_month=fy_start_month)
+    nq_start, nq_end = period_bounds(next_q, fy_start_month=fy_start_month)
     next_q_open = sum(
         (
             _dec(d.get("amount"))
             for d in deals
             if stage_class(d.get("dealstage")) == "open"
             and (cd := to_date(d.get("closedate"))) is not None
-            and fiscal_quarter_label(cd, fy_start_month=fy_start_month) == next_q
+            and nq_start <= cd <= nq_end
         ),
         ZERO,
     )
@@ -580,7 +592,8 @@ def detect_next_quarter_pipegen_sprint(
     else:
         severity = "medium"
 
-    proxy_note = " (current-quarter quota proxy)" if used_proxy_goal else ""
+    p_noun = "month" if period_unit_for_label(current_quarter) == "month" else "quarter"
+    proxy_note = f" (current-{p_noun} quota proxy)" if used_proxy_goal else ""
     return [{
         "play_id": f"next_quarter_pipegen_sprint:{_slug(next_q)}",
         "play_type": "next_quarter_pipegen_sprint",
@@ -1293,8 +1306,16 @@ def _compute_call_signals_inner(
     requested_period = str(
         (params or {}).get("period") or (params or {}).get("quarter") or cfg.get("fiscal_period") or ""
     ).strip()
-    fiscal_period = requested_period or fiscal_quarter_label(as_of_date, fy_start_month=fy_start_month)
-    _, q_end = period_bounds(fiscal_period, fy_start_month=fy_start_month)
+    configured_unit = normalize_period_unit(cfg.get("forecast_period"), default="quarter")
+    p_spec = resolve_period_spec(
+        requested_period or None,
+        as_of_date=as_of_date,
+        unit=configured_unit,
+        fy_start_month=fy_start_month,
+    )
+    fiscal_period = p_spec.label
+    period_unit = p_spec.unit
+    q_start, q_end = p_spec.start, p_spec.end
 
     raw_min_play = cfg.get("min_play_deal_amount")
     stagnation_mult = max(1.0, float_opt(cfg.get("stagnation_multiplier"), 2.0))
@@ -1433,6 +1454,7 @@ def _compute_call_signals_inner(
         stage_map=stage_map,
         as_of_date=as_of_date,
         fy_start_month=fy_start_month,
+        period_unit=period_unit,
     )
 
     open_in_q_deals: list[Mapping[str, Any]] = []
@@ -1448,7 +1470,7 @@ def _compute_call_signals_inner(
         if sc == "closed_won":
             total_won_cnt += 1
             total_closed_cnt += 1
-            if cd is not None and fiscal_quarter_label(cd, fy_start_month=fy_start_month) == fiscal_period:
+            if cd is not None and q_start <= cd <= q_end:
                 em = str(d.get("owner_email") or "").strip().lower()
                 if em:
                     closed_won_qtd_by_owner[em] += amt
@@ -1564,6 +1586,7 @@ def _compute_call_signals_inner(
             min_play_deal_amount=min_play_amt,
             min_push_count=min_push_count,
             sym=sym,
+            period_unit=period_unit,
         )
         all_plays.extend(p2)
         all_deals.extend(d2)
@@ -1582,6 +1605,7 @@ def _compute_call_signals_inner(
             concentration_pct=concentration_pct,
             min_play_deal_amount=min_play_amt,
             sym=sym,
+            period_unit=period_unit,
         )
         all_plays.extend(p3)
         all_deals.extend(d3)

@@ -6,6 +6,7 @@ from typing import Any
 
 SALES_FORECAST_DEFAULT_CONFIG: dict[str, Any] = {
     "program_slug": "default",
+    "forecast_period": "quarterly",
     "primary_call_category": "most_likely",
     "cadence": "weekly",
     "final_due_weekday": 2,
@@ -48,6 +49,7 @@ SALES_FORECAST_DEFAULT_CONFIG: dict[str, Any] = {
 
 # Internal sub-engine defaults kept in sync cleanly.
 ML_FORECAST_DEFAULT_CONFIG: dict[str, Any] = {
+    "forecast_period": "quarterly",
     "slip_discount_pct": 0,
     "win_rate_multiplier": 1.0,
     "min_stage_sample": 3,
@@ -65,6 +67,7 @@ ML_FORECAST_DEFAULT_CONFIG: dict[str, Any] = {
 
 HUMAN_FORECAST_DEFAULT_CONFIG: dict[str, Any] = {
     "program_slug": "default",
+    "forecast_period": "quarterly",
     "primary_call_category": "most_likely",
     "variance_gap_threshold_pct": 10.0,
     "cadence": "weekly",
@@ -82,6 +85,13 @@ SALES_FORECAST_CONFIG_SCHEMA: dict[str, Any] = {
             "default": "default",
             "tier": "advanced",
             "description": "Forecast program slug configured via manage_forecast(action='configure').",
+        },
+        "forecast_period": {
+            "type": "string",
+            "enum": ["quarterly", "monthly"],
+            "default": "quarterly",
+            "tier": "basic",
+            "description": "Target forecast horizon (quarterly default or monthly).",
         },
         "primary_call_category": {
             "type": "string",

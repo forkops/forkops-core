@@ -1136,3 +1136,89 @@ test('PR 4 regressions: clean reopen loading state, HubSpot live revert/pill acc
   assert.equal(dr4.isOpen(), false, 'Clicking Manage team must close clean drawer and open Team view');
   dr4.destroy();
 });
+
+test('Goals Drawer: collapsible 3-month breakdown in Quarterly view (live rollup & save) + native Monthly mode', async () => {
+  const { doc, mount } = makeDom();
+  const fetches = [];
+  const saves = [];
+  const qPayload = makeOwnerPayload({
+    active: { period: 'FY27 Q4', period_label: 'FY27 Q4', period_unit: 'quarter' },
+    catalogs: {
+      periods: [
+        { period: 'FY27 Q3', label: 'FY27 Q3', unit: 'quarter', group: 'Quarters' },
+        { period: 'FY27 Q4', label: 'FY27 Q4', unit: 'quarter', group: 'Quarters' },
+        { period: 'FY28 Q1', label: 'FY28 Q1', unit: 'quarter', group: 'Quarters' },
+        { period: 'FY27 Nov', label: 'FY27 Nov', unit: 'month', group: 'FY27 Q4 months' },
+        { period: 'FY27 Dec', label: 'FY27 Dec', unit: 'month', group: 'FY27 Q4 months' },
+        { period: 'FY27 Jan', label: 'FY27 Jan', unit: 'month', group: 'FY27 Q4 months' },
+      ],
+    },
+    hero: { explicit_target: null, effective_target: null, is_sample: false, provenance: { kind: 'none', label: 'No target', is_confirmed: false }, actual: { value: 2100000, verb: 'won' } },
+    monthly_breakdown: {
+      quarter: 'FY27 Q4',
+      set_count: 0,
+      monthly_sum: null,
+      rolls_up_to_quarter: false,
+      months: [
+        { period: 'FY27 Nov', label: 'Nov', full_label: 'FY27 Nov', explicit_target: null, effective_target: null, actual: 900000, actual_verb: 'won', has_hubspot_default: false, hubspot_amount: null, is_tombstoned: false, provenance: { kind: 'none', label: 'No target' } },
+        { period: 'FY27 Dec', label: 'Dec', full_label: 'FY27 Dec', explicit_target: null, effective_target: null, actual: 1200000, actual_verb: 'won', has_hubspot_default: false, hubspot_amount: null, is_tombstoned: false, provenance: { kind: 'none', label: 'No target' } },
+        { period: 'FY27 Jan', label: 'Jan', full_label: 'FY27 Jan', explicit_target: null, effective_target: null, actual: 0, actual_verb: 'won', has_hubspot_default: false, hubspot_amount: null, is_tombstoned: false, provenance: { kind: 'none', label: 'No target' } },
+      ],
+    },
+  });
+  const mPayload = makeOwnerPayload({
+    active: { period: 'FY27 Dec', period_label: 'FY27 Dec', period_unit: 'month', enclosing_quarter: 'FY27 Q4', next_period: 'FY27 Jan', next_period_label: 'FY27 Jan' },
+    next_quarter: { period: 'FY27 Jan', period_label: 'FY27 Jan', explicit_target: 1800000, effective_target: 1800000, provenance: { kind: 'confirmed', label: 'Confirmed · v2', is_confirmed: true } },
+    monthly_breakdown: null,
+    catalogs: {
+      periods: [
+        { period: 'FY27 Nov', label: 'FY27 Nov', unit: 'month', group: 'Months' },
+        { period: 'FY27 Dec', label: 'FY27 Dec', unit: 'month', group: 'Months' },
+        { period: 'FY27 Jan', label: 'FY27 Jan', unit: 'month', group: 'Months' },
+        { period: 'FY27 Q4', label: 'FY27 Q4', unit: 'quarter', group: 'Quarter' },
+      ],
+    },
+  });
+
+  const drawer = createGoalsDrawer(doc, mount, {
+    fetchDrawer: async (r) => { fetches.push(r); return r.period === 'FY27 Dec' ? mPayload : qPayload; },
+    saveSlice: async (b) => { saves.push(b); return { ok: true, version: 5, drawer: qPayload }; },
+  });
+  await drawer.open({ initialPayload: qPayload });
+
+  // 1. Period select groups Quarters & FY27 Q4 months via <optgroup>
+  const optgroups = [...mount.querySelectorAll('.contexts select optgroup')].map((g) => g.getAttribute('label'));
+  assert.deepEqual(optgroups, ['Quarters', 'FY27 Q4 months']);
+
+  // 2. Collapsible Monthly breakdown fold starts collapsed with "Optional" summary
+  const moFoldBtn = [...mount.querySelectorAll('.fold')].find((b) => b.textContent.includes('Monthly breakdown'));
+  assert.ok(moFoldBtn);
+  assert.equal(mount.querySelector('.mocount').textContent, 'Optional');
+  moFoldBtn.click();
+
+  // 3. Enter all 3 months -> live rollup note + enables Save + sends 3 monthly changes to save_goals_slice
+  setInput(mount.querySelector('[aria-label="FY27 Nov target"]'), '1.2M');
+  setInput(mount.querySelector('[aria-label="FY27 Dec target"]'), '1.5M');
+  setInput(mount.querySelector('[aria-label="FY27 Jan target"]'), '1.8M');
+  assert.equal(mount.querySelector('.mocount').textContent, '$4.5M · 3/3 mo');
+  assert.match(mount.querySelector('.morecon').textContent, /Rolls up to FY27 Q4/);
+  assert.equal(mount.querySelector('.save').disabled, false);
+
+  mount.querySelector('.save').click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(saves.length, 1);
+  assert.deepEqual(saves[0].changes.map((c) => [c.period, c.amount]), [
+    ['FY27 Nov', 1200000],
+    ['FY27 Dec', 1500000],
+    ['FY27 Jan', 1800000],
+  ]);
+
+  // 4. Native Monthly mode shows "Next month", "Prior mo", omits Monthly breakdown fold, and offers Quarter optgroup
+  await drawer.open({ initialPayload: mPayload, expanded: 'reps' });
+  assert.match(mount.querySelector('.next').textContent, /Next month/);
+  assert.match(mount.querySelector('.columns.rep').textContent, /Prior mo/);
+  assert.equal([...mount.querySelectorAll('.fold')].some((b) => b.textContent.includes('Monthly breakdown')), false);
+  const mGroups = [...mount.querySelectorAll('.contexts select optgroup')].map((g) => g.getAttribute('label'));
+  assert.deepEqual(mGroups, ['Months', 'Quarter']);
+  drawer.destroy();
+});

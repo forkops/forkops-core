@@ -4,5 +4,5 @@ upstream:
   citation: sales_forecast@v1
 core_abi: '1.0'
 tier: L3
-compiled_spec_sha256: f217d785bc1d7b9fbbcc588a81a2d0dd8d2a69633fe4828aef801c19991126f2
+compiled_spec_sha256: ac8900ddc30f0c0cb4146482772e5c34a3f1f46b143dd0dffcedd0e854b0aaa2
 health_contract_sha256: d401e0a5f8594bd3fb0b79301f25b42b9de09bc525bc52a9c2c30521abe8fc92
