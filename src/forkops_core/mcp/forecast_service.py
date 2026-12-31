@@ -21,7 +21,6 @@ from forkops_core.packages.access import AccessDeniedError
 from forkops_core.packages.access import require_attributed_actor as _require_attributed_actor
 from forkops_core.packages.access import require_owner as _require_actor_owner
 from forkops_core.packages.engine_helpers import (
-    fiscal_quarter_label,
     is_real_pg_connection,
     load_effective_goals_bundle,
     load_engine_semantic_profile,
@@ -1738,14 +1737,14 @@ def lock_forecast_cycle(
         row_scope=None,
     )
     fp = str(cycle["fiscal_period"])
-    _, q_end = period_bounds(fp, fy_start_month=fy_start_month)
+    fp_start, q_end = period_bounds(fp, fy_start_month=fy_start_month)
     closed_won_at_lock = sum(
         (
             _dec(d.get("amount"))
             for d in deals
             if stage_class(d.get("dealstage")) == "closed_won"
             and (cd := to_date(d.get("closedate"))) is not None
-            and fiscal_quarter_label(cd, fy_start_month=fy_start_month) == fp
+            and fp_start <= cd <= q_end
         ),
         ZERO,
     )

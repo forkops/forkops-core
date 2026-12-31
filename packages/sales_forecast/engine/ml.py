@@ -9,7 +9,6 @@ from typing import Any
 
 from forkops_core.packages.engine_helpers import (
     collect_won_deals,
-    fiscal_quarter_label,
     float_opt,
     is_history_syncing,
     load_active_goals_for_period,
@@ -22,7 +21,13 @@ from forkops_core.packages.engine_helpers import (
     workspace_timezone,
 )
 from forkops_core.packages.semantic_profile import DEFAULT_REVENUE_FIELD
-from forkops_core.time import DEFAULT_FY_START_MONTH, period_bounds, resolve_zone, use_workspace_timezone
+from forkops_core.time import (
+    DEFAULT_FY_START_MONTH,
+    normalize_period_unit,
+    resolve_period_spec,
+    resolve_zone,
+    use_workspace_timezone,
+)
 
 from .backtest import build_backtest_status, compute_model_backtest
 from .models import (
@@ -141,8 +146,16 @@ def _compute_ml_forecast_inner(
     effective_as_of = as_of or ((params or {}).get("as_of") if isinstance(params, Mapping) else None)
     as_of_date = to_date(effective_as_of, tz_name=ws_tz) or datetime.now(resolve_zone(ws_tz)).date()
     requested_period = str(((params or {}).get("period") if isinstance(params, Mapping) else None) or "").strip()
-    current_fq = requested_period or fiscal_quarter_label(as_of_date, fy_start_month=fy_start_month)
-    q_start, q_end = period_bounds(current_fq, fy_start_month=fy_start_month)
+    configured_unit = normalize_period_unit(cfg.get("forecast_period"), default="quarter")
+    p_spec = resolve_period_spec(
+        requested_period or None,
+        as_of_date=as_of_date,
+        unit=configured_unit,
+        fy_start_month=fy_start_month,
+    )
+    current_fq = p_spec.label
+    period_unit = p_spec.unit
+    q_start, q_end = p_spec.start, p_spec.end
 
     slip_discount_pct = max(0.0, min(80.0, float_opt(cfg.get("slip_discount_pct"), 0.0)))
     win_rate_mult = max(0.5, min(1.5, float_opt(cfg.get("win_rate_multiplier"), 1.0)))
@@ -214,6 +227,7 @@ def _compute_ml_forecast_inner(
             stage_map=stage_map,
             as_of_date=as_of_date,
             fy_start_month=fy_start_month,
+            period_unit=period_unit,
         )
         if has_scope_cust
         else None
@@ -246,7 +260,7 @@ def _compute_ml_forecast_inner(
             if sc in ("closed_won", "closed_lost"):
                 if cdate is None or (as_of_date - cdate).days <= lookback_days:
                     cl.append(d)
-                if sc == "closed_won" and cdate is not None and fiscal_quarter_label(cdate, fy_start_month=fy_start_month) == current_fq:
+                if sc == "closed_won" and cdate is not None and q_start <= cdate <= q_end:
                     cw_qtd += amt
                     cw_cnt += 1
             else:
@@ -337,6 +351,7 @@ def _compute_ml_forecast_inner(
         stage_map=stage_map,
         as_of_date=as_of_date,
         fy_start_month=fy_start_month,
+        period_unit=period_unit,
     )
 
     # Step 2 (`amount`): SQL slot replaces baseline amount, then YAML `multiply`/`set`/`cap`/`floor` stack on top
@@ -374,7 +389,7 @@ def _compute_ml_forecast_inner(
         for d in deals
         if stage_class(d.get("dealstage")) == "closed_won"
         and (cd := to_date(d.get("closedate"))) is not None
-        and fiscal_quarter_label(cd, fy_start_month=fy_start_month) == current_fq
+        and q_start <= cd <= q_end
         and str(d.get("hubspot_id") or "").strip()
     ]
 
@@ -492,6 +507,7 @@ def _compute_ml_forecast_inner(
             open_deal_count=len(open_deals),
             concentration_threshold_pct=concentration_threshold_pct,
             prob=item["prob"],
+            period_unit=period_unit,
         )
         if risk_flag != "on_track":
             at_risk_pipeline += item["amount"]
@@ -610,7 +626,7 @@ def _compute_ml_forecast_inner(
                     for d in deal_subset
                     if stage_class(d.get("dealstage")) == "closed_won"
                     and (cd := to_date(d.get("closedate"))) is not None
-                    and fiscal_quarter_label(cd, fy_start_month=fy_start_month) == current_fq
+                    and q_start <= cd <= q_end
                 ),
                 ZERO,
             )
@@ -869,6 +885,7 @@ def _compute_ml_forecast_inner(
 
     summary_row = {
         "period": current_fq,
+        "period_unit": period_unit,
         "day_of_quarter": day_of_quarter,
         "total_days_in_quarter": total_days_in_quarter,
         "quota_plan": quota_plan,
@@ -1013,6 +1030,8 @@ def _compute_ml_forecast_inner(
         ],
         "diagnostics": {
             "status": "ok",
+            "period_unit": period_unit,
+            "forecast_period": p_spec.forecast_period,
             "model_tier": calibrator.calibration_tier,
             "historical_closed_deals": len(closed_deals),
             "overall_win_rate_pct": round(calibrator.overall_win_rate * 100.0, 1),

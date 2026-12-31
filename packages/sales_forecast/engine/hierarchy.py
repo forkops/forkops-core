@@ -377,7 +377,10 @@ def detect_roster_drift(
     fy_start_month: int = 2,
 ) -> dict[str, Any]:
     """Compare HubSpot reps/deal-owners against configured forecast hierarchy nodes (Owner-only admin view)."""
-    from forkops_core.packages.engine_helpers import fiscal_quarter_label, stage_class, to_date, to_float
+    from forkops_core.packages.engine_helpers import stage_class, to_date, to_float
+    from forkops_core.time import period_bounds
+
+    p_bounds = period_bounds(fiscal_period, fy_start_month=fy_start_month) if fiscal_period else None
 
     rep_names: dict[str, str] = {}
     for r in reps:
@@ -398,9 +401,9 @@ def detect_roster_drift(
         if sc == "open":
             open_counts[em] += 1
             open_pipe[em] += amt
-        elif sc == "closed_won" and fiscal_period:
+        elif sc == "closed_won" and p_bounds is not None:
             cd = to_date(d.get("closedate"))
-            if cd is not None and fiscal_quarter_label(cd, fy_start_month=fy_start_month) == fiscal_period:
+            if cd is not None and p_bounds[0] <= cd <= p_bounds[1]:
                 qtd_won_counts[em] += 1
 
     active_emails = {

@@ -1,4 +1,5 @@
 program_slug: default
+forecast_period: quarterly
 primary_call_category: most_likely
 cadence: weekly
 final_due_weekday: 2

@@ -44,9 +44,13 @@ from forkops_core.protocols.goals import (
     hierarchy_dimension_key,
 )
 from forkops_core.time import (
+    fiscal_month_for_date,
     fiscal_quarter_for_date,
     local_date,
     period_bounds,
+    period_unit_for_label,
+    quarter_for_month_period,
+    quarter_months,
     resolve_zone,
     shift_period,
     use_workspace_timezone,
@@ -160,16 +164,37 @@ def _build_period_catalog(
     active_period: str,
     *,
     fy_start_month: int,
+    period_unit: str = "quarter",
 ) -> list[dict[str, str]]:
-    """Build 7 rolling quarters (-2..+4 around current quarter), always including active_period."""
-    periods = [
+    """Build rolling periods (-2..+4 around current period) plus companion month/quarter drill options."""
+    base_periods = [
         shift_period(current_period, offset, fy_start_month=fy_start_month)
         for offset in range(-2, 5)
     ]
-    if active_period not in periods:
-        periods.append(active_period)
-        periods.sort(key=lambda p: period_bounds(p, fy_start_month=fy_start_month)[0])
-    return [{"period": p, "label": p} for p in periods]
+    if active_period not in base_periods:
+        base_periods.append(active_period)
+        base_periods.sort(key=lambda p: period_bounds(p, fy_start_month=fy_start_month)[0])
+
+    if period_unit == "month":
+        items = [
+            {"period": p, "label": p, "unit": "month", "group": "Months"}
+            for p in base_periods
+        ]
+        enclosing_q = quarter_for_month_period(active_period, fy_start_month=fy_start_month)
+        if enclosing_q:
+            items.append({"period": enclosing_q, "label": enclosing_q, "unit": "quarter", "group": "Quarter"})
+        return items
+
+    items = [
+        {"period": p, "label": p, "unit": "quarter", "group": "Quarters"}
+        for p in base_periods
+    ]
+    try:
+        for m_lbl in quarter_months(active_period, fy_start_month=fy_start_month):
+            items.append({"period": m_lbl, "label": m_lbl, "unit": "month", "group": f"{active_period} months"})
+    except ValueError:
+        pass
+    return items
 
 
 def _build_pipeline_catalog(
@@ -1405,6 +1430,12 @@ def _build_redacted_viewer_payload(
             "source": str(r_row.get("source") or "runtime"),
         }
 
+    p_unit = "quarter"
+    try:
+        p_unit = period_unit_for_label(active_period)
+    except ValueError:
+        p_unit = "quarter"
+
     return {
         "can_edit": False,
         "view_only": True,
@@ -1414,6 +1445,7 @@ def _build_redacted_viewer_payload(
         "active": {
             "period": active_period,
             "period_label": active_period,
+            "period_unit": p_unit,
             "pipeline_id": selected_pid,
             "pipeline_label": pipeline_label,
             "metric": canonical_metric,
@@ -1457,17 +1489,34 @@ def build_goals_drawer(
 
     with use_workspace_timezone(ws_tz), reader.cached_reads():
         ref_day = _resolve_reference_day(reader, tz_name=ws_tz, is_demo=is_demo_public)
-        current_period = fiscal_quarter_for_date(ref_day, fy_start_month=fy_start_month)
+        current_quarter = fiscal_quarter_for_date(ref_day, fy_start_month=fy_start_month)
 
         if period and str(period).strip():
             raw_period = str(period).strip()
             try:
+                period_unit = period_unit_for_label(raw_period)
                 p_start, _ = period_bounds(raw_period, fy_start_month=fy_start_month)
             except ValueError as exc:
                 raise GoalValidationError(str(exc)) from None
-            active_period = fiscal_quarter_for_date(p_start, fy_start_month=fy_start_month)
+            active_period = (
+                fiscal_month_for_date(p_start, fy_start_month=fy_start_month)
+                if period_unit == "month"
+                else fiscal_quarter_for_date(p_start, fy_start_month=fy_start_month)
+            )
         else:
-            active_period = current_period
+            period_unit = "quarter"
+            active_period = current_quarter
+
+        current_period = (
+            fiscal_month_for_date(ref_day, fy_start_month=fy_start_month)
+            if period_unit == "month"
+            else current_quarter
+        )
+        enclosing_quarter = (
+            quarter_for_month_period(active_period, fy_start_month=fy_start_month)
+            if period_unit == "month"
+            else None
+        )
 
         # =====================================================================
         # STRICT NON-OWNER REDACTION PATH (ZERO peer data ever queried/leaked!)
@@ -1865,10 +1914,76 @@ def build_goals_drawer(
             *([] if canonical_metric in GOAL_METRIC_CATALOG else [canonical_metric]),
         ]
         metrics_catalog = _build_metric_catalog(currency_code, extra_metrics=extra_metric_keys)
+        # Optional 3-month breakdown inside Quarterly view (additive metrics only; auto-rolls up via v_goals).
+        monthly_breakdown: dict[str, Any] | None = None
+        if period_unit == "quarter" and metric_spec.additive:
+            try:
+                q_months = quarter_months(active_period, fy_start_month=fy_start_month)
+            except ValueError:
+                q_months = ()
+            if q_months:
+                month_entries: list[dict[str, Any]] = []
+                month_eff_vals: list[Decimal] = []
+                for m_period in q_months:
+                    m_slice = _select_slice_rows(
+                        layers,
+                        period=m_period,
+                        pipeline_id=selected_pid,
+                        default_pipeline_id=default_pid,
+                        metric=canonical_metric,
+                        fy_start_month=fy_start_month,
+                        program_slug=active_program_slug,
+                    )
+                    m_team = m_slice["team_row"]
+                    m_explicit = m_team["amount"] if m_team is not None else None
+                    m_rep_sum = sum(
+                        (r["amount"] for r in m_slice["rep_rows"].values() if r.get("amount") is not None),
+                        ZERO,
+                    )
+                    m_effective = m_explicit if m_explicit is not None else (m_rep_sum if m_rep_sum > ZERO else None)
+                    m_derived = m_explicit is None and m_effective is not None
+                    if m_effective is not None:
+                        month_eff_vals.append(m_effective)
+                    m_actual, m_verb = _compute_slice_actual(
+                        pipe_deals,
+                        period=m_period,
+                        metric=canonical_metric,
+                        fy_start_month=fy_start_month,
+                        tz_name=ws_tz,
+                    )
+                    month_entries.append(
+                        {
+                            "period": m_period,
+                            "label": m_period.split()[-1],
+                            "full_label": m_period,
+                            "explicit_target": _f(m_explicit),
+                            "effective_target": _f(m_effective),
+                            "actual": _f(m_actual),
+                            "actual_verb": m_verb,
+                            "has_hubspot_default": m_slice["hs_team_amount"] is not None,
+                            "hubspot_amount": _f(m_slice["hs_team_amount"]),
+                            "is_tombstoned": bool(m_slice["team_tombstoned"]),
+                            "provenance": _provenance_for_row(
+                                m_team,
+                                current_version=layers["current_version"],
+                                derived=m_derived,
+                                is_sample=False,
+                            ),
+                        }
+                    )
+                monthly_breakdown = {
+                    "quarter": active_period,
+                    "months": month_entries,
+                    "set_count": len(month_eff_vals),
+                    "monthly_sum": _f(sum(month_eff_vals, ZERO)) if month_eff_vals else None,
+                    "rolls_up_to_quarter": bool(team_row is not None and team_row.get("is_monthly_rollup")),
+                }
+
         periods_catalog = _build_period_catalog(
             current_period,
             active_period,
             fy_start_month=fy_start_month,
+            period_unit=period_unit,
         )
 
         versions = _build_versions_history(
@@ -1897,6 +2012,8 @@ def build_goals_drawer(
             "active": {
                 "period": active_period,
                 "period_label": active_period,
+                "period_unit": period_unit,
+                "enclosing_quarter": enclosing_quarter,
                 "next_period": next_period,
                 "next_period_label": next_period,
                 "pipeline_id": selected_pid,
@@ -1929,6 +2046,7 @@ def build_goals_drawer(
                 "reconciliation": reconciliation,
             },
             "next_quarter": next_quarter,
+            "monthly_breakdown": monthly_breakdown,
             "owners": visible_owners,
             "total_owner_count": total_owner_count,
             "active_owner_count": active_owner_count,

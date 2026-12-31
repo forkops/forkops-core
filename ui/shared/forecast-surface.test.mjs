@@ -3316,7 +3316,7 @@ test('Minimal v1 More menu across roles & decoupled Team vs Weekly schedule stat
   demoCtrl.destroy();
 });
 
-test('Model & rules screen under More menu: 5 basics, collapsed 20 advanced (incl. tilt/slip), 2-step save, stock discovery & Viewer redaction', async () => {
+test('Model & rules screen under More menu: 6 basics (incl. Forecast period), collapsed 20 advanced (incl. tilt/slip), 2-step save, stock discovery & Viewer redaction', async () => {
   const { window, doc, host } = makeDom();
   const calls = [];
   const basePayload = {
@@ -3358,8 +3358,10 @@ test('Model & rules screen under More menu: 5 basics, collapsed 20 advanced (inc
   assert(mrOpt && mrOpt.textContent.includes('Model & rules') && mrOpt.textContent.includes('Custom knobs'));
   mrOpt.click();
 
-  // 2. 5 Basic rows upfront; Advanced collapsed by default containing win_rate_multiplier + slip_discount_pct (20 total)
-  assert.equal(host.querySelectorAll('.mr-list .mr-row').length, 5);
+  // 2. 6 Basic rows upfront (Forecast period + 5 basics); Advanced collapsed by default containing win_rate_multiplier + slip_discount_pct (20 total)
+  assert.equal(host.querySelectorAll('.mr-list .mr-row').length, 6);
+  assert(host.querySelector('[data-go="mrtog:forecast_period:quarterly"]'), 'Forecast period Quarterly button must sit in Model basics');
+  assert(host.querySelector('[data-go="mrtog:forecast_period:monthly"]'), 'Forecast period Monthly button must sit in Model basics');
   const adv = host.querySelector('[data-mr-adv="1"]');
   assert(adv && !adv.hasAttribute('open'), 'Advanced disclosure must be collapsed by default');
   assert.equal(adv.querySelectorAll('.mr-cell').length, 20);
@@ -3421,4 +3423,105 @@ test('Model & rules screen under More menu: 5 basics, collapsed 20 advanced (inc
   assert(!vw.host.textContent.includes('SELECT secret'), 'Viewers must never see raw SQL preview');
   assert(!vw.host.querySelector('[data-slot-sql="1"]'));
   vwCtrl.destroy();
+});
+
+test('Monthly forecast_period: live Model & rules copy update, save patch, monthly surface labels, cadence guardrail & Goals handoff', async () => {
+  const { doc, host } = makeDom();
+  const calls = [];
+  const goalsOpened = [];
+  const basePayload = {
+    ...makeForecastCallPayload('org'),
+    config: { forecast_period: 'quarterly', include_create_and_close: true, current_quarter_only: true, lookback_days: 365 },
+  };
+  const monthlyRaw = makeForecastCallPayload('org');
+  const monthlyPayload = {
+    ...monthlyRaw,
+    period: 'FY27 Dec',
+    config: { forecast_period: 'monthly', include_create_and_close: true, current_quarter_only: true, lookback_days: 365 },
+    datasets: {
+      ...monthlyRaw.datasets,
+      call_brief: {
+        rows: [{
+          ...monthlyRaw.datasets.call_brief.rows[0],
+          fiscal_period: 'FY27 Dec', period_unit: 'month', forecast_period: 'monthly',
+          cycle_week_index: 2, cycle_label: 'Wk 2 · Dec 09', day_of_quarter: 11, total_days_in_quarter: 31,
+        }],
+      },
+    },
+    diagnostics: {
+      ...monthlyRaw.diagnostics,
+      fiscal_period: 'FY27 Dec',
+      period_unit: 'month',
+      forecast_period: 'monthly',
+      day_of_quarter: 11,
+      total_days_in_quarter: 31,
+      available_periods: [
+        { period: 'FY27 Jan', is_current: false, is_selected: false },
+        { period: 'FY27 Dec', is_current: true, is_selected: true },
+        { period: 'FY27 Nov', is_current: false, is_selected: false },
+      ],
+      backtest_status: { status: 'ok', basis: 'v_deals_as_of', period_unit: 'month', quarters_evaluated: 4 },
+    },
+  };
+  const ctrl = renderForecastSurface(doc, host, basePayload, {
+    callServerTool: async req => {
+      calls.push(req);
+      return {
+        isError: false,
+        content: [{ type: 'text', text: JSON.stringify({ ok: true, package: 'my_sales_forecast', version: 'v1' }) }],
+        _meta: { package_v2_payload: monthlyPayload },
+      };
+    },
+    applyEditedMeta: async () => monthlyPayload,
+    openGoals: opts => goalsOpened.push(opts),
+  });
+
+  // 1. Open Model & rules, toggle Forecast period -> Monthly, verify instant copy update & save patch
+  host.querySelector('[data-go="options"]').click();
+  host.querySelector('[data-go="model_rules"]').click();
+  assert(host.textContent.includes('before quarter end.'));
+  host.querySelector('[data-go="mrtog:forecast_period:monthly"]').click();
+  assert(host.textContent.includes('before month end.'));
+  assert(host.textContent.includes('Current month pipeline only'));
+  assert(host.textContent.includes('Backtest months'));
+  assert(host.textContent.includes('cross-month slip decay'));
+
+  host.querySelector('#mr-save-btn').click();
+  await new Promise(r => setTimeout(r, 10));
+  assert.deepEqual(calls[0].arguments.ops, [{ op: 'set_config', config: { forecast_period: 'monthly' } }]);
+
+  // 2. Options menu shows Monthly badge and Goals handoff passes FY27 Dec
+  host.querySelector('[data-go="home"]').click();
+  host.querySelector('[data-go="options"]').click();
+  assert(host.querySelector('[data-go="model_rules"]').textContent.includes('Monthly'));
+  host.querySelector('[data-go="goals"]').click();
+  assert.equal(goalsOpened.at(-1).period, 'FY27 Dec');
+
+  // 3. Monthly copy across Trajectory, Compare, Model, Diagnostics, Accuracy & Schedule cadence guardrail
+  host.querySelector('[data-go="home"]').click();
+  assert.equal(host.querySelector('[data-go="period_pick"]')?.getAttribute('aria-label'), 'View month trajectory');
+  host.querySelector('[data-go="period_pick"]').click();
+  assert(host.textContent.includes('Month trajectory'));
+
+  host.querySelector('[data-go="home"]').click();
+  host.querySelector('[data-go="compare"]').click();
+  assert(host.textContent.includes('Won this month'));
+
+  host.querySelector('[data-go="home"]').click();
+  host.querySelector('[data-go="model"]').click();
+  host.querySelector('[data-go="range"]')?.click();
+  if (host.querySelector('.mlr')) assert(host.textContent.includes('Where the month could land'));
+
+  host.querySelector('[data-go="home"]').click();
+  host.querySelector('[data-go="model"]').click();
+  host.querySelector('[data-go="stages"]').click();
+  assert(host.textContent.includes('4 months'));
+
+  host.querySelector('[data-go="home"]').click();
+  host.querySelector('[data-go="options"]').click();
+  host.querySelector('[data-go="schedule"]').click();
+  host.querySelector('[data-go="setup_schedule"]').click();
+  const cadOpts = [...host.querySelectorAll('select[name="scad"] option')].map(o => o.value);
+  assert.deepEqual(cadOpts, ['weekly', 'biweekly'], 'Monthly forecast period must not allow monthly submission cadence');
+  ctrl.destroy();
 });

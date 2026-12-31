@@ -10,15 +10,19 @@ from typing import Any
 from forkops_core.db.sql_query import execute_query
 from forkops_core.packages.engine_helpers import (
     filter_deal_for_engine,
-    fiscal_quarter_label,
     is_real_pg_connection,
     load_snapshots_and_deals,
-    prior_fiscal_quarters,
     stage_class,
     to_date,
     to_float,
 )
-from forkops_core.time import DEFAULT_FY_START_MONTH, period_bounds
+from forkops_core.time import (
+    DEFAULT_FY_START_MONTH,
+    period_bounds,
+    period_label_for_unit,
+    period_unit_for_label,
+    prior_periods,
+)
 
 from .models import (
     compute_discrete_landing_distribution,
@@ -237,7 +241,9 @@ def build_backtest_status(backtest_res: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "status": str(backtest_res.get("status") or "cannot_compute"),
         "basis": backtest_res.get("basis"),
+        "period_unit": str(backtest_res.get("period_unit") or "quarter"),
         "quarters_evaluated": int(backtest_res.get("quarters_evaluated") or 0),
+        "periods_evaluated": int(backtest_res.get("quarters_evaluated") or 0),
         "mape_pct": backtest_res.get("mape_pct"),
         "signed_bias_pct": backtest_res.get("signed_bias_pct"),
         "hit_rate_pct": backtest_res.get("hit_rate_pct"),
@@ -278,7 +284,9 @@ def compute_model_backtest(
     companies_by_id: Mapping[str, Mapping[str, Any]] | None = None,
     slot_executor: Callable[[BoundSlot, date], Sequence[Mapping[str, Any]]] | None = None,
 ) -> dict[str, Any]:
-    """Evaluate prior completed quarters at equivalent day-of-quarter checkpoints without look-ahead leakage."""
+    """Evaluate prior completed periods (quarters or months) at equivalent day-of-period checkpoints without look-ahead leakage."""
+    unit = period_unit_for_label(current_fq)
+    unit_noun = "month" if unit == "month" else "quarter"
     field_cls: RuleFieldClassification = (
         classify_rule_fields_for_backtest(customizations.rules)
         if customizations is not None
@@ -291,6 +299,7 @@ def compute_model_backtest(
     )
 
     common_meta: dict[str, Any] = {
+        "period_unit": unit,
         "uses_static_deal_attributes": field_cls.uses_static_deal_attributes,
         "static_fields": list(field_cls.static_fields),
         "approximate_field_not_snapshotted": field_cls.approximate_field_not_snapshotted,
@@ -330,7 +339,7 @@ def compute_model_backtest(
 
     q_start, _ = period_bounds(current_fq, fy_start_month=fy_start_month)
     day_of_quarter = max(1, (as_of_date - q_start).days + 1)
-    prior_qs = prior_fiscal_quarters(current_fq, backtest_quarters, fy_start_month=fy_start_month)
+    prior_qs = prior_periods(current_fq, backtest_quarters, fy_start_month=fy_start_month)
     if not prior_qs:
         return {
             "status": "cannot_compute",
@@ -352,7 +361,7 @@ def compute_model_backtest(
         if str(d.get("hubspot_id") or "").strip()
     }
 
-    # Actual final bookings per completed quarter from current scoped deals
+    # Actual final bookings per completed period (quarter or month) from current scoped deals
     actual_by_q: dict[str, float] = defaultdict(float)
     for d in all_deals:
         if stage_class(d.get("dealstage")) != "closed_won":
@@ -360,7 +369,7 @@ def compute_model_backtest(
         cdate = to_date(d.get("closedate"))
         if cdate is None:
             continue
-        actual_by_q[fiscal_quarter_label(cdate, fy_start_month=fy_start_month)] += to_float(d.get("amount")) or 0.0
+        actual_by_q[period_label_for_unit(cdate, unit=unit, fy_start_month=fy_start_month)] += to_float(d.get("amount")) or 0.0
 
     snapshots, stub_snapshot_deals = load_snapshots_and_deals(reader)
 
@@ -466,6 +475,7 @@ def compute_model_backtest(
             stage_map=stage_map,
             as_of_date=cp_date,
             fy_start_month=fy_start_month,
+            period_unit=unit,
         )
         cal = fit_stage_slip_calibrator(
             train_closed,
@@ -554,7 +564,7 @@ def compute_model_backtest(
             cdate = to_date(d.get("closedate"))
             amt = to_float(d.get("amount")) or 0.0
             if sc == "closed_won":
-                if cdate is not None and fiscal_quarter_label(cdate, fy_start_month=fy_start_month) == pq_label:
+                if cdate is not None and pq_start <= cdate <= pq_end:
                     qtd_won_pit += amt
             elif sc == "open":
                 if cdate is not None and cdate > pq_end:
@@ -696,12 +706,12 @@ def compute_model_backtest(
         )
     elif field_cls.uses_static_deal_attributes:
         explanation = (
-            f"Evaluated across {len(rows)} prior quarter(s) using point-in-time deal history joined with "
+            f"Evaluated across {len(rows)} prior {unit_noun}(s) using point-in-time deal history joined with "
             f"creation-immutable/firmographic attribute(s) ({', '.join(field_cls.static_fields)})."
         )
     elif slot_audit.point_in_time_sql_slots:
         explanation = (
-            f"Evaluated across {len(rows)} prior quarter(s) with point-in-time SQL slot(s) "
+            f"Evaluated across {len(rows)} prior {unit_noun}(s) with point-in-time SQL slot(s) "
             f"({', '.join(slot_audit.point_in_time_sql_slots)}) via forkops.as_of_date."
         )
 

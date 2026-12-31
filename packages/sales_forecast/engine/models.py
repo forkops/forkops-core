@@ -11,13 +11,18 @@ from datetime import date
 from typing import Any
 
 from forkops_core.packages.engine_helpers import (
-    fiscal_quarter_label,
-    quarter_ordinal,
     stage_class,
     to_date,
     to_float,
 )
-from forkops_core.time import DEFAULT_FY_START_MONTH, period_bounds
+from forkops_core.time import (
+    DEFAULT_FY_START_MONTH,
+    normalize_period_unit,
+    period_bounds,
+    period_label_for_unit,
+    period_ordinal,
+    period_unit_for_label,
+)
 
 STAGE_ORDER_PRIORS: dict[str, float] = {
     "commit": 1.35,
@@ -87,8 +92,10 @@ def extract_deal_history_signals(
     stage_map: Mapping[str, str],
     as_of_date: date,
     fy_start_month: int = DEFAULT_FY_START_MONTH,
+    period_unit: str = "quarter",
 ) -> DealHistorySignals:
-    """Compute per-deal quarter-push slip counts, stage dwell days, and visited-stage history."""
+    """Compute per-deal cross-period push slip counts, stage dwell days, and visited-stage history."""
+    unit = normalize_period_unit(period_unit)
     deal_by_id: dict[str, Mapping[str, Any]] = {
         str(d.get("hubspot_id") or ""): d
         for d in deals
@@ -121,15 +128,15 @@ def extract_deal_history_signals(
     won_cycles: list[float] = []
 
     for hid, deal in deal_by_id.items():
-        # 1. Cross-quarter close date push count
+        # 1. Cross-period close date push count (cross-quarter or cross-month per active forecast unit)
         crevs = sorted(close_revs.get(hid, ()), key=lambda x: x[0])
         pushes = 0
-        prev_q: int | None = None
+        prev_ord: int | None = None
         for _, cdate in crevs:
-            q_ord = quarter_ordinal(cdate, fy_start_month=fy_start_month)
-            if prev_q is not None and q_ord > prev_q:
+            p_ord = period_ordinal(cdate, unit=unit, fy_start_month=fy_start_month)
+            if prev_ord is not None and p_ord > prev_ord:
                 pushes += 1
-            prev_q = q_ord
+            prev_ord = p_ord
         slip_counts[hid] = pushes
 
         # 2. Stage transitions, dwell days, and visited stages
@@ -411,25 +418,31 @@ def estimate_create_and_close(
     win_rate_mult: float,
     slip_discount_pct: float,
 ) -> tuple[float, str]:
-    """Estimate remaining in-quarter create-and-close bookings from completed prior quarters."""
+    """Estimate remaining in-period create-and-close bookings from completed prior periods."""
     if not include_create_and_close:
         return 0.0, "Disabled by scenario/config (include_create_and_close=false)."
+
+    unit = period_unit_for_label(current_fq)
+    is_mo = unit == "month"
+    p_noun = "Month" if is_mo else "Quarter"
+    p_plural = "months" if is_mo else "quarters"
+    p_short = "mo" if is_mo else "Q"
 
     q_start, q_end = period_bounds(current_fq, fy_start_month=fy_start_month)
     total_days = max(1, (q_end - q_start).days + 1)
     remaining_days = max(0, (q_end - as_of_date).days)
 
     if remaining_days == 0:
-        return 0.0, "Quarter end reached; no remaining create-and-close window."
+        return 0.0, f"{p_noun} end reached; no remaining create-and-close window."
     if p25_won_cycle_days is not None and p25_won_cycle_days > 0 and remaining_days < 0.5 * p25_won_cycle_days:
         return (
             0.0,
             f"Creation window closed ({remaining_days}d left < 50% of p25 won cycle {p25_won_cycle_days:.0f}d).",
         )
 
-    cur_ord = quarter_ordinal(as_of_date, fy_start_month=fy_start_month)
-    completed_quarters: set[str] = set()
-    cc_by_q: dict[str, float] = defaultdict(float)
+    cur_ord = period_ordinal(q_start, unit=unit, fy_start_month=fy_start_month)
+    completed_periods: set[str] = set()
+    cc_by_p: dict[str, float] = defaultdict(float)
 
     for d in closed_deals:
         if stage_class(d.get("dealstage")) != "closed_won":
@@ -437,23 +450,23 @@ def estimate_create_and_close(
         cdate = to_date(d.get("closedate"))
         if cdate is None:
             continue
-        if quarter_ordinal(cdate, fy_start_month=fy_start_month) >= cur_ord:
+        if period_ordinal(cdate, unit=unit, fy_start_month=fy_start_month) >= cur_ord:
             continue
-        q_lbl = fiscal_quarter_label(cdate, fy_start_month=fy_start_month)
-        completed_quarters.add(q_lbl)
+        p_lbl = period_label_for_unit(cdate, unit=unit, fy_start_month=fy_start_month)
+        completed_periods.add(p_lbl)
         crdate = to_date(d.get("createdate"))
-        if crdate is not None and fiscal_quarter_label(crdate, fy_start_month=fy_start_month) == q_lbl:
-            cc_by_q[q_lbl] += to_float(d.get("amount")) or 0.0
+        if crdate is not None and period_label_for_unit(crdate, unit=unit, fy_start_month=fy_start_month) == p_lbl:
+            cc_by_p[p_lbl] += to_float(d.get("amount")) or 0.0
 
-    if not completed_quarters:
-        return 0.0, "No completed prior quarters available to calibrate create-and-close velocity."
+    if not completed_periods:
+        return 0.0, f"No completed prior {p_plural} available to calibrate create-and-close velocity."
 
-    avg_q_cc = sum(cc_by_q.get(q, 0.0) for q in completed_quarters) / len(completed_quarters)
+    avg_p_cc = sum(cc_by_p.get(p, 0.0) for p in completed_periods) / len(completed_periods)
     remaining_frac = remaining_days / total_days
     scenario_factor = win_rate_mult * (1.0 - slip_discount_pct / 100.0)
-    est = round(max(0.0, avg_q_cc * remaining_frac * scenario_factor), 2)
+    est = round(max(0.0, avg_p_cc * remaining_frac * scenario_factor), 2)
     note = (
-        f"Avg {len(completed_quarters)} prior Q create-and-close × "
+        f"Avg {len(completed_periods)} prior {p_short} create-and-close × "
         f"{remaining_days}/{total_days}d remaining."
     )
     return est, note
@@ -467,16 +480,22 @@ def estimate_pacing_run_rate(
     as_of_date: date,
     fy_start_month: int,
 ) -> tuple[float | None, str]:
-    """Project quarter-end bookings from QTD closed-won divided by empirical or linear completion share."""
+    """Project period-end bookings from PTD closed-won divided by empirical or linear completion share."""
+    unit = period_unit_for_label(current_fq)
+    is_mo = unit == "month"
+    min_zero_days = 3 if is_mo else 7
+    ptd_lbl = "MTD" if is_mo else "QTD"
+    unit_lbl = "month" if is_mo else "quarter"
+
     q_start, q_end = period_bounds(current_fq, fy_start_month=fy_start_month)
     total_days = max(1, (q_end - q_start).days + 1)
     clamped_day = min(max(as_of_date, q_start), q_end)
     elapsed_days = max(1, (clamped_day - q_start).days + 1)
 
-    if elapsed_days < 7 and closed_won_qtd <= 0:
-        return None, "Cannot compute run-rate in the first 7 days with zero QTD bookings."
+    if elapsed_days < min_zero_days and closed_won_qtd <= 0:
+        return None, f"Cannot compute run-rate in the first {min_zero_days} days with zero {ptd_lbl} bookings."
 
-    cur_ord = quarter_ordinal(as_of_date, fy_start_month=fy_start_month)
+    cur_ord = period_ordinal(q_start, unit=unit, fy_start_month=fy_start_month)
     q_totals: dict[str, float] = defaultdict(float)
     q_by_day: dict[str, float] = defaultdict(float)
 
@@ -484,17 +503,17 @@ def estimate_pacing_run_rate(
         if stage_class(d.get("dealstage")) != "closed_won":
             continue
         cdate = to_date(d.get("closedate"))
-        if cdate is None or quarter_ordinal(cdate, fy_start_month=fy_start_month) >= cur_ord:
+        if cdate is None or period_ordinal(cdate, unit=unit, fy_start_month=fy_start_month) >= cur_ord:
             continue
         amt = to_float(d.get("amount")) or 0.0
         if amt <= 0:
             continue
-        q_lbl = fiscal_quarter_label(cdate, fy_start_month=fy_start_month)
-        pq_start, _ = period_bounds(q_lbl, fy_start_month=fy_start_month)
+        p_lbl = period_label_for_unit(cdate, unit=unit, fy_start_month=fy_start_month)
+        pq_start, _ = period_bounds(p_lbl, fy_start_month=fy_start_month)
         day_idx = (cdate - pq_start).days + 1
-        q_totals[q_lbl] += amt
+        q_totals[p_lbl] += amt
         if day_idx <= elapsed_days:
-            q_by_day[q_lbl] += amt
+            q_by_day[p_lbl] += amt
 
     valid_shares = [
         q_by_day[q] / q_totals[q]
@@ -503,7 +522,7 @@ def estimate_pacing_run_rate(
     ]
     if len(valid_shares) >= 2:
         share = sum(valid_shares) / len(valid_shares)
-        basis = f"Empirical {len(valid_shares)}-quarter completion curve at day {elapsed_days}"
+        basis = f"Empirical {len(valid_shares)}-{unit_lbl} completion curve at day {elapsed_days}"
     else:
         share = elapsed_days / total_days
         basis = f"Linear calendar pace (day {elapsed_days}/{total_days})"
@@ -528,12 +547,14 @@ def classify_deal_risk(
     open_deal_count: int,
     concentration_threshold_pct: float,
     prob: float,
+    period_unit: str = "quarter",
 ) -> tuple[str, str]:
     """Return deterministic priority-ordered (risk_flag, primary_risk_reason)."""
     if past_due:
         return "past_due", "Close date is in the past"
     if slip_count >= 2:
-        return "serial_slipper", f"Close date pushed across quarters {slip_count} times"
+        p_plural = "months" if normalize_period_unit(period_unit) == "month" else "quarters"
+        return "serial_slipper", f"Close date pushed across {p_plural} {slip_count} times"
     if is_stalled:
         med_txt = f"{stage_won_median:.0f}d" if stage_won_median is not None else "median"
         return "stage_stalled", f"In stage {days_in_stage}d (>2x won median {med_txt})"

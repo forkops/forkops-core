@@ -8,8 +8,13 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
-from forkops_core.packages.engine_helpers import fiscal_quarter_label, quarter_ordinal, stage_class, to_date
-from forkops_core.time import DEFAULT_FY_START_MONTH
+from forkops_core.packages.engine_helpers import stage_class, to_date
+from forkops_core.time import (
+    DEFAULT_FY_START_MONTH,
+    normalize_period_unit,
+    period_label_for_unit,
+    period_ordinal,
+)
 
 from .hierarchy import descendant_node_keys, index_children, normalize_email
 from .rollup import ZERO, _dec, _dec_opt, _r2, _submission_primary_call
@@ -24,6 +29,7 @@ def compute_forecast_accuracy(
     deals: Sequence[Mapping[str, Any]],
     as_of_date: date,
     fy_start_month: int = DEFAULT_FY_START_MONTH,
+    period_unit: str = "quarter",
 ) -> dict[str, Any]:
     """Measure forecast accuracy across completed fiscal periods with locked cycles.
 
@@ -32,7 +38,8 @@ def compute_forecast_accuracy(
     (abs_error(children_rollup) - abs_error(submitted_call)).
     """
     primary_cat = str(program.get("primary_call_category") or "most_likely").strip().lower()
-    cur_ord = quarter_ordinal(as_of_date, fy_start_month=fy_start_month)
+    unit = normalize_period_unit(period_unit)
+    cur_ord = period_ordinal(as_of_date, unit=unit, fy_start_month=fy_start_month)
 
     children_map = index_children(nodes)
     node_by_key = {str(n["node_key"]): n for n in nodes}
@@ -50,7 +57,7 @@ def compute_forecast_accuracy(
         }
         subtree_owners[nk] = owners
 
-    # Actual final closed-won bookings per (fiscal_period, owner_email) for completed quarters only
+    # Actual final closed-won bookings per (fiscal_period, owner_email) for completed periods of matching grain
     actual_by_period_owner: dict[tuple[str, str], Decimal] = defaultdict(lambda: ZERO)
     completed_periods: set[str] = set()
     for d in deals:
@@ -59,13 +66,13 @@ def compute_forecast_accuracy(
         cdate = to_date(d.get("closedate"))
         if cdate is None:
             continue
-        if quarter_ordinal(cdate, fy_start_month=fy_start_month) >= cur_ord:
+        if period_ordinal(cdate, unit=unit, fy_start_month=fy_start_month) >= cur_ord:
             continue
-        fq = fiscal_quarter_label(cdate, fy_start_month=fy_start_month)
-        completed_periods.add(fq)
+        fp_lbl = period_label_for_unit(cdate, unit=unit, fy_start_month=fy_start_month)
+        completed_periods.add(fp_lbl)
         em = normalize_email(d.get("owner_email"))
         if em:
-            actual_by_period_owner[(fq, em)] += _dec(d.get("amount"))
+            actual_by_period_owner[(fp_lbl, em)] += _dec(d.get("amount"))
 
     rows: list[dict[str, Any]] = []
     abs_errors: list[float] = []

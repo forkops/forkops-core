@@ -8,8 +8,8 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
-from forkops_core.packages.engine_helpers import fiscal_quarter_label, stage_class, to_date
-from forkops_core.time import DEFAULT_FY_START_MONTH, period_bounds
+from forkops_core.packages.engine_helpers import stage_class, to_date
+from forkops_core.time import DEFAULT_FY_START_MONTH, period_bounds, shift_period
 
 from ._history import _deal_state_as_of
 from .cadence import parse_timestamp
@@ -563,7 +563,7 @@ def build_deal_inspection_docket(
         inspection_q = (
             str(top_play.get("inspection_question") or "").strip()
             or (
-                f"Model flags {risk_flag} ({ml.get('primary_risk_reason')}) — what buyer milestone confirms close by {cd.isoformat() if cd else 'quarter-end'}?"
+                f"Model flags {risk_flag} ({ml.get('primary_risk_reason')}) — what buyer milestone confirms close by {cd.isoformat() if cd else 'period-end'}?"
                 if risk_flag not in {"on_track", ""}
                 else f"Confirm buyer close plan and paper-process timeline for {d.get('dealname') or hid}."
             )
@@ -1108,11 +1108,10 @@ def build_weekly_trajectory(
                 row["wow_delta"] = _r2(cur_c - prev_call_d)
             prev_call_d = cur_c
 
-    # Same-time prior-quarter benchmark (matching week_index within ±1 week)
+    # Same-time prior-period benchmark (matching week_index within ±1 week)
     prior_same_week: dict[str, Any] | None = None
     try:
-        q_start, _ = period_bounds(fiscal_period, fy_start_month=fy_start_month)
-        prev_fp = fiscal_quarter_label(q_start - timedelta(days=1), fy_start_month=fy_start_month)
+        prev_fp = shift_period(fiscal_period, -1, fy_start_month=fy_start_month)
         cur_wk_idx = int(call_brief.get("cycle_week_index") or (weeks[-1]["week_index"] if weeks else 0))
         prev_cycles = [
             c for c in cycles
@@ -1298,10 +1297,9 @@ def build_prior_trajectory(
     tz_name: str | None = None,
     primary_call_category: str = "most_likely",
 ) -> dict[str, Any] | None:
-    """Compute prior-quarter day-indexed bookings staircase (Day-1 HubSpot history) plus any locked call/coverage checkpoints."""
+    """Compute prior-period day-indexed bookings staircase (Day-1 HubSpot history) plus any locked call/coverage checkpoints."""
     try:
-        cur_start, _ = period_bounds(fiscal_period, fy_start_month=fy_start_month)
-        prev_fp = fiscal_quarter_label(cur_start - timedelta(days=1), fy_start_month=fy_start_month)
+        prev_fp = shift_period(fiscal_period, -1, fy_start_month=fy_start_month)
         pq_start, pq_end = period_bounds(prev_fp, fy_start_month=fy_start_month)
     except Exception:
         return None

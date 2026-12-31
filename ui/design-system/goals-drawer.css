@@ -714,8 +714,22 @@ button.fo-sample-flag::after {
   }
 
   /* Quota detail */
-  & .repbody {
+  & .repbody,
+  & .mobody {
     padding: 0 0 10px;
+  }
+  & .morecon {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 8px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  & .morecon .mono {
+    font-weight: 500;
+    color: var(--ink);
   }
   & .tools {
     margin: 0 0 13px;
@@ -762,6 +776,7 @@ button.fo-sample-flag::after {
     margin-bottom: 10px;
   }
   & .rep,
+  & .mo,
   & .slice,
   & .treeline,
   & .version {
@@ -769,10 +784,12 @@ button.fo-sample-flag::after {
     align-items: center;
     gap: 14px;
   }
-  & .rep {
+  & .rep,
+  & .mo {
     grid-template-columns: minmax(150px, 1fr) 90px 144px 24px;
   }
   & .rep.row,
+  & .mo.row,
   & .slice.row,
   & .treeline {
     min-height: 41px;
@@ -780,15 +797,20 @@ button.fo-sample-flag::after {
     font-size: 14px;
   }
   & .rep .icon,
+  & .mo .icon,
   & .slice .icon {
     width: 24px;
     color: var(--ghost);
+  }
+  & .mo .icon:hover {
+    color: var(--ink);
   }
   & .rep .icon:hover,
   & .slice .icon:hover {
     color: var(--risk);
   }
   & .rep .mono,
+  & .mo .mono,
   & .columns span:not(:first-child) {
     text-align: right;
   }
@@ -796,10 +818,12 @@ button.fo-sample-flag::after {
     padding: 0 0 6px;
     font-size: 12px;
   }
-  & .rep .prior {
+  & .rep .prior,
+  & .mo .prior {
     font-size: 13px;
   }
-  & .rep .line {
+  & .rep .line,
+  & .mo .line {
     flex-wrap: nowrap;
     gap: 8px;
     min-width: 0;

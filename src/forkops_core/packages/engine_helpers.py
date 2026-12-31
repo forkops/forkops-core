@@ -8,7 +8,7 @@ import re
 from collections.abc import Mapping
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
@@ -33,9 +33,10 @@ from forkops_core.time import (
     active_workspace_zone,
     canonicalize_timezone,
     fiscal_quarter_for_date,
-    fiscal_year,
     period_bounds,
     period_label,
+    period_ordinal,
+    prior_periods,
     resolve_zone,
     validate_fy_start_month,
 )
@@ -122,10 +123,7 @@ def fiscal_quarter_label(d: date, fy_start_month: int = DEFAULT_FY_START_MONTH) 
 
 
 def quarter_ordinal(d: date, fy_start_month: int = DEFAULT_FY_START_MONTH) -> int:
-    m = validate_fy_start_month(fy_start_month)
-    fy = fiscal_year(d, m)
-    q_idx = ((d.month - m) % 12) // 3
-    return fy * 4 + q_idx
+    return period_ordinal(d, unit="quarter", fy_start_month=fy_start_month)
 
 
 def prior_fiscal_quarters(
@@ -134,20 +132,8 @@ def prior_fiscal_quarters(
     *,
     fy_start_month: int = DEFAULT_FY_START_MONTH,
 ) -> list[tuple[str, date, date]]:
-    """Return up to `count` completed fiscal quarters immediately preceding `current_fq` (most recent first)."""
-    if count <= 0:
-        return []
-    m = validate_fy_start_month(fy_start_month)
-    cur_start, _ = period_bounds(current_fq, fy_start_month=m)
-    out: list[tuple[str, date, date]] = []
-    anchor = cur_start
-    for _ in range(count):
-        prev_end = anchor - timedelta(days=1)
-        prev_label = period_label(prev_end, fy_start_month=m)
-        prev_start, prev_bound_end = period_bounds(prev_label, fy_start_month=m)
-        out.append((prev_label, prev_start, prev_bound_end))
-        anchor = prev_start
-    return out
+    """Return up to `count` completed fiscal periods immediately preceding `current_fq` (most recent first)."""
+    return prior_periods(current_fq, count, fy_start_month=fy_start_month)
 
 
 def is_real_pg_connection(conn: Any) -> bool:
