@@ -4,6 +4,15 @@ All notable changes to **ForkOps Core** (`forkops-core`) are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.4] - 2026-12-31
+
+### Added
+
+- **`Quarterly` (Default) | `Monthly` Forecast Horizon & Collapsible 3-Month Goals Breakdown (`src/forkops_core/time.py`, `packages/sales_forecast/*`, `src/forkops_core/goals/drawer.py`, `ui/shared/forecast-surface.js`, `ui/shared/goals-drawer.js`, `ui/design-system/goals-drawer.css`, `ui/dist/*`)**
+  - Added canonical `PeriodSpec` and period-unit helpers (`normalize_period_unit`, `period_unit_for_label`, `period_ordinal`, `period_label_for_unit`, `prior_periods`, `resolve_period_spec`) in `time.py`.
+  - Added `forecast_period: quarterly | monthly` (default `quarterly`) to `sales_forecast@v1` config, schema, and `Model & rules` → **Model basics**, making deal scoping, cross-period slip counting, create-and-close velocity, pacing run-rate, bitemporal backtesting, longitudinal accuracy, trajectory benchmarks, cadence guardrails (`weekly`/`biweekly` only in monthly mode), and UI copy period-unit-aware.
+  - Enhanced the native `Goals & quotas` drawer to preserve explicit monthly periods (`FY27 Dec`, `Next month`, `Prior mo`, `<optgroup>` Quarters/Months picker) and added an Owner/Demo-only collapsible **Monthly breakdown** (`Nov` / `Dec` / `Jan`) inside Quarterly view with live rollup/unallocated reconciliation that auto-rolls up via `v_goals` (`dist/forkops-app.js` at `500,567 B`, within `502 KB` cap).
+
 ## [1.9.3] - 2026-12-30
 
 ### Added
