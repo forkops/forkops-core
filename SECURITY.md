@@ -35,10 +35,10 @@ ForkOps Core (`forkops-core`, Apache-2.0) is engineered around fail-closed isola
 - `ReadOnlyHubSpot` (`src/forkops_core/connectors/hubspot/client.py`) enforces a fail-closed HTTP method and path allowlist **before** any request reaches the network transport, with bounded pagination (`MAX_PAGINATION_PAGES = 10_000`) and repeated-cursor cycle detection.
 - Only allowlisted `GET` endpoints and read-only `POST .../search` / `POST .../batch/read` endpoints under HubSpot API `2026-09` are permitted.
 - Any mutating HTTP method (`PUT`, `PATCH`, `DELETE`, or creation `POST`) raises `ReadOnlyViolationError` locally.
-- Required CRM scopes (`src/forkops_core/connectors/hubspot/scopes.json`) are strictly read-only (`crm.objects.deals.read`, `crm.objects.owners.read`, `crm.schemas.deals.read`, plus optional read scopes for companies, goals, forecasts, products, line items, and quotes). Contact, conversation, calling transcript, and sales-email scopes are permanently excluded.
+- Required CRM scopes (`src/forkops_core/connectors/hubspot/scopes.json`) are strictly read-only (`crm.objects.deals.read`, `crm.objects.owners.read`, `crm.schemas.deals.read`, plus optional read scopes for companies, goals, forecasts, products, line items, and quotes). Contact, conversation, calling transcript, and sales-email scopes are excluded in v1 (default deal-scoped configuration).
 - **OAuth vs. Private App scope enforcement:** For OAuth tokens, `validate_oauth_scopes()` / `assert_valid_oauth_scopes()` (`src/forkops_core/connectors/hubspot/auth.py`) reject missing required scopes or any write/disallowed scope. For single-tenant HubSpot Private App tokens (`pat-...`), HubSpot does not expose a public scope-introspection endpoint; scope minimization is configured in HubSpot Private App settings and enforced at runtime by `ReadOnlyHubSpot`'s fail-closed HTTP firewall.
 
-### 2. Zero Personal Contact PII & Explicit Data Scope
+### 2. Explicit Data Scope & Zero Personal Contact PII by Default (v1)
 
 - Contact endpoints (`/crm/objects/*/contacts*`), conversations, call transcripts, and sales emails are excluded from `scopes.json` and blocked at the HTTP firewall.
 - **What IS stored from HubSpot:**
